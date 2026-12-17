@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.14)
+project(boundary_mapping LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(SQLite3 REQUIRED)
+option(MAPPING_ROS "Build ROS1 adapter and bag replay" ON)
+if(MAPPING_ROS)
+  find_package(catkin REQUIRED COMPONENTS roscpp rosbag nav_msgs sensor_msgs message_filters geometry_msgs visualization_msgs tf2_ros)
+  find_package(Eigen3 REQUIRED)
+  catkin_package()
+endif()
+add_library(boundary_core STATIC
+  mapping/observation_manager/observation_manager.cpp
+  mapping/fine_obstacle_map/fine_map.cpp
+  mapping/local_probability_map/rolling_buffer.cpp
+  mapping/local_probability_map/raycast.cpp
+  mapping/local_probability_map/hierarchical_raycast.cpp
+  mapping/global_history_map/boundary_codec.cpp
+  mapping/global_history_map/block_cache.cpp
+  mapping/global_history_map/history_storage.cpp
+  mapping/frontier_manager/frontier_extractor.cpp
+  mapping/frontier_manager/frontier_index.cpp
+  mapping/frontier_manager/frontier_task.cpp
+  mapping/map_manager/map_manager.cpp
+  mapping/map_manager/map_sliding.cpp
+  mapping/map_manager/map_query.cpp)
+target_include_directories(boundary_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/mapping)
+target_link_libraries(boundary_core PUBLIC SQLite::SQLite3)
+target_compile_options(boundary_core PRIVATE -Wall -Wextra -Wpedantic)
+if(MAPPING_ROS)
+  add_executable(mapping_node mapping/map_manager/cloud_callback.cpp)
+  add_executable(mapping_replay mapping_replay.cpp)
+  foreach(bin mapping_node mapping_replay)
+    target_include_directories(${bin} PRIVATE ${catkin_INCLUDE_DIRS})
+    target_link_libraries(${bin} PRIVATE boundary_core Eigen3::Eigen ${catkin_LIBRARIES})
+  endforeach()
+  install(TARGETS mapping_node mapping_replay RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+  install(DIRECTORY launch DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
+  set(MARSIM_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../ripneon_ws/vendor/marsim_render" CACHE PATH "MARSIM renderer source")
+  if(EXISTS "${MARSIM_ROOT}/src/marsim_render.cpp")
+    add_subdirectory(simulation)
+    catkin_install_python(PROGRAMS simulation/forest_control.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+  else()
+    message(STATUS "Live forest simulation disabled. Set MARSIM_ROOT to the renderer source to enable it.")
+  endif()
+endif()
+enable_testing()
+add_executable(history_check tests/history_check.cpp)
+add_executable(mapper_check tests/mapper_check.cpp)
+add_executable(observation_check tests/observation_check.cpp)
+add_executable(hierarchical_check tests/hierarchical_check.cpp)
+foreach(test_name history_check mapper_check observation_check hierarchical_check)
+  target_link_libraries(${test_name} PRIVATE boundary_core)
+  add_test(NAME ${test_name} COMMAND ${test_name})
+endforeach()

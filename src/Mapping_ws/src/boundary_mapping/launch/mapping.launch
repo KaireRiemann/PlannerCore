@@ -1,0 +1,32 @@
+<launch>
+  <arg name="database" />
+  <arg name="map_id" />
+  <arg name="cloud" default="/cloud_registered" />
+  <arg name="odom" default="/Odometry" />
+  <arg name="publish_forest_tf" default="false" />
+  <arg name="lidar_translation" default="[0.02268, -0.02329, 0.06687]" />
+  <arg name="resolution" default="0.25" />
+  <arg name="range" default="8.0" />
+  <arg name="cache_blocks" default="256" />
+  <arg name="blind" default="0.5" />
+  <arg name="observation_frames" default="4"/>
+  <arg name="min_chord_fraction" default="0.5"/>
+  <arg name="fine_grid" default="false"/>
+  <arg name="hierarchical_raycast" default="true"/>
+  <node pkg="boundary_mapping" type="mapping_node" name="boundary_mapping" output="screen">
+    <param name="observation_frames" type="int" value="$(arg observation_frames)"/>
+    <param name="min_chord_fraction" type="double" value="$(arg min_chord_fraction)"/>
+    <param name="fine_grid" type="bool" value="$(arg fine_grid)"/>
+    <param name="hierarchical_raycast" type="bool" value="$(arg hierarchical_raycast)"/>
+    <remap from="cloud" to="$(arg cloud)" />
+    <remap from="odom" to="$(arg odom)" />
+    <param name="publish_forest_tf" type="bool" value="$(arg publish_forest_tf)" />
+    <param name="database" type="str" value="$(arg database)" />
+    <param name="map_id" type="str" value="$(arg map_id)" />
+    <param name="resolution" type="double" value="$(arg resolution)" />
+    <param name="range" type="double" value="$(arg range)" />
+    <param name="cache_blocks" type="int" value="$(arg cache_blocks)" />
+    <param name="blind" type="double" value="$(arg blind)" />
+    <rosparam param="lidar_translation" subst_value="true">$(arg lidar_translation)</rosparam>
+  </node>
+</launch>

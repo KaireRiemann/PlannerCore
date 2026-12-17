@@ -1,0 +1,13 @@
+pcd_name: forest.pcd
+sensing_blind: 0.2
+sensing_horizon: 12.0
+sensing_rate: 10
+lidar_type: 2
+is_360lidar: true
+polar_resolution: 0.5
+vertical_fov: 90
+line_number: 64
+downsample_res: 0.1
+depth_image_en: false
+inf_point_en: false
+print_time_consumption: false

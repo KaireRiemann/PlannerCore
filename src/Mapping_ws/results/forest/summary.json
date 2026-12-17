@@ -1,0 +1,122 @@
+{
+  "lidar2": {
+    "blocks": 67,
+    "payload": 41907,
+    "db_bytes": 139264,
+    "surface_distance_m_p50_p95": [
+      0.1284,
+      0.2608
+    ],
+    "cloud_match": 61,
+    "frames": 61,
+    "renderer": "llvmpipe (LLVM 12.0.0, 256 bits)",
+    "p50_p95_max_ms": {
+      "ms": [
+        32.336,
+        72.574,
+        113.499
+      ],
+      "slide_ms": [
+        0.0,
+        0.001,
+        0.297
+      ],
+      "ray_ms": [
+        27.77,
+        28.64,
+        28.721
+      ],
+      "fusion_ms": [
+        0.088,
+        0.126,
+        0.491
+      ],
+      "history_ms": [
+        4.304,
+        44.43,
+        85.631
+      ],
+      "audit_ms": [
+        37.291,
+        38.517,
+        39.723
+      ]
+    },
+    "over_100_ms": 1,
+    "restored": 10368,
+    "total_points": 4632104,
+    "peak_outside": 10368,
+    "last": {
+      "local_free": 67846,
+      "local_occ": 14567,
+      "history_free": 71168,
+      "history_occ": 15825,
+      "outside": 3533,
+      "faces": 35479,
+      "evictions": 9302,
+      "odds_errors": 0,
+      "history_errors": 0,
+      "frontier_errors": 0
+    }
+  },
+  "lidar3": {
+    "blocks": 44,
+    "payload": 33034,
+    "db_bytes": 114688,
+    "surface_distance_m_p50_p95": [
+      0.1306,
+      0.2343
+    ],
+    "cloud_match": 61,
+    "frames": 61,
+    "renderer": "llvmpipe (LLVM 12.0.0, 256 bits)",
+    "p50_p95_max_ms": {
+      "ms": [
+        4.958,
+        5.547,
+        7.438
+      ],
+      "slide_ms": [
+        0.0,
+        0.0,
+        0.284
+      ],
+      "ray_ms": [
+        2.703,
+        2.975,
+        3.105
+      ],
+      "fusion_ms": [
+        0.049,
+        0.086,
+        0.204
+      ],
+      "history_ms": [
+        2.086,
+        2.694,
+        4.122
+      ],
+      "audit_ms": [
+        12.433,
+        12.854,
+        13.187
+      ]
+    },
+    "over_100_ms": 0,
+    "restored": 5673,
+    "total_points": 452526,
+    "peak_outside": 5673,
+    "last": {
+      "local_free": 46529,
+      "local_occ": 6396,
+      "history_free": 48290,
+      "history_occ": 6949,
+      "outside": 1537,
+      "faces": 35326,
+      "evictions": 5443,
+      "odds_errors": 0,
+      "history_errors": 0,
+      "frontier_errors": 0
+    }
+  }
+}

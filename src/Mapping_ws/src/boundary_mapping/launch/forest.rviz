@@ -1,0 +1,268 @@
+Panels:
+  - Class: rviz/Displays
+    Name: Displays
+    Help Height: 0
+    Tree Height: 440
+    Property Tree Widget:
+      Expanded:
+        - /Runtime1
+        - /Sensing1
+        - /Local map1
+        - /History1
+        - /Frontiers1
+      Splitter Ratio: 0.63
+  - Class: rviz/Views
+    Name: Views
+    Expanded: ~
+    Splitter Ratio: 0.55
+Toolbars:
+  toolButtonStyle: 2
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Fixed Frame: world
+    Background Color: 19; 28; 40
+    Frame Rate: 30
+  Displays:
+    - Class: rviz/Group
+      Name: Runtime
+      Enabled: true
+      Displays:
+        - Class: rviz/Grid
+          Name: Ground  1 m
+          Enabled: true
+          Cell Size: 1
+          Plane Cell Count: 100
+          Color: 91; 116; 141
+          Alpha: 0.34
+        - Class: rviz/MarkerArray
+          Name: Flight markers
+          Enabled: true
+          Marker Topic: /boundary_mapping/window
+          Queue Size: 1
+    - Class: rviz/Group
+      Name: Sensing
+      Enabled: true
+      Displays:
+        - Class: rviz/Axes
+          Name: Body axes
+          Reference Frame: forest_body
+          Length: 0.9
+          Radius: 0.035
+          Enabled: false
+        - Class: rviz/PointCloud2
+          Name: Scan by height
+          Topic: /cloud_registered
+          Enabled: false
+          Queue Size: 1
+          Position Transformer: XYZ
+          Color Transformer: AxisColor
+          Axis: Z
+          Autocompute Value Bounds: false
+          Min Value: -0.5
+          Max Value: 6
+          Style: Points
+          Size (Pixels): 3
+          Decay Time: 0
+    - Class: rviz/Group
+      Name: Local map
+      Enabled: true
+      Displays:
+        - Class: rviz/PointCloud2
+          Name: Occupied
+          Topic: /boundary_mapping/occupied
+          Enabled: true
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 252; 200; 98
+          Alpha: 1
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.235
+          Decay Time: 0
+        - Class: rviz/PointCloud2
+          Name: Weak evidence
+          Topic: /boundary_mapping/weak_occupied
+          Enabled: false
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 237; 115; 214
+          Alpha: 0.95
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.15
+          Decay Time: 0
+        - Class: rviz/PointCloud2
+          Name: Free
+          Topic: /boundary_mapping/free
+          Enabled: false
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 100; 166; 230
+          Alpha: 0.3
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.05
+          Decay Time: 0
+    - Class: rviz/Group
+      Name: Observations
+      Enabled: true
+      Displays:
+        - Class: rviz/PointCloud2
+          Name: Frame hits
+          Topic: /boundary_mapping/observed_hit
+          Enabled: false
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 255; 109; 65
+          Alpha: 1
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.12
+          Decay Time: 0
+        - Class: rviz/PointCloud2
+          Name: Clear votes
+          Topic: /boundary_mapping/observed_clear
+          Enabled: false
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 101; 193; 255
+          Alpha: 0.5
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.045
+          Decay Time: 0
+        - Class: rviz/PointCloud2
+          Name: Behind returns
+          Topic: /boundary_mapping/observed_shadow
+          Enabled: false
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 166; 145; 255
+          Alpha: 0.45
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.05
+          Decay Time: 0
+        - Class: rviz/PointCloud2
+          Name: Fine occupied
+          Topic: /boundary_mapping/fine_occupied
+          Enabled: false
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 103; 247; 228
+          Alpha: 1
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.12
+          Decay Time: 0
+    - Class: rviz/Group
+      Name: History
+      Enabled: true
+      Displays:
+        - Class: rviz/PointCloud2
+          Name: Global occupied
+          Topic: /boundary_mapping/global_occupied
+          Enabled: false
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 63; 195; 181
+          Alpha: 0.82
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.19
+          Decay Time: 0
+        - Class: rviz/PointCloud2
+          Name: Nearby occupied
+          Topic: /boundary_mapping/history_occupied
+          Enabled: true
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 97; 220; 207
+          Alpha: 0.82
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.18
+          Decay Time: 0
+        - Class: rviz/PointCloud2
+          Name: Nearby free
+          Topic: /boundary_mapping/history_free
+          Enabled: false
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 147; 207; 239
+          Alpha: 0.26
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.045
+          Decay Time: 0
+    - Class: rviz/Group
+      Name: Frontiers
+      Enabled: true
+      Displays:
+        - Class: rviz/PointCloud2
+          Name: In window
+          Topic: /boundary_mapping/frontier
+          Enabled: false
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 255; 107; 63
+          Alpha: 0.96
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.105
+          Decay Time: 0
+        - Class: rviz/PointCloud2
+          Name: With margin
+          Topic: /boundary_mapping/history_frontier
+          Enabled: false
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 146; 224; 88
+          Alpha: 0.82
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.08
+          Decay Time: 0
+  Tools:
+    - Class: rviz/MoveCamera
+    - Class: rviz/FocusCamera
+    - Class: rviz/Select
+    - Class: rviz/Interact
+    - Class: rviz/Measure
+      Line color: 255; 250; 210
+  Views:
+    Current:
+      Class: rviz/Orbit
+      Name: Current View
+      Target Frame: <Fixed Frame>
+      Near Clip Distance: 0.01
+      Distance: 42
+      Focal Point: {X: 5, Y: 1, Z: 2}
+      Pitch: 0.95
+      Yaw: 4.7
+    Saved:
+      - Class: rviz/Orbit
+        Name: Forest overview
+        Target Frame: <Fixed Frame>
+        Distance: 42
+        Focal Point: {X: 5, Y: 1, Z: 2}
+        Pitch: 0.95
+        Yaw: 4.7
+      - Class: rviz/TopDownOrtho
+        Name: Sliding window
+        Target Frame: <Fixed Frame>
+        Angle: 0
+        Scale: 24
+        X: 4
+        Y: 1
+      - Class: rviz/Orbit
+        Name: Near field
+        Target Frame: <Fixed Frame>
+        Distance: 10
+        Focal Point: {X: 3, Y: 0, Z: 2}
+        Pitch: 0.3
+        Yaw: 4.7
+Window Geometry:
+  Width: 1360
+  Height: 860

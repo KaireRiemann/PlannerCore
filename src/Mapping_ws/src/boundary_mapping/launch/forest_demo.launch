@@ -1,0 +1,35 @@
+<launch>
+  <!-- 使用本工作空间 MARSIM 生成的同时间戳世界系扫描与位姿。 -->
+  <arg name="observation_frames" default="4"/>
+  <arg name="min_chord_fraction" default="0.5"/>
+  <arg name="fine_grid" default="false"/>
+  <arg name="hierarchical_raycast" default="true"/>
+  <arg name="lidar" default="3" doc="3 = MID-360, 2 = GENERAL_360" />
+  <arg name="bag" default="$(find boundary_mapping)/../../runs/forest/lidar$(arg lidar)/forest.bag" />
+  <!-- 每次启动使用新库，防止上一轮的历史直接填满局部窗口。 -->
+  <arg name="database" default="/tmp/$(anon forest_history).sqlite" />
+  <arg name="map_id" default="forest_demo" />
+  <arg name="rviz" default="true" />
+  <arg name="rate" default="0.5" />
+  <arg name="delay" default="3" />
+  <include file="$(find boundary_mapping)/launch/mapping.launch">
+    <arg name="database" value="$(arg database)" />
+    <arg name="map_id" value="$(arg map_id)" />
+    <arg name="publish_forest_tf" value="true" />
+    <arg name="range" value="12.0" />
+    <arg name="blind" value="0.2" />
+    <arg name="cache_blocks" value="32" />
+    <arg name="lidar_translation" value="[0.0,0.0,0.0]" />
+    <arg name="observation_frames" value="$(arg observation_frames)"/>
+    <arg name="min_chord_fraction" value="$(arg min_chord_fraction)"/>
+    <arg name="fine_grid" value="$(arg fine_grid)"/>
+    <arg name="hierarchical_raycast" value="$(arg hierarchical_raycast)"/>
+  </include>
+  <node if="$(arg rviz)" pkg="rviz" type="rviz" name="forest_rviz"
+        args="-d $(find boundary_mapping)/launch/forest.rviz">
+    <env name="DISABLE_ROS1_EOL_WARNINGS" value="1"/>
+  </node>
+  <node pkg="rosbag" type="play" name="forest_replay"
+        args="--delay $(arg delay) -r $(arg rate) '$(arg bag)' --topics /cloud_registered /Odometry"
+        output="screen"/>
+</launch>

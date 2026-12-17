@@ -1,0 +1,9 @@
+/build/
+/devel/
+/install/
+/.catkin_workspace
+__pycache__/
+/src/CMakeLists.txt
+/runs/
+*.sqlite-shm
+*.sqlite-wal

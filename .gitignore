@@ -1,0 +1,15 @@
+# Catkin build products and generated workspace files
+build/
+devel/
+install/
+logs/
+.catkin_workspace
+.catkin_tools/
+/src/CMakeLists.txt
+/src/Localization_ws/src/CMakeLists.txt
+
+# Local editor files, Python caches and workspace backup
+.vscode/
+__pycache__/
+*.py[cod]
+/src/Localization_ws/location.zip

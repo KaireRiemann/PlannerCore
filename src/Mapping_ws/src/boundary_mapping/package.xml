@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>boundary_mapping</name>
+  <version>0.1.0</version>
+  <description>Rolling probabilistic voxel mapping and compressed exploration history.</description>
+  <maintainer email="maintainer@example.invalid">Mapping workspace</maintainer>
+  <license>TODO</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>roscpp</depend>
+  <depend>rosbag</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>visualization_msgs</depend>
+  <depend>tf2_ros</depend>
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>python3-tk</exec_depend>
+  <depend>message_filters</depend>
+  <depend>eigen</depend>
+  <depend>sqlite3</depend>
+  <exec_depend>rviz</exec_depend>
+</package>
