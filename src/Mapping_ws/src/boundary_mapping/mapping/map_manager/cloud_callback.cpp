@@ -99,8 +99,9 @@ class Node {
         }
         last=c->header.stamp;
         ++frames;
-        ROS_INFO("frame=%u rays=%zu hits=%zu transitions=%zu changed=%zu shift=%d restored=%zu",
-                 frames,s.rays,s.hits,s.transitions,s.written.voxels,int(s.shifted),s.restored);
+        ROS_INFO("frame=%u rays=%zu hits=%zu transitions=%zu changed=%zu shift=%d restored=%zu near_passes=%zu handoffs=%zu rays_ms=%.3f",
+                 frames,s.rays,s.hits,s.transitions,s.written.voxels,int(s.shifted),s.restored,
+                 s.near_parent_passes,s.handoffs,s.ray_ms+s.fine_ray_ms);
         auto box=map->window();
         double r=map->config().resolution;
         if (window.getNumSubscribers()) window.publish(display.draw(*o,scan.origin,box,r,map->fineMap()));

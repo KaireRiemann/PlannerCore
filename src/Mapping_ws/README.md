@@ -1,6 +1,6 @@
 # Mapping_ws · ROS1 概率建图与探索历史
 
-[观测证据与双分辨率设计](OBSERVATION_MANAGER.md) · [双层实测截图](results/observation/rviz.png) · [性能对照](results/observation/summary.json)
+[分层 Raycast 设计与双层对照](HIERARCHICAL_RAYCAST.md) · [观测证据与双分辨率设计](OBSERVATION_MANAGER.md) · [双层实测截图](results/observation/rviz.png) · [性能对照](results/observation/summary.json)
 
 [建图优化复盘、RViz 图层与障碍物参数分析](MAPPING_REVIEW.md) · [实时 RViz 截图](results/forest/rviz_live.png)
 
@@ -16,7 +16,7 @@ export ROS_MASTER_URI=http://127.0.0.1:11473
 roslaunch boundary_mapping forest_live.launch
 ```
 
-默认留存最近 4 帧观测。可追加 `fine_grid:=true` 开启 0.125 m 细窗。展开 RViz 的 Observations 组，按需勾选 Frame hits、Clear votes、Behind returns 和 Fine occupied。
+默认留存最近 4 帧观测。可追加 `fine_grid:=true` 开启 0.125 m 细窗，默认近场只走一次细格射线并同步更新粗格。追加 `hierarchical_raycast:=false` 可切回独立双层。展开 RViz 的 Observations 组，按需勾选 Frame hits、Clear votes、Behind returns 和 Fine occupied。
 
 点击 **MARSIM | Forest control**，按住 W/S 前后、A/D 左右、R/F 升降、Q/E 左右转向。也可以长按面板按钮。松开后悬停，空格按住时制动。向前移动超过 8 m 后返回，对照紫色窗口内的黄色实时占据和窗口外的青色历史占据。[控制、图层与测试说明](FOREST_MAPPING.md#实时手动仿真)
 

@@ -95,7 +95,7 @@ void raycastHierarchical(RollingBuffer& coarse,RollingBuffer& fine,const Config&
         }
         // 棱角同时跨多个父面也只发一票。粗细层舍入可能不同，
         // 父面的并轴和弦长由父面自身的交点时间决定。
-        if ((axes&mask) && exit<outer.end && !(outer.hit && parent==outer.target)) {
+        if ((axes&mask) && exit<inner.end && !(outer.hit && parent==outer.target)) {
             if (exit>enter) {
                 coarse.add(parent,nullptr,exit-enter,stats);
                 ++stats.near_parent_passes;
@@ -108,14 +108,19 @@ void raycastHierarchical(RollingBuffer& coarse,RollingBuffer& fine,const Config&
     // 先结清最后一个父格，再沿用跨面后的整数父坐标和时间继续走粗格。
     // 不在交点处重新 floor 或人为前推 epsilon，负向及多轴同穿也无需补格。
     stats.handoffs+=inner.end<outer.end;
-    bool near_tail=inside(fine.window(),{2*parent[0],2*parent[1],2*parent[2]});
-    while (inside(coarse.window(),parent) && !(outer.hit && parent==outer.target)) {
+    // 通常只有末段。并轴容差使两层跨面次数不同时，结清尚未处理的父格。
+    while (inside(fine.window(),{2*parent[0],2*parent[1],2*parent[2]})) {
+        if (outer.hit && parent==outer.target) return;
         if (exit>enter) {
             coarse.add(parent,nullptr,std::min(exit,outer.end)-enter,stats);
-            stats.near_parent_passes+=near_tail;
-            near_tail=false;
+            ++stats.near_parent_passes;
         }
-        if (exit>=outer.end) break;
+        if (exit>=outer.end) return;
+        advanceParent();
+    }
+    while (inside(coarse.window(),parent) && !(outer.hit && parent==outer.target)) {
+        if (exit>enter) coarse.add(parent,nullptr,std::min(exit,outer.end)-enter,stats);
+        if (exit>=outer.end) return;
         advanceParent();
     }
 }

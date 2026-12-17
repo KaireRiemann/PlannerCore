@@ -80,7 +80,7 @@ int main() {
     cfg.range=12;
     Pair fixed(cfg);
     // 一个完整父格内的两条短子段，合并后才达到 0.125 m 的长度阈值。
-    auto s=fixed.frame({0.04,0,0},{{0.26,0,0}});
+    auto s=fixed.frame({0.05,0.15,0},{{0.24,0.34,0}});
     check(s.near_parent_passes==1 && s.visits==2 &&
           fixed.b.observations().frame()->direct({0,0,0}).qualified,"parent chord");
     s=fixed.frame({0,0,0},{{0.24,0,0}});

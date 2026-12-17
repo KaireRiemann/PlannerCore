@@ -1,0 +1,68 @@
+{
+  "lidar2": {
+    "independent": {
+      "frames": 183,
+      "both_rays_ms_p50": 51.5189,
+      "both_rays_ms_p95": 54.1144,
+      "both_local_ms_p50": 51.7004,
+      "both_local_ms_p95": 54.3323,
+      "ms_p50": 53.5316,
+      "ms_p95": 56.1621,
+      "bytes_peak": 1648896,
+      "fine_bytes_peak": 804096
+    },
+    "hierarchical": {
+      "frames": 183,
+      "both_rays_ms_p50": 44.5804,
+      "both_rays_ms_p95": 47.2229,
+      "both_local_ms_p50": 44.7404,
+      "both_local_ms_p95": 47.485,
+      "ms_p50": 46.7201,
+      "ms_p95": 49.4104,
+      "bytes_peak": 1648896,
+      "fine_bytes_peak": 804096
+    },
+    "near_parent_passes": 77462929,
+    "coarse_passes": 110829438,
+    "handoffs": 2924251,
+    "fine_shifts": 4,
+    "coarse_shifts": 2,
+    "both_rays_ms_p50_reduction_pct": 13.47,
+    "both_local_ms_p50_reduction_pct": 13.46,
+    "ms_p50_reduction_pct": 12.72,
+    "ms_p95_reduction_pct": 12.02
+  },
+  "lidar3": {
+    "independent": {
+      "frames": 183,
+      "both_rays_ms_p50": 5.588,
+      "both_rays_ms_p95": 6.2047,
+      "both_local_ms_p50": 5.7238,
+      "both_local_ms_p95": 6.3032,
+      "ms_p50": 6.664,
+      "ms_p95": 7.5514,
+      "bytes_peak": 919808,
+      "fine_bytes_peak": 541952
+    },
+    "hierarchical": {
+      "frames": 183,
+      "both_rays_ms_p50": 5.0184,
+      "both_rays_ms_p95": 5.4999,
+      "both_local_ms_p50": 5.1677,
+      "both_local_ms_p95": 5.6281,
+      "ms_p50": 6.0759,
+      "ms_p95": 6.8778,
+      "bytes_peak": 919808,
+      "fine_bytes_peak": 541952
+    },
+    "near_parent_passes": 6843456,
+    "coarse_passes": 9888100,
+    "handoffs": 215023,
+    "fine_shifts": 4,
+    "coarse_shifts": 2,
+    "both_rays_ms_p50_reduction_pct": 10.19,
+    "both_local_ms_p50_reduction_pct": 9.72,
+    "ms_p50_reduction_pct": 8.83,
+    "ms_p95_reduction_pct": 8.92
+  }
+}

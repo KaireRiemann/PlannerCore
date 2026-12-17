@@ -13,12 +13,11 @@
 
 ```text
 同步扫描与位姿
-  ├─ 粗窗换入，必要时从历史分类恢复弱先验
+  ├─ 粗窗与可选细窗换入，粗窗按需从历史分类恢复弱先验
   │   └─ 冻结概率，开始当前观测帧
-  │       └─ DDA 按盲区 / 量程 / 窗口裁剪
+  │       └─ 按盲区 / 量程 / 窗口裁剪，近场细步同步投父格，远场粗步
   │           ├─ record 写入本帧证据和更新前分类
   │           └─ 原有 HitPriorityBatch 计数、限幅与分类
-  ├─ 可选细层，独立换入、近场 DDA、记录与概率更新
   └─ 仅粗层已确认变化 → SQLite 历史与 Frontier
 读取方
   ├─ direct / forEachObserved / hits / votes
@@ -102,7 +101,7 @@ if (const auto* fine = map.fineMap()) {
 
 ## 3. 细地图如何进入、离开粗地图
 
-**粗层始终覆盖内区和外区，不在中间挖洞。** 粗格的每帧概率只由本帧粗层射线更新。细层查询有独立依据，两层使用同一扫描，证据相关，不能把细格 log-odds 再累加回粗格。
+**粗层始终覆盖内区和外区，不在中间挖洞。** 粗格的每帧概率只由本帧射线在父格上的命中和穿越更新。细层查询有独立依据，两层使用同一扫描，证据相关，不能把细格 log-odds 再累加回粗格。
 
 | | 粗层 | 细层 |
 |---|---|---|
@@ -130,7 +129,7 @@ if (const auto* fine = map.fineMap()) {
 
 ### 计算成本与后续扩展
 
-滑动不回放历史扫描。双层开启时每帧仍要对当前扫描做一次额外的近场裁剪 DDA，远端回波也可能从近场穿过。细窗调小会减少部分路径长度，但原点附近射线很密，不能按体积比估算算力。当前细层是固定容量稠密环形缓冲，概率数组 432 KiB，27 个块的计数池全部分配时另需约 446 KiB。本文实测的观测缓存不包含这两项。
+滑动不回放历史扫描。双层默认采用[分层射线遍历](HIERARCHICAL_RAYCAST.md)，近场细步同时更新粗格，离开细窗后只走粗步。设置 `hierarchical_raycast:=false` 时，保留原来的独立双层 DDA。细窗调小会减少部分路径长度，但原点附近射线很密，不能按体积比估算算力。当前细层是固定容量稠密环形缓冲，概率数组 432 KiB，27 个块的计数池全部分配时另需约 446 KiB。本文实测的观测缓存不包含这两项。
 
 如果需要进一步降低成本，可先用粗层的当前命中、已知细目标和冲突格选出小部分需要细化的父块。必须同时保留可见穿越和旧目标的清除机会。只对端点位于细窗内的射线做细化会漏掉背景穿越。另一项候选是将内区一次细 DDA 的相邻子段按父格合并，每条射线在父格只计一次，父格端点优先。需要重新证明负坐标、边界裁剪与窄段的一致性后再替换当前双遍历基线。
 
@@ -153,7 +152,7 @@ export ROS_MASTER_URI=http://127.0.0.1:11473
 roslaunch boundary_mapping forest_live.launch fine_grid:=true
 ```
 
-`mapping.launch`、`forest_live.launch`、`forest_demo.launch` 都支持 `observation_frames:=4`、`min_chord_fraction:=0.5` 和 `fine_grid:=false`。帧数可设 0–8，0 关闭观测留存，细层仍可独立运行。长度比例范围 0–1，0 接受任意正长度段。实时与回放 RViz 均增加 Observations 组，子项默认关闭。可先关闭 Local map 和 History 的占据显示，避免粗格遮住细格。紫色大框是粗窗，青色小框是细窗。
+`mapping.launch`、`forest_live.launch`、`forest_demo.launch` 都支持 `observation_frames:=4`、`min_chord_fraction:=0.5`、`fine_grid:=false` 和 `hierarchical_raycast:=true`。帧数可设 0–8，0 关闭观测留存，细层仍可独立运行。长度比例范围 0–1，0 接受任意正长度段。实时与回放 RViz 均增加 Observations 组，子项默认关闭。可先关闭 Local map 和 History 的占据显示，避免粗格遮住细格。紫色大框是粗窗，青色小框是细窗。
 
 | 图层 | 话题后缀，前缀为 `/boundary_mapping/` | 内容 |
 |---|---|---|
@@ -178,6 +177,8 @@ python3 src/Mapping_ws/analysis/observation_bench.py "$(mktemp -d)/report"
 - [单元测试](src/boundary_mapping/tests/observation_check.cpp) 覆盖同帧证据冲突、短段、饱和跳过、遮挡、盲区、量程、负坐标、缓存淘汰、跨层冲突和随机移动。宿主 Release、ASan/UBSan 和 Noetic 容器内 3 项核心测试均通过。
 - [独立对照](src/boundary_mapping/tests/forest_audit.hpp) 通过排序线段与格平面的交点计算穿越格和格内长度。粗层每帧核对 307,200 格，启用细层时额外核对 110,592 格。两种雷达各 61 帧，3 种模式各 3 轮共 1,098 帧。观测开启时核对直接证据与先验，逐格概率、历史分类和六向前沿均通过。最终历史块与切片也和旧版归档一致。遮挡由合成射线测试覆盖，森林没有逐格遮挡真值。
 - 固定路线中细窗在第 18、27、42、51 帧移动，粗窗只在第 27、42 帧移动。实时 MARSIM 验证另取得 65 组同时间戳的四路调试消息，抽查命中、有效穿越与遮挡三者互斥，且细占据非空。
+
+以下是原独立双层基线。分层模式的计时与同机双层复测见[分层对照](HIERARCHICAL_RAYCAST.md)。
 
 | 三轮统计，各 183 帧 | MID-360 | 通用 360° |
 |---|---:|---:|

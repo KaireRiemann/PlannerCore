@@ -23,6 +23,7 @@ struct Stats {
     double slide_ms=0, ray_ms=0, fusion_ms=0, history_ms=0;
     bool shifted=false;
     Change written{};
+    // 双层射线总耗时 = ray_ms + fine_ray_ms。后者仅独立双遍非零，包含在 fine_ms 中。
     double fine_ms=0,fine_ray_ms=0;
     size_t fine_rays=0,fine_hits=0,fine_visits=0,fine_counted=0,fine_fused=0;
     size_t near_parent_passes=0,handoffs=0;
