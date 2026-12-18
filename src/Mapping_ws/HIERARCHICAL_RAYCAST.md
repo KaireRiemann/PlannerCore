@@ -2,6 +2,8 @@
 
 开启 `fine_grid:=true` 时默认使用分层路径。`hierarchical_raycast:=false` 可切回独立双层。不开细窗时保持单层。实现入口为 [Mapper::integrate](src/boundary_mapping/mapping/map_manager/map_manager.cpp)，核心为 [raycastHierarchical](src/boundary_mapping/mapping/local_probability_map/hierarchical_raycast.cpp)。
 
+本文性能表保留原分层逐次写入基准（`ray_updates:=direct`）。当前 ROS 双层默认按块合并观测（`ray_updates:=block`），详见[自由格更新的四模式对比](RAY_UPDATES.md)。
+
 ## 1. 一次近场遍历如何更新两个分辨率
 
 两层共用世界原点，格宽分别为 `r` 和 `h=r/2`。格索引取 floor，块宽 16 格。细窗每次移动 16 个子格即 8 个完整父格，六个窗面都在父格面上。粗窗每轴至少 3 个块。传感器位于两窗内，沿射线离开凸的细窗后不会再进入。不能直接把这个实现套到旋转窗口、偏移原点、非整数分辨率比或传感器在窗外的情况。
@@ -78,7 +80,7 @@ python3 -B src/Mapping_ws/analysis/hierarchical_bench.py "$(mktemp -d)/bench"
 实时手动飞行可用下列命令，每次运行一种模式。也可将 `forest_live.launch` 换成 `forest_demo.launch` 固定轨迹，追加 `lidar:=2` 切到 GENERAL_360。节点日志 `near_passes` 和 `handoffs` 在分层模式下统计近场父穿越与离开细窗后仍有有效射程的射线数量，独立模式下这两个分层专用计数为 0。`rays_ms` 为两层总射线时间。
 
 ```bash
-roslaunch boundary_mapping forest_live.launch fine_grid:=true hierarchical_raycast:=true
+roslaunch boundary_mapping forest_live.launch fine_grid:=true hierarchical_raycast:=true ray_updates:=direct
 # 结束上一场仿真后切换到独立双层
 roslaunch boundary_mapping forest_live.launch fine_grid:=true hierarchical_raycast:=false
 ```

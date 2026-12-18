@@ -4,7 +4,7 @@
 
 概率地图回答一个位置目前有多大把握被占据。观测缓存回答某帧的传感器从哪里看，哪些地方有端点、穿越或遮挡证据。细地图回答同一个父格内部的几何分布。三者使用同一个世界原点和扫描时间戳，生命周期各不相同。
 
-- **保留直接观测**。在原有 DDA 遍历内写位图，时机早于饱和跳过和同帧命中优先。即使概率完全没变，仍能知道本帧穿过了哪些格。
+- **保留直接观测**。单层与逐次路径在 DDA 中写位图。[分层批量更新](RAY_UPDATES.md)在 DDA 中保留穿越与有效穿越标志，按块提交位图后再融合概率。即使概率完全没变，仍能知道本帧穿过了哪些格。
 - **按需判断遮挡**。只在查询时沿有效命中射线向后延长。没有射线支持的地方保持未观测，不生成自由证据。
 - **两层同时看原始扫描**。粗层覆盖整个窗口并独占历史写入权。可选细层在近场截断，保留重叠区的后验，新进入区域从未知开始。通过父格查询合并两层风险，不交换概率。
 - **当前范围**。位图、短时投票、遮挡查询、双层局部概率、RViz 和测试均已实现。长期动态跟踪、细线识别、历史准入策略与预测避障仍需独立验证。保持原来粗层的分类写入规则，移动目标的回波仍可能写入粗历史。
@@ -16,8 +16,8 @@
   ├─ 粗窗与可选细窗换入，粗窗按需从历史分类恢复弱先验
   │   └─ 冻结概率，开始当前观测帧
   │       └─ 按盲区 / 量程 / 窗口裁剪，近场细步同步投父格，远场粗步
-  │           ├─ record 写入本帧证据和更新前分类
-  │           └─ 原有 HitPriorityBatch 计数、限幅与分类
+  │           ├─ 逐次或按块写入本帧证据和更新前分类
+  │           └─ 命中优先计数、限幅与分类
   └─ 仅粗层已确认变化 → SQLite 历史与 Frontier
 读取方
   ├─ direct / forEachObserved / hits / votes
@@ -152,7 +152,7 @@ export ROS_MASTER_URI=http://127.0.0.1:11473
 roslaunch boundary_mapping forest_live.launch fine_grid:=true
 ```
 
-`mapping.launch`、`forest_live.launch`、`forest_demo.launch` 都支持 `observation_frames:=4`、`min_chord_fraction:=0.5`、`fine_grid:=false` 和 `hierarchical_raycast:=true`。帧数可设 0–8，0 关闭观测留存，细层仍可独立运行。长度比例范围 0–1，0 接受任意正长度段。实时与回放 RViz 均增加 Observations 组，子项默认关闭。可先关闭 Local map 和 History 的占据显示，避免粗格遮住细格。紫色大框是粗窗，青色小框是细窗。
+`mapping.launch`、`forest_live.launch`、`forest_demo.launch` 都支持 `observation_frames:=4`、`min_chord_fraction:=0.5`、`fine_grid:=false`、`hierarchical_raycast:=true` 和 `ray_updates:=block`。帧数可设 0–8，0 关闭观测留存，细层仍可独立运行。长度比例范围 0–1，0 接受任意正长度段。实时与回放 RViz 均增加 Observations 组，子项默认关闭。可先关闭 Local map 和 History 的占据显示，避免粗格遮住细格。紫色大框是粗窗，青色小框是细窗。
 
 | 图层 | 话题后缀，前缀为 `/boundary_mapping/` | 内容 |
 |---|---|---|
