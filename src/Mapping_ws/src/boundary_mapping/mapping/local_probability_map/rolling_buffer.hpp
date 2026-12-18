@@ -6,14 +6,14 @@
 namespace mapping {
 using namespace history;
 
-enum class RayUpdates { Direct, Block, Saturated, Sorted, Simd };
-inline RayUpdates parseRayUpdates(const std::string& name) {
-    if (name=="direct") return RayUpdates::Direct;
-    if (name=="block") return RayUpdates::Block;
-    if (name=="saturated") return RayUpdates::Saturated;
-    if (name=="simd") return RayUpdates::Simd;
-    if (name=="sorted") return RayUpdates::Sorted;
-    throw std::invalid_argument("ray_updates must be direct, block, saturated, sorted or simd");
+enum class RayUpdates { Direct, Block, Saturated, Sorted, Simd, SimdRefill };
+
+/** @brief 判断是否请求向量遍历，不检查本机指令集。
+ * @param mode 已解析的更新策略。
+ * @return 固定批次和动态补位返回真。纯查询可重入。
+ */
+inline bool requestsSimd(RayUpdates mode) {
+    return mode == RayUpdates::Simd || mode == RayUpdates::SimdRefill;
 }
 
 struct Config {
@@ -42,6 +42,7 @@ struct Stats {
     size_t pass_cells=0,fast_skips=0,fine_pass_cells=0,fine_fast_skips=0;
     size_t sorted_rays=0,scratch_bytes=0;
     double sort_ms=0;
+    size_t simd_refills = 0;  // 尚有其他有效通道时补入的有效射线数
     size_t simd_rays=0,simd_packets=0,simd_slots=0,simd_active=0,block_runs=0;
 };
 

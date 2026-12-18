@@ -139,39 +139,63 @@ void raycastHierarchical(RollingBuffer& coarse,RollingBuffer& fine,const Config&
     cast<Mode::Direct>(coarse,fine,cfg,o,p,stats,near,0);
 }
 
-void castScan(RollingBuffer& coarse,RollingBuffer& fine,const Config& cfg,Point o,
-              const std::vector<Point>& cloud,Stats& stats,Stats& near) {
-    if (cfg.ray_updates==RayUpdates::Direct || cloud.size()>RollingBuffer::max_batch_rays) {
-        for (auto p:cloud) raycastHierarchical(coarse,fine,cfg,o,p,stats,near);
+/** @brief 对同一采样帧执行分层遍历，保持每层独立的命中优先语义。
+ * @param[in,out] coarse 已开启观测帧的粗窗，调用期间单写。
+ * @param[in,out] fine 同一时刻的半格宽细窗，边界与父格对齐。
+ * @param config 已验证的地图参数。
+ * @param sensor_m 帧采样时传感器世界坐标（米）。
+ * @param cloud 世界系端点（米），借用至本次调用结束。
+ * @param[in,out] stats 粗层与调度统计。
+ * @param[in,out] near 细层统计。
+ */
+void castScan(RollingBuffer &coarse, RollingBuffer &fine, const Config &config, Point sensor_m,
+              const std::vector<Point> &cloud, Stats &stats, Stats &near) {
+    // 超过暂存字容量时整帧回退，禁止混用两种计数池。
+    if (config.ray_updates == RayUpdates::Direct || cloud.size() > RollingBuffer::max_batch_rays) {
+        for (auto endpoint : cloud) {
+            raycastHierarchical(coarse, fine, config, sensor_m, endpoint, stats, near);
+        }
         return;
     }
-    if (cfg.ray_updates==RayUpdates::Saturated) {
-        for (auto p:cloud) cast<Mode::Saturated>(coarse,fine,cfg,o,p,stats,near,0);
+    if (config.ray_updates == RayUpdates::Saturated) {
+        for (auto endpoint : cloud) {
+            cast<Mode::Saturated>(coarse, fine, config, sensor_m, endpoint, stats, near, 0);
+        }
         return;
     }
-    if (cfg.ray_updates==RayUpdates::Simd && simdAvailable()) {
-        castSimd(coarse,fine,cfg,o,cloud,stats,near);
+
+    // 固定和补位共用硬件检查；不支持时使用同样保持原序的块内计数。
+    if (requestsSimd(config.ray_updates) && simdAvailable()) {
+        castSimd(coarse, fine, config, sensor_m, cloud, stats, near);
         return;
     }
-    if (cfg.ray_updates==RayUpdates::Block || cfg.ray_updates==RayUpdates::Simd) {
-        for (auto p:cloud) cast<Mode::Block>(coarse,fine,cfg,o,p,stats,near,0);
+    if (config.ray_updates == RayUpdates::Block || requestsSimd(config.ray_updates)) {
+        for (auto endpoint : cloud) {
+            cast<Mode::Block>(coarse, fine, config, sensor_m, endpoint, stats, near, 0);
+        }
         return;
     }
     // 首个端点决定阴影和亚体素样本。先按原序登记所有命中，只重排穿越。
-    const auto start=std::chrono::steady_clock::now();
-    std::array<uint32_t,Buckets> cursor{};
+    const auto start = std::chrono::steady_clock::now();
+    std::array<uint32_t, Buckets> cursor{};
     std::vector<uint16_t> keys(cloud.size());
     std::vector<uint32_t> order(cloud.size());
-    for (uint32_t i=0;i<cloud.size();++i) {
-        cast<Mode::RegisterHits>(coarse,fine,cfg,o,cloud[i],stats,near,i);
-        keys[i]=directionBucket(o,cloud[i]);
-        ++cursor[keys[i]];
+    for (uint32_t index = 0; index < cloud.size(); ++index) {
+        cast<Mode::RegisterHits>(coarse, fine, config, sensor_m, cloud[index], stats, near, index);
+        keys[index] = directionBucket(sensor_m, cloud[index]);
+        ++cursor[keys[index]];
     }
-    std::exclusive_scan(cursor.begin(),cursor.end(),cursor.begin(),0u);
-    for (uint32_t i=0;i<cloud.size();++i) order[cursor[keys[i]]++]=i;
-    stats.sorted_rays=order.size();
-    stats.scratch_bytes+=keys.capacity()*sizeof(uint16_t)+order.capacity()*sizeof(uint32_t)+sizeof(cursor);
-    stats.sort_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-    for (uint32_t i:order) cast<Mode::SortedPasses>(coarse,fine,cfg,o,cloud[i],stats,near,i);
+    std::exclusive_scan(cursor.begin(), cursor.end(), cursor.begin(), 0u);
+    for (uint32_t index = 0; index < cloud.size(); ++index) {
+        order[cursor[keys[index]]++] = index;
+    }
+    stats.sorted_rays = order.size();
+    stats.scratch_bytes +=
+        keys.capacity() * sizeof(uint16_t) + order.capacity() * sizeof(uint32_t) + sizeof(cursor);
+    stats.sort_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    for (uint32_t index : order) {
+        cast<Mode::SortedPasses>(coarse, fine, config, sensor_m, cloud[index], stats, near, index);
+    }
 }
 } // namespace mapping

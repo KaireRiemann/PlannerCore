@@ -1,3 +1,4 @@
+#include "config/ray_updates.hpp"
 #include "local_probability_map/raycast.hpp"
 #include "cloud_callback.hpp"
 #include "window_display.hpp"
@@ -158,44 +159,62 @@ class Node {
             publish(archive_frontier,c->header,map->frontierCells(box),r);
     }
 public:
+    /** @brief 在 ROS 主线程解析参数，建立地图及同时间戳回调。
+     * @details 雷达外参平移为米。非法配置抛异常；向量指令不可用时提示回退。
+     */
     Node() {
-        std::string path,id;
-        std::vector<double> t;
+        // 显式选择射线调度，保持未开启双层的行为。
+
+        std::string path, id;
+        std::vector<double> translation_m;
         Config cfg;
-        int depth=priv.param("observation_frames",4);
-        if (depth<0 || depth>8) throw std::invalid_argument("observation_frames must be 0..8");
-        cfg.observation_frames=size_t(depth);
-        priv.param("min_chord_fraction",cfg.min_chord_fraction,cfg.min_chord_fraction);
-        priv.param("fine_grid",cfg.fine_grid,false);
-        priv.param("hierarchical_raycast",cfg.hierarchical_raycast,true);
-        cfg.ray_updates=parseRayUpdates(priv.param<std::string>("ray_updates","block"));
-        if (cfg.ray_updates==RayUpdates::Simd) {
-            if (!cfg.fine_grid || !cfg.hierarchical_raycast)
-                ROS_WARN("ray_updates=simd is only active with fine_grid and hierarchical_raycast");
-            else if (!simdAvailable())
-                ROS_WARN("SIMD unavailable on this build or CPU, using block");
+        int depth = priv.param("observation_frames", 4);
+        if (depth < 0 || depth > 8) {
+            throw std::invalid_argument("observation_frames must be 0..8");
         }
-        if (priv.param("publish_forest_tf",false))
-            forest_tf=std::make_unique<tf2_ros::TransformBroadcaster>();
-        priv.param<std::string>("frame",frame,"world");
-        priv.param("resolution",cfg.resolution,cfg.resolution);
-        priv.param("range",cfg.range,cfg.range);
-        priv.param("blind",cfg.blind,cfg.blind);
-        int cache_blocks=256;
-        priv.param("cache_blocks",cache_blocks,cache_blocks);
-        if (cache_blocks<0) throw std::invalid_argument("negative cache size");
-        cfg.cache_blocks=size_t(cache_blocks);
-        if (!priv.getParam("database",path) || path.empty() || !priv.getParam("map_id",id) ||
-            id.empty() || !priv.getParam("lidar_translation",t) || t.size()!=3)
+        cfg.observation_frames = size_t(depth);
+        priv.param("min_chord_fraction", cfg.min_chord_fraction, cfg.min_chord_fraction);
+        priv.param("fine_grid", cfg.fine_grid, false);
+        priv.param("hierarchical_raycast", cfg.hierarchical_raycast, true);
+        cfg.ray_updates = parseRayUpdates(priv.param<std::string>("ray_updates", "block"));
+        if (requestsSimd(cfg.ray_updates)) {
+            if (!cfg.fine_grid || !cfg.hierarchical_raycast) {
+                ROS_WARN("SIMD traversal is only active with fine_grid and hierarchical_raycast");
+            } else if (!simdAvailable()) {
+                ROS_WARN("SIMD unavailable on this build or CPU, using block");
+            } else if (cfg.ray_updates == RayUpdates::SimdRefill) {
+                ROS_INFO("SIMD dynamic lane refill enabled");
+            }
+        }
+
+        // 配置发布与地图存储，随后注册单写回调。
+        if (priv.param("publish_forest_tf", false)) {
+            forest_tf = std::make_unique<tf2_ros::TransformBroadcaster>();
+        }
+        priv.param<std::string>("frame", frame, "world");
+        priv.param("resolution", cfg.resolution, cfg.resolution);
+        priv.param("range", cfg.range, cfg.range);
+        priv.param("blind", cfg.blind, cfg.blind);
+        int cache_blocks = 256;
+        priv.param("cache_blocks", cache_blocks, cache_blocks);
+        if (cache_blocks < 0) {
+            throw std::invalid_argument("negative cache size");
+        }
+        cfg.cache_blocks = size_t(cache_blocks);
+        if (!priv.getParam("database", path) || path.empty() || !priv.getParam("map_id", id) ||
+            id.empty() || !priv.getParam("lidar_translation", translation_m) ||
+            translation_m.size() != 3) {
             throw std::invalid_argument("need database, map_id and lidar_translation[3]");
-        std::copy(t.begin(),t.end(),extrinsic.begin());
-        map=std::make_unique<Mapper>(cfg,path,id+"/"+frame);
-        sync.registerCallback(boost::bind(&Node::update,this,boost::placeholders::_1,boost::placeholders::_2));
-        ROS_INFO("Waiting for exact cloud/odom pairs in %s",frame.c_str());
+        }
+        std::copy(translation_m.begin(), translation_m.end(), extrinsic.begin());
+        map = std::make_unique<Mapper>(cfg, path, id + "/" + frame);
+        sync.registerCallback(
+            boost::bind(&Node::update, this, boost::placeholders::_1, boost::placeholders::_2));
+        ROS_INFO("Waiting for exact cloud/odom pairs in %s", frame.c_str());
     }
 };
-}
-int main(int argc,char** argv) {
+} // namespace mapping
+int main(int argc, char **argv) {
     ros::init(argc,argv,"boundary_mapping");
     try { mapping::Node node; ros::spin(); }
     catch (const std::exception& e) { ROS_FATAL("%s",e.what()); return 1; }
