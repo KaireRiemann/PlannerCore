@@ -1,3 +1,4 @@
+#include "local_probability_map/raycast.hpp"
 #include "cloud_callback.hpp"
 #include "window_display.hpp"
 #include <message_filters/subscriber.h>
@@ -99,9 +100,11 @@ class Node {
         }
         last=c->header.stamp;
         ++frames;
-        ROS_INFO("frame=%u rays=%zu hits=%zu transitions=%zu changed=%zu shift=%d restored=%zu near_passes=%zu handoffs=%zu rays_ms=%.3f",
+        ROS_INFO("frame=%u rays=%zu hits=%zu transitions=%zu changed=%zu shift=%d restored=%zu near_passes=%zu handoffs=%zu rays_ms=%.3f pass_cells=%zu fast_skips=%zu sort_ms=%.3f simd_packets=%zu block_runs=%zu",
                  frames,s.rays,s.hits,s.transitions,s.written.voxels,int(s.shifted),s.restored,
-                 s.near_parent_passes,s.handoffs,s.ray_ms+s.fine_ray_ms);
+                 s.near_parent_passes,s.handoffs,s.ray_ms+s.fine_ray_ms,
+                 s.pass_cells+s.fine_pass_cells,s.fast_skips+s.fine_fast_skips,s.sort_ms,
+                 s.simd_packets,s.block_runs);
         auto box=map->window();
         double r=map->config().resolution;
         if (window.getNumSubscribers()) window.publish(display.draw(*o,scan.origin,box,r,map->fineMap()));
@@ -165,6 +168,13 @@ public:
         priv.param("min_chord_fraction",cfg.min_chord_fraction,cfg.min_chord_fraction);
         priv.param("fine_grid",cfg.fine_grid,false);
         priv.param("hierarchical_raycast",cfg.hierarchical_raycast,true);
+        cfg.ray_updates=parseRayUpdates(priv.param<std::string>("ray_updates","block"));
+        if (cfg.ray_updates==RayUpdates::Simd) {
+            if (!cfg.fine_grid || !cfg.hierarchical_raycast)
+                ROS_WARN("ray_updates=simd is only active with fine_grid and hierarchical_raycast");
+            else if (!simdAvailable())
+                ROS_WARN("SIMD unavailable on this build or CPU, using block");
+        }
         if (priv.param("publish_forest_tf",false))
             forest_tf=std::make_unique<tf2_ros::TransformBroadcaster>();
         priv.param<std::string>("frame",frame,"world");

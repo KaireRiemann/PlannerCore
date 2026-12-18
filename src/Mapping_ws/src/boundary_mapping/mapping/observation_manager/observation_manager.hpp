@@ -41,6 +41,17 @@ class ObservationFrame {
     void buildShadows() const;
     void reset(Box win,Point origin,uint64_t id,uint64_t stamp);
     void activate(size_t slot,Block b);
+    // 同格所有射线已按帧合并，qualified 为各次独立弦长判断的 OR。
+    void recordBatch(size_t slot,int i,float old,bool hit,bool pass,bool qualified) {
+        auto& t=*tiles[slot];
+        const int w=i>>6;
+        const uint64_t bit=uint64_t(1)<<(i&63);
+        if (old<model.free_limit) t.was_free[w]|=bit;
+        if (old>=model.occ_limit) t.was_occupied[w]|=bit;
+        if (hit) t.hits[w]|=bit;
+        if (pass) t.passes[w]|=bit;
+        if (qualified) t.long_passes[w]|=bit;
+    }
     // 在概率计数前调用。饱和跳过、hit 覆盖 miss 均不丢失观测。
     void record(size_t slot,int i,float old,const Point* endpoint,double chord) {
         auto& t=*tiles[slot];

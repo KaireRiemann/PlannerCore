@@ -1,34 +1,26 @@
 #include "raycast.hpp"
+#include "ray_extent.hpp"
+#include <chrono>
+#include <numeric>
 
 namespace mapping {
 namespace {
-// 整除向负无穷取整。在负半轴上 -1 和 -2 都属于父格 -1。
-inline int parentOf(int v) { return (v-int(unsigned(v)&1u))/2; }
+enum class Mode { Direct, Block, Saturated, RegisterHits, SortedPasses };
 
-struct Extent {
-    double end;
-    bool hit;
-    Index target{};
-};
-
-Extent clip(const RollingBuffer& grid,Point o,Point dir,Point p,double len,double range,double r) {
-    auto w=grid.window();
-    Extent e{std::min(len,range),len<=range};
-    for (int a=0;a<3;++a) {
-        const double lo=w.lo[a]*r,hi=w.hi[a]*r;
-        if (p[a]<lo || p[a]>=hi) e.hit=false;
-        if (dir[a]!=0) e.end=std::min(e.end,((dir[a]>0?hi:lo)-o[a])/dir[a]);
-    }
-    if (e.hit) {
-        e.target=quantize(p,r);
-        e.hit=inside(w,e.target);
-    }
-    return e;
-}
-} // namespace
-
-void raycastHierarchical(RollingBuffer& coarse,RollingBuffer& fine,const Config& cfg,
-                         Point o,Point p,Stats& stats,Stats& near) {
+template<Mode mode>
+void cast(RollingBuffer& coarse,RollingBuffer& fine,const Config& cfg,
+          Point o,Point p,Stats& stats,Stats& near,uint32_t sequence) {
+    auto hit=[&](RollingBuffer& grid,[[maybe_unused]] Index g,Stats& st) {
+        if constexpr (mode==Mode::Direct) grid.add(g,&p,0.,st);
+        else if constexpr (mode!=Mode::SortedPasses) grid.stageHit(g,p,sequence,st);
+        if constexpr (mode!=Mode::RegisterHits) ++st.hits;
+    };
+    auto pass=[&](RollingBuffer& grid,Index g,double chord,Stats& st) {
+        if constexpr (mode==Mode::Direct) grid.add(g,nullptr,chord,st);
+        else if constexpr (mode==Mode::Block) grid.stagePass<RayUpdates::Block>(g,chord,sequence,st);
+        else if constexpr (mode==Mode::Saturated) grid.stagePass<RayUpdates::Saturated>(g,chord,sequence,st);
+        else grid.stagePass<RayUpdates::Sorted>(g,chord,sequence,st);
+    };
     Point d{p[0]-o[0],p[1]-o[1],p[2]-o[2]};
     const double len=std::hypot(d[0],d[1],d[2]);
     if (!std::isfinite(len) || len<=cfg.blind) return;
@@ -36,17 +28,19 @@ void raycastHierarchical(RollingBuffer& coarse,RollingBuffer& fine,const Config&
     const double r=cfg.resolution,h=r*0.5;
     const Extent outer=clip(coarse,o,d,p,len,cfg.range,r);
     if (outer.end<=cfg.blind) return;
-    ++stats.rays;
-    if (outer.hit) { coarse.add(outer.target,&p,0.,stats); ++stats.hits; }
+    if constexpr (mode!=Mode::RegisterHits) ++stats.rays;
+    if (outer.hit) hit(coarse,outer.target,stats);
     const Extent inner=clip(fine,o,d,p,len,cfg.range,h);
     if (inner.end<=cfg.blind) {
+        if constexpr (mode==Mode::RegisterHits) return;
         // 盲区已覆盖本方向的整个细窗。
         walkSegment(coarse.window(),r,o,d,cfg.blind,outer.end,outer.hit ? &outer.target : nullptr,
-                    [&](Index g,double chord){ coarse.add(g,nullptr,chord,stats); });
+                    [&](Index g,double chord){ pass(coarse,g,chord,stats); });
         return;
     }
-    ++near.rays;
-    if (inner.hit) { fine.add(inner.target,&p,0.,near); ++near.hits; }
+    if constexpr (mode!=Mode::RegisterHits) ++near.rays;
+    if (inner.hit) hit(fine,inner.target,near);
+    if constexpr (mode==Mode::RegisterHits) return;
 
     Point start{},cross{},stride{},parent_cross{};
     Index step{},parent{};
@@ -84,7 +78,7 @@ void raycastHierarchical(RollingBuffer& coarse,RollingBuffer& fine,const Config&
         if ((unsigned(child[a])&1u)==unsigned(step[a]>0)) mask|=1u<<a;
     while (inside(fine.window(),child) && !(inner.hit && child==inner.target)) {
         const double next=std::min({cross[0],cross[1],cross[2]});
-        if (next>t) fine.add(child,nullptr,std::min(next,inner.end)-t,near);
+        if (next>t) pass(fine,child,std::min(next,inner.end)-t,near);
         if (next>=inner.end) break;
         const double eps=16*std::numeric_limits<double>::epsilon()*std::max(1.,std::abs(next));
         unsigned axes=0;
@@ -97,7 +91,7 @@ void raycastHierarchical(RollingBuffer& coarse,RollingBuffer& fine,const Config&
         // 父面的并轴和弦长由父面自身的交点时间决定。
         if ((axes&mask) && exit<inner.end && !(outer.hit && parent==outer.target)) {
             if (exit>enter) {
-                coarse.add(parent,nullptr,exit-enter,stats);
+                pass(coarse,parent,exit-enter,stats);
                 ++stats.near_parent_passes;
             }
             advanceParent();
@@ -112,16 +106,72 @@ void raycastHierarchical(RollingBuffer& coarse,RollingBuffer& fine,const Config&
     while (inside(fine.window(),{2*parent[0],2*parent[1],2*parent[2]})) {
         if (outer.hit && parent==outer.target) return;
         if (exit>enter) {
-            coarse.add(parent,nullptr,std::min(exit,outer.end)-enter,stats);
+            pass(coarse,parent,std::min(exit,outer.end)-enter,stats);
             ++stats.near_parent_passes;
         }
         if (exit>=outer.end) return;
         advanceParent();
     }
     while (inside(coarse.window(),parent) && !(outer.hit && parent==outer.target)) {
-        if (exit>enter) coarse.add(parent,nullptr,std::min(exit,outer.end)-enter,stats);
+        if (exit>enter) pass(coarse,parent,std::min(exit,outer.end)-enter,stats);
         if (exit>=outer.end) return;
         advanceParent();
     }
+}
+// 同原点射线按立方体投影分桶。长短不同但同向的射线共享近场访问路径。
+constexpr unsigned Side=8, Buckets=6*Side*Side;
+unsigned directionBucket(Point o,Point p) {
+    const Point d{p[0]-o[0],p[1]-o[1],p[2]-o[2]};
+    if (!std::isfinite(d[0]) || !std::isfinite(d[1]) || !std::isfinite(d[2])) return 0;
+    int a=std::abs(d[1])>std::abs(d[0]) ? 1 : 0;
+    if (std::abs(d[2])>std::abs(d[a])) a=2;
+    if (!d[a]) return 0;
+    auto bin=[&](int axis) {
+        const double u=d[axis]/std::abs(d[a]);
+        return std::min(Side-1,unsigned((u+1)*(Side/2)));
+    };
+    return (2*a+(d[a]<0))*Side*Side+bin((a+1)%3)*Side+bin((a+2)%3);
+}
+} // namespace
+
+void raycastHierarchical(RollingBuffer& coarse,RollingBuffer& fine,const Config& cfg,
+                         Point o,Point p,Stats& stats,Stats& near) {
+    cast<Mode::Direct>(coarse,fine,cfg,o,p,stats,near,0);
+}
+
+void castScan(RollingBuffer& coarse,RollingBuffer& fine,const Config& cfg,Point o,
+              const std::vector<Point>& cloud,Stats& stats,Stats& near) {
+    if (cfg.ray_updates==RayUpdates::Direct || cloud.size()>RollingBuffer::max_batch_rays) {
+        for (auto p:cloud) raycastHierarchical(coarse,fine,cfg,o,p,stats,near);
+        return;
+    }
+    if (cfg.ray_updates==RayUpdates::Saturated) {
+        for (auto p:cloud) cast<Mode::Saturated>(coarse,fine,cfg,o,p,stats,near,0);
+        return;
+    }
+    if (cfg.ray_updates==RayUpdates::Simd && simdAvailable()) {
+        castSimd(coarse,fine,cfg,o,cloud,stats,near);
+        return;
+    }
+    if (cfg.ray_updates==RayUpdates::Block || cfg.ray_updates==RayUpdates::Simd) {
+        for (auto p:cloud) cast<Mode::Block>(coarse,fine,cfg,o,p,stats,near,0);
+        return;
+    }
+    // 首个端点决定阴影和亚体素样本。先按原序登记所有命中，只重排穿越。
+    const auto start=std::chrono::steady_clock::now();
+    std::array<uint32_t,Buckets> cursor{};
+    std::vector<uint16_t> keys(cloud.size());
+    std::vector<uint32_t> order(cloud.size());
+    for (uint32_t i=0;i<cloud.size();++i) {
+        cast<Mode::RegisterHits>(coarse,fine,cfg,o,cloud[i],stats,near,i);
+        keys[i]=directionBucket(o,cloud[i]);
+        ++cursor[keys[i]];
+    }
+    std::exclusive_scan(cursor.begin(),cursor.end(),cursor.begin(),0u);
+    for (uint32_t i=0;i<cloud.size();++i) order[cursor[keys[i]]++]=i;
+    stats.sorted_rays=order.size();
+    stats.scratch_bytes+=keys.capacity()*sizeof(uint16_t)+order.capacity()*sizeof(uint32_t)+sizeof(cursor);
+    stats.sort_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    for (uint32_t i:order) cast<Mode::SortedPasses>(coarse,fine,cfg,o,cloud[i],stats,near,i);
 }
 } // namespace mapping

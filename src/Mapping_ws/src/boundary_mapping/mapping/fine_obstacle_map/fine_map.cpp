@@ -40,7 +40,7 @@ void FineMap::castIndependent(Point origin,const std::vector<Point>& cloud,Stats
 
 void FineMap::castHierarchical(RollingBuffer& coarse,const Config& config,Point origin,
                                const std::vector<Point>& cloud,Stats& stats,Stats& near) {
-    for (const auto& p:cloud) raycastHierarchical(coarse,buffer,config,origin,p,stats,near);
+    castScan(coarse,buffer,config,origin,cloud,stats,near);
 }
 
 void FineMap::finish(Stats& stats,Stats& near) {
@@ -50,6 +50,10 @@ void FineMap::finish(Stats& stats,Stats& near) {
     stats.fine_visits=near.visits;
     stats.fine_counted=near.counted;
     stats.fine_fused=near.fused;
+    stats.fine_pass_cells=near.pass_cells;
+    stats.fine_fast_skips=near.fast_skips;
+    stats.scratch_bytes+=near.scratch_bytes;
+    stats.block_runs+=near.block_runs;
 }
 
 LayerView FineMap::summarize(Index g,State coarse) const {

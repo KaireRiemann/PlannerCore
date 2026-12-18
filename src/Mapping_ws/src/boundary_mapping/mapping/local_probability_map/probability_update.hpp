@@ -15,6 +15,10 @@ struct Model {
         return l < free_limit ? State::Free :
                l >= occ_limit ? State::Occupied : State::Unknown;
     }
+    float posterior(float old,int32_t votes) const {
+        const float increment=votes>0 ? votes*hit : (-votes)*miss;
+        return std::clamp(old+increment,low,high);
+    }
 };
 
 class HitPriorityBatch {
@@ -58,8 +62,7 @@ public:
                 int i=w*64+__builtin_ctzll(touched[w]);
                 int c=count[i];
                 State before=m.classify(L[i]);
-                float inc=c>0 ? c*m.hit : (-c)*m.miss;
-                L[i]=std::clamp(L[i]+inc,m.low,m.high);
+                L[i]=m.posterior(L[i],c);
                 State after=m.classify(L[i]);
                 if (before!=after) on_change(i,before,after);
                 ++visited;

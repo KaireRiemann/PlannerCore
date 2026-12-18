@@ -4,6 +4,7 @@
   <arg name="min_chord_fraction" default="0.5"/>
   <arg name="fine_grid" default="false"/>
   <arg name="hierarchical_raycast" default="true"/>
+  <arg name="ray_updates" default="block"/>
   <arg name="lidar" default="3" doc="3 = MID-360, 2 = GENERAL_360" />
   <arg name="bag" default="$(find boundary_mapping)/../../runs/forest/lidar$(arg lidar)/forest.bag" />
   <!-- 每次启动使用新库，防止上一轮的历史直接填满局部窗口。 -->
@@ -24,6 +25,7 @@
     <arg name="min_chord_fraction" value="$(arg min_chord_fraction)"/>
     <arg name="fine_grid" value="$(arg fine_grid)"/>
     <arg name="hierarchical_raycast" value="$(arg hierarchical_raycast)"/>
+    <arg name="ray_updates" value="$(arg ray_updates)"/>
   </include>
   <node if="$(arg rviz)" pkg="rviz" type="rviz" name="forest_rviz"
         args="-d $(find boundary_mapping)/launch/forest.rviz">

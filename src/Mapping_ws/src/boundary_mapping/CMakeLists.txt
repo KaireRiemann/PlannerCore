@@ -3,6 +3,7 @@ project(boundary_mapping LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(SQLite3 REQUIRED)
+option(MAPPING_DISABLE_SIMD "Use scalar block traversal on all CPUs" OFF)
 option(MAPPING_ROS "Build ROS1 adapter and bag replay" ON)
 if(MAPPING_ROS)
   find_package(catkin REQUIRED COMPONENTS roscpp rosbag nav_msgs sensor_msgs message_filters geometry_msgs visualization_msgs tf2_ros)
@@ -15,6 +16,7 @@ add_library(boundary_core STATIC
   mapping/local_probability_map/rolling_buffer.cpp
   mapping/local_probability_map/raycast.cpp
   mapping/local_probability_map/hierarchical_raycast.cpp
+  mapping/local_probability_map/simd_raycast.cpp
   mapping/global_history_map/boundary_codec.cpp
   mapping/global_history_map/block_cache.cpp
   mapping/global_history_map/history_storage.cpp
@@ -24,6 +26,9 @@ add_library(boundary_core STATIC
   mapping/map_manager/map_manager.cpp
   mapping/map_manager/map_sliding.cpp
   mapping/map_manager/map_query.cpp)
+if(MAPPING_DISABLE_SIMD)
+  target_compile_definitions(boundary_core PRIVATE MAPPING_DISABLE_SIMD)
+endif()
 target_include_directories(boundary_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/mapping)
 target_link_libraries(boundary_core PUBLIC SQLite::SQLite3)
 target_compile_options(boundary_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -49,7 +54,8 @@ add_executable(history_check tests/history_check.cpp)
 add_executable(mapper_check tests/mapper_check.cpp)
 add_executable(observation_check tests/observation_check.cpp)
 add_executable(hierarchical_check tests/hierarchical_check.cpp)
-foreach(test_name history_check mapper_check observation_check hierarchical_check)
+add_executable(ray_updates_check tests/ray_updates_check.cpp)
+foreach(test_name history_check mapper_check observation_check hierarchical_check ray_updates_check)
   target_link_libraries(${test_name} PRIVATE boundary_core)
   add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()

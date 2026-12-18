@@ -38,6 +38,7 @@ struct Pair {
     Config c,f;
     RollingBuffer a,b,x,y;
     size_t tests=0;
+    bool packets=false;
     explicit Pair(Config cfg):c(cfg),f(cfg),a(c),b(c),x(fine()),y(f) {
         for (auto g:{&a,&b}) g->bind({{-32,-32,-16},{48,48,32}});
         for (auto g:{&x,&y}) g->bind({{-16,-16,-16},{32,32,32}});
@@ -51,7 +52,14 @@ struct Pair {
         ++tests;
         Stats s,t,u,v;
         for (auto g:{&a,&b,&x,&y}) g->beginFrame(o,tests);
-        for (auto p:cloud) {
+        if (packets) {
+            Config base=c;
+            base.ray_updates=RayUpdates::Block;
+            castScan(a,x,base,o,cloud,s,u);
+            castScan(b,y,c,o,cloud,t,v);
+            check(s.near_parent_passes==t.near_parent_passes && s.handoffs==t.handoffs,"handoffs");
+            check(t.simd_packets==(simdAvailable() ? (cloud.size()+7)/8 : 0),"SIMD dispatch");
+        } else for (auto p:cloud) {
             raycast(a,c,o,p,s);
             raycast(x,f,o,p,u);
             raycastHierarchical(b,y,c,o,p,t,v);
@@ -73,7 +81,42 @@ struct Pair {
 };
 }
 
+void simdEdges() {
+    std::mt19937 rng(98419);
+    for (double r:{0.25,0.2}) for (double blind:{0.,0.2,2.5}) {
+        Config cfg;
+        cfg.ray_updates=RayUpdates::Simd;
+        cfg.observation_frames=1;
+        cfg.resolution=r;
+        cfg.blind=blind;
+        cfg.range=48*r;
+        Pair group(cfg);
+        group.packets=true;
+        // 一路单独启用。正负轴、棱角、窗面前后一个浮点步长。
+        std::vector<Point> rays;
+        for (int dx=-1;dx<=1;++dx) for (int dy=-1;dy<=1;++dy)
+        for (int dz=-1;dz<=1;++dz) for (double k:{0.5,8.,16.,32.,48.,64.}) {
+            Point p{dx*k*r,dy*k*r,dz*k*r};
+            for (double x:{p[0],std::nextafter(p[0],-INFINITY),std::nextafter(p[0],INFINITY)}) {
+                p[0]=x;
+                group.frame({0,0,0},{p});
+                rays.push_back(p);
+            }
+        }
+        // 随机打乱长短射线，覆盖所有尾包宽度、同格写入与边角跨块。
+        for (int n=1;n<=32;++n) {
+            std::shuffle(rays.begin(),rays.end(),rng);
+            std::vector<Point> cloud(rays.begin(),rays.begin()+n);
+            group.frame({0,0,0},cloud);
+            group.frame({7.5*r,0.5*r,0},cloud);
+            group.frame({0,0,0},std::vector<Point>(n,Point{64*r,64*r,64*r}));
+        }
+    }
+    std::cout<<"3492 packet edge cases passed, vector path "<<simdAvailable()<<"\n";
+}
+
 int main() {
+    simdEdges();
     Config cfg;
     cfg.observation_frames=1;
     cfg.blind=0;

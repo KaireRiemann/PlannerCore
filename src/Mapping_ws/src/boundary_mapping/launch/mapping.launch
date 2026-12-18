@@ -13,11 +13,13 @@
   <arg name="min_chord_fraction" default="0.5"/>
   <arg name="fine_grid" default="false"/>
   <arg name="hierarchical_raycast" default="true"/>
+  <arg name="ray_updates" default="block"/>
   <node pkg="boundary_mapping" type="mapping_node" name="boundary_mapping" output="screen">
     <param name="observation_frames" type="int" value="$(arg observation_frames)"/>
     <param name="min_chord_fraction" type="double" value="$(arg min_chord_fraction)"/>
     <param name="fine_grid" type="bool" value="$(arg fine_grid)"/>
     <param name="hierarchical_raycast" type="bool" value="$(arg hierarchical_raycast)"/>
+    <param name="ray_updates" type="str" value="$(arg ray_updates)"/>
     <remap from="cloud" to="$(arg cloud)" />
     <remap from="odom" to="$(arg odom)" />
     <param name="publish_forest_tf" type="bool" value="$(arg publish_forest_tf)" />
