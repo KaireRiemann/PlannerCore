@@ -1,5 +1,7 @@
 # Mapping_ws · ROS1 概率建图与探索历史
 
+[球坐标分流、多视点前沿与无回波实验](BEAM_FRONTIER.md) · [三视点效果图](results/beams/summary.png) · [直接启动](src/boundary_mapping/launch/beam_demo.launch)
+
 [动态障碍物处理分析与横穿实验](DYNAMIC_OBSTACLES.md) · [逐帧对照数据](results/dynamic/crossing.csv)
 
 [动态补位、固定 SIMD 对比与系统现状](SIMD_REFILL.md) · [SIMD 分层遍历与 block 对比](SIMD_RAYCAST.md) · [自由格批量更新与四模式实测](RAY_UPDATES.md) · [分层 Raycast 设计与双层对照](HIERARCHICAL_RAYCAST.md) · [观测证据与双分辨率设计](OBSERVATION_MANAGER.md) · [双层实测截图](results/observation/rviz.png) · [性能对照](results/observation/summary.json)
