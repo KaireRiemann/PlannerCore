@@ -38,6 +38,7 @@
 #include "livox_lidar_def.h"
 #include "livox_lidar_api.h"
 #include "comm/comm.h"
+#include "comm/beam_queue.h"
 
 namespace livox_ros {
 
@@ -86,6 +87,13 @@ class PubHandler {
   void Uninit();
   void RequestExit();
   void Init();
+    /** @brief 在创建采集线程前启用旁路，之后只读。
+     * @param queue 单生产者观测队列的共享所有权，空指针表示停用。
+     */
+    void SetBeamQueue(std::shared_ptr<BeamQueue> queue) {
+        beams_ = std::move(queue);
+    }
+
   void SetPointCloudConfig(const double publish_freq);
   void SetPointCloudsCallback(PointCloudsCallback cb, void* client_data);
   void AddLidarsExtParam(LidarExtParameter& extrinsic_params);
@@ -116,6 +124,7 @@ class PubHandler {
   ImuDataCallback imu_callback_;
   void* imu_client_data_ = nullptr;
 
+    std::shared_ptr<BeamQueue> beams_;
   PointFrame frame_;
 
   std::deque<RawPacket> raw_packet_queue_;

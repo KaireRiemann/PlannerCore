@@ -199,6 +199,8 @@ typedef struct {
   uint8_t line_num;
   uint64_t time_stamp;
   uint64_t point_interval;
+    uint16_t udp_count = 0;
+    bool clock_synced = false;
   std::vector<uint8_t> raw_data;
 } RawPacket;
 

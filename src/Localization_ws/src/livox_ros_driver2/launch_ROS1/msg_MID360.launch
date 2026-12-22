@@ -1,4 +1,8 @@
 <launch>
+    <arg name="spherical" default="false"/>
+    <arg name="config" default="$(find livox_ros_driver2)/config/MID360_config.json" unless="$(arg spherical)"/>
+    <arg name="config" default="$(find livox_ros_driver2)/config/MID360_spherical.json" if="$(arg spherical)"/>
+    <param name="publish_beams" value="$(arg spherical)"/>
 
 	<!--user configure parameters for ros start-->
 	<arg name="lvx_file_path" default="livox_test.lvx"/>
@@ -23,7 +27,7 @@
 	<param name="output_data_type" value="$(arg output_type)"/>
 	<param name="cmdline_str" type="string" value="$(arg bd_list)"/>
 	<param name="cmdline_file_path" type="string" value="$(arg lvx_file_path)"/>
-	<param name="user_config_path" type="string" value="$(find livox_ros_driver2)/config/MID360_config.json"/>
+	<param name="user_config_path" type="string" value="$(arg config)"/>
 	<param name="frame_id" type="string" value="$(arg msg_frame_id)"/>
 	<param name="enable_lidar_bag" type="bool" value="$(arg lidar_bag)"/>
 	<param name="enable_imu_bag" type="bool" value="$(arg imu_bag)"/>

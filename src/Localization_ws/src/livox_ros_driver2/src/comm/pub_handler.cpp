@@ -23,6 +23,7 @@
 //
 
 #include "pub_handler.h"
+#include "spherical.h"
 
 #include <chrono>
 #include <iostream>
@@ -90,91 +91,106 @@ void PubHandler::SetPointCloudsCallback(PointCloudsCallback cb, void* client_dat
   lidar_listen_id_ = LivoxLidarAddPointCloudObserver(OnLivoxLidarPointCloudCallback, this);
 }
 
+/** @brief SDK 回调只复制有效包，记录球坐标旁路需要的包序和时钟来源。
+ * @param handle 雷达句柄。
+ * @param dev_type 设备类型编码。
+ * @param data SDK 借用至回调返回的包指针，空包忽略。
+ * @param client_data 驱动注册的非拥有上下文，空指针忽略。
+ */
 void PubHandler::OnLivoxLidarPointCloudCallback(uint32_t handle, const uint8_t dev_type,
                                                 LivoxLidarEthernetPacket *data, void *client_data) {
-  PubHandler* self = (PubHandler*)client_data;
-  if (!self) {
-    return;
-  }
-
-  if (data->data_type == kLivoxLidarImuData) {
-    if (self->imu_callback_) {
-      RawImuPoint* imu = (RawImuPoint*) data->data;
-      ImuData imu_data;
-      imu_data.lidar_type = static_cast<uint8_t>(LidarProtoType::kLivoxLidarType);
-      imu_data.handle = handle;
-      imu_data.time_stamp = GetEthPacketTimestamp(data->time_type,
-                                                  data->timestamp, sizeof(data->timestamp));
-      imu_data.gyro_x = imu->gyro_x;
-      imu_data.gyro_y = imu->gyro_y;
-      imu_data.gyro_z = imu->gyro_z;
-      imu_data.acc_x = imu->acc_x;
-      imu_data.acc_y = imu->acc_y;
-      imu_data.acc_z = imu->acc_z;
-      self->imu_callback_(&imu_data, self->imu_client_data_);
+    PubHandler *self = (PubHandler *)client_data;
+    if (!self || !data) {
+        return;
     }
-    return;
-  }
-  RawPacket packet = {};
-  packet.handle = handle;
-  packet.lidar_type = LidarProtoType::kLivoxLidarType;
-  packet.extrinsic_enable = false; 
-  if (dev_type == LivoxLidarDeviceType::kLivoxLidarTypeIndustrialHAP) {
-    packet.line_num = kLineNumberHAP;
-  } else if (dev_type == LivoxLidarDeviceType::kLivoxLidarTypeMid360) {
-    packet.line_num = kLineNumberMid360;
-  } else {
-    packet.line_num = kLineNumberDefault;
-  }
-  packet.data_type = data->data_type;
-  packet.point_num = data->dot_num;
-  packet.point_interval = data->time_interval * 100 / data->dot_num;  //ns
-  packet.time_stamp = GetDirectEthPacketTimestamp(data->time_type,
-                                                  data->timestamp, sizeof(data->timestamp));
-  uint32_t length = data->length - sizeof(LivoxLidarEthernetPacket) + 1;
-  packet.raw_data.insert(packet.raw_data.end(), data->data, data->data + length);
-  {
-    std::unique_lock<std::mutex> lock(self->packet_mutex_);
-    self->raw_packet_queue_.push_back(packet);
-    self->packet_condition_.notify_one();
-  }
 
-  return;
+    if (data->data_type == kLivoxLidarImuData) {
+        if (self->imu_callback_) {
+            RawImuPoint *imu = (RawImuPoint *)data->data;
+            ImuData imu_data;
+            imu_data.lidar_type = static_cast<uint8_t>(LidarProtoType::kLivoxLidarType);
+            imu_data.handle = handle;
+            imu_data.time_stamp =
+                GetEthPacketTimestamp(data->time_type, data->timestamp, sizeof(data->timestamp));
+            imu_data.gyro_x = imu->gyro_x;
+            imu_data.gyro_y = imu->gyro_y;
+            imu_data.gyro_z = imu->gyro_z;
+            imu_data.acc_x = imu->acc_x;
+            imu_data.acc_y = imu->acc_y;
+            imu_data.acc_z = imu->acc_z;
+            self->imu_callback_(&imu_data, self->imu_client_data_);
+        }
+        return;
+    }
+    // 校验可变长负载，拒绝零点数和负载长度下溢。
+    if (data->dot_num == 0 || data->length < sizeof(LivoxLidarEthernetPacket) - 1) {
+        return;
+    }
+    RawPacket packet = {};
+    packet.udp_count = data->udp_cnt;
+    packet.clock_synced = data->time_type == kTimestampTypePtp;
+    packet.handle = handle;
+    packet.lidar_type = LidarProtoType::kLivoxLidarType;
+    packet.extrinsic_enable = false;
+    if (dev_type == LivoxLidarDeviceType::kLivoxLidarTypeIndustrialHAP) {
+        packet.line_num = kLineNumberHAP;
+    } else if (dev_type == LivoxLidarDeviceType::kLivoxLidarTypeMid360) {
+        packet.line_num = kLineNumberMid360;
+    } else {
+        packet.line_num = kLineNumberDefault;
+    }
+    packet.data_type = data->data_type;
+    packet.point_num = data->dot_num;
+    packet.point_interval = data->time_interval * 100 / data->dot_num; // ns
+    packet.time_stamp =
+        GetDirectEthPacketTimestamp(data->time_type, data->timestamp, sizeof(data->timestamp));
+    uint32_t length = data->length - sizeof(LivoxLidarEthernetPacket) + 1;
+    packet.raw_data.insert(packet.raw_data.end(), data->data, data->data + length);
+    {
+        std::unique_lock<std::mutex> lock(self->packet_mutex_);
+        self->raw_packet_queue_.push_back(packet);
+        self->packet_condition_.notify_one();
+    }
+
+    return;
 }
 
+/** @brief 单生产线程先转交定位批次，再非阻塞提交对应原始测量。 */
 void PubHandler::PublishPointCloud() {
-  frame_.base_time = std::numeric_limits<uint64_t>::max();
-  frame_.lidar_num = 0;
+    frame_.base_time = std::numeric_limits<uint64_t>::max();
+    frame_.lidar_num = 0;
 
-  // Calculate Base Time
-  for (auto &process_handler : lidar_process_handlers_) {
-    uint64_t base_time = process_handler.second->GetLidarBaseTime();
-    if (base_time != 0 && base_time < frame_.base_time) {
-      frame_.base_time = base_time;
+    // Calculate Base Time
+    for (auto &process_handler : lidar_process_handlers_) {
+        uint64_t base_time = process_handler.second->GetLidarBaseTime();
+        if (base_time != 0 && base_time < frame_.base_time) {
+            frame_.base_time = base_time;
+        }
     }
-  }
-  // Get Lidar Point
-  for (auto &process_handler : lidar_process_handlers_) {
-    process_handler.second->SetLidarOffsetTime(frame_.base_time);
-    uint32_t id = process_handler.first;
-    points_[id].clear();
-    process_handler.second->GetLidarPointClouds(points_[id]);
-    if (points_[id].empty()) {
-      continue;
-    }
-    PointPacket& lidar_point = frame_.lidar_point[frame_.lidar_num];
-    lidar_point.lidar_type = LidarProtoType::kLivoxLidarType;  // TODO:
-    lidar_point.handle = id;
+    // Get Lidar Point
+    for (auto &process_handler : lidar_process_handlers_) {
+        process_handler.second->SetLidarOffsetTime(frame_.base_time);
+        uint32_t id = process_handler.first;
+        points_[id].clear();
+        process_handler.second->GetLidarPointClouds(points_[id]);
+        if (points_[id].empty()) {
+            continue;
+        }
+        PointPacket &lidar_point = frame_.lidar_point[frame_.lidar_num];
+        lidar_point.lidar_type = LidarProtoType::kLivoxLidarType; // TODO:
+        lidar_point.handle = id;
 
-    lidar_point.points_num = points_[id].size();
-    lidar_point.points = points_[id].data();
-    frame_.lidar_num++;
-  }
-  //publish point
-  if (points_callback_) {
-    points_callback_(&frame_, pub_client_data_);
-  }
-  return;
+        lidar_point.points_num = points_[id].size();
+        lidar_point.points = points_[id].data();
+        frame_.lidar_num++;
+    }
+    // publish point
+    if (points_callback_) {
+        points_callback_(&frame_, pub_client_data_);
+    }
+    if (beams_) {
+        beams_->finish();
+    }
 }
 
 void PubHandler::CheckTimer() {
@@ -194,34 +210,38 @@ void PubHandler::CheckTimer() {
   return;
 }
 
+/** @brief 单线程按收包顺序处理，完成定位转换后才移动球坐标负载。 */
 void PubHandler::RawDataProcess() {
-  RawPacket raw_data;
-  while (!is_quit_.load()) {
-    {
-      std::unique_lock<std::mutex> lock(packet_mutex_);
-      if (raw_packet_queue_.empty()) {
-        packet_condition_.wait_for(lock, std::chrono::milliseconds(500))  ;
-        if (raw_packet_queue_.empty()) {
-          continue;
-        } 
-      }
-      raw_data = raw_packet_queue_.front();
-      raw_packet_queue_.pop_front();
-    }
+    RawPacket raw_data;
+    while (!is_quit_.load()) {
+        {
+            std::unique_lock<std::mutex> lock(packet_mutex_);
+            if (raw_packet_queue_.empty()) {
+                packet_condition_.wait_for(lock, std::chrono::milliseconds(500));
+                if (raw_packet_queue_.empty()) {
+                    continue;
+                }
+            }
+            raw_data = raw_packet_queue_.front();
+            raw_packet_queue_.pop_front();
+        }
 
-    uint32_t id = 0;
-    GetLidarId(raw_data.lidar_type, raw_data.handle, id);
-    if (lidar_process_handlers_.find(id) == lidar_process_handlers_.end()) {
-      lidar_process_handlers_[id].reset(new LidarPubHandler());
+        uint32_t id = 0;
+        GetLidarId(raw_data.lidar_type, raw_data.handle, id);
+        if (lidar_process_handlers_.find(id) == lidar_process_handlers_.end()) {
+            lidar_process_handlers_[id].reset(new LidarPubHandler());
+        }
+        auto &process_handler = lidar_process_handlers_[id];
+        if (lidar_extrinsics_.find(id) != lidar_extrinsics_.end()) {
+            lidar_process_handlers_[id]->SetLidarsExtParam(lidar_extrinsics_[id]);
+        }
+        process_handler->PointCloudProcess(raw_data);
+        if (beams_ && raw_data.data_type == kLivoxLidarSphericalCoordinateData) {
+            beams_->append(std::move(raw_data));
+        }
+        CheckTimer();
     }
-    auto &process_handler = lidar_process_handlers_[id];
-    if (lidar_extrinsics_.find(id) != lidar_extrinsics_.end()) {
-        lidar_process_handlers_[id]->SetLidarsExtParam(lidar_extrinsics_[id]);
-    }
-    process_handler->PointCloudProcess(raw_data);
-    CheckTimer();
-  }
-} 
+}
 
 bool PubHandler::GetLidarId(LidarProtoType lidar_type, uint32_t handle, uint32_t& id) {
   if (lidar_type == kLivoxLidarType) {
@@ -413,47 +433,19 @@ void LidarPubHandler::ProcessCartesianLowPoint(RawPacket & pkt) {
   }
 }
 
-void LidarPubHandler::ProcessSphericalPoint(RawPacket& pkt) {
-  LivoxLidarSpherPoint* raw = (LivoxLidarSpherPoint*)pkt.raw_data.data();
-  PointXyzlt point = {};
-  for (uint32_t i = 0; i < pkt.point_num; i++) {
-    double radius = raw[i].depth / 1000.0;
-    double theta = raw[i].theta / 100.0 / 180 * PI;
-    double phi = raw[i].phi / 100.0 / 180 * PI;
-    /******* wxx ******** */ 
-    point.x = radius;
-    point.y = theta;
-    point.z = phi;
-    /******* wxx ******** */ 
-    
-    /******* old ******** */ 
-    // double src_x = radius * sin(theta) * cos(phi);
-    // double src_y = radius * sin(theta) * sin(phi);
-    // double src_z = radius * cos(theta);
-    // if (pkt.extrinsic_enable) {
-    //   point.x = src_x;
-    //   point.y = src_y;
-    //   point.z = src_z;
-    // } else {
-    //   point.x = src_x * extrinsic_.rotation[0][0] +
-    //             src_y * extrinsic_.rotation[0][1] +
-    //             src_z * extrinsic_.rotation[0][2] + (extrinsic_.trans[0] / 1000.0);
-    //   point.y = src_x * extrinsic_.rotation[1][0] +
-    //             src_y * extrinsic_.rotation[1][1] +
-    //             src_z * extrinsic_.rotation[1][2] + (extrinsic_.trans[1] / 1000.0);
-    //   point.z = src_x * extrinsic_.rotation[2][0] +
-    //             src_y * extrinsic_.rotation[2][1] +
-    //             src_z * extrinsic_.rotation[2][2] + (extrinsic_.trans[2] / 1000.0);
-    // }
-    /******* old ******** */ 
+/** @brief 在定位处理线程还原 XYZ，保留无效点时隙，原始球坐标另行分发。
+ * @param pkt 当前球坐标包，调用期间只读，损坏则拒绝整包。
+ */
+void LidarPubHandler::ProcessSphericalPoint(RawPacket &pkt) {
+    if (!validSpherical(pkt)) {
+        return;
+    }
 
-    point.intensity = raw[i].reflectivity;
-    point.line = i % pkt.line_num;
-    point.tag = raw[i].tag;
-    point.offset_time = pkt.time_stamp + i * pkt.point_interval;
+    // 与笛卡尔输出使用同一坐标、时间与通道约定。
     std::lock_guard<std::mutex> lock(mutex_);
-    points_clouds_.push_back(point);
-  }
+    for (uint32_t index = 0; index < pkt.point_num; ++index) {
+        points_clouds_.push_back(localizationPoint(pkt, index, extrinsic_));
+    }
 }
 
 } // namespace livox_ros
