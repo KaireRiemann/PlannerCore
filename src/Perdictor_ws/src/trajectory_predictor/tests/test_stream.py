@@ -74,9 +74,21 @@ class StreamTests(unittest.TestCase):
         cells = self.origin + np.eye(XYZ) * config.resolution_m
         tracker.update(TICK_NS, empty, cells)
         self.assertFalse(tracker.update(2 * TICK_NS, cells, cells))
-        self.assertFalse(tracker.update(NS_PER_S, cells, cells))
+        self.assertFalse(tracker.update(NS_PER_S, empty, cells))
         tracker.update(NS_PER_S + TICK_NS, empty, cells)
         self.assertEqual(len(tracker.update(NS_PER_S + 2 * TICK_NS, cells, empty)), 1)
+
+    def test_background(self):
+        """@brief 曾观测到的相邻静态表面应否决候选，即使后续有穿越票。"""
+        config = Tracking()
+        tracker = Associator(config)
+        empty = np.empty((0, XYZ))
+        cells = self.origin + np.eye(XYZ) * config.resolution_m
+        adjacent = cells + np.array([0., config.resolution_m, 0.])
+        tracker.update(TICK_NS, adjacent, empty)
+        tracker.update(2 * TICK_NS, empty, cells)
+        tracker.update(3 * TICK_NS, empty, cells)
+        self.assertFalse(tracker.update(4 * TICK_NS, cells, empty))
 
     def test_settings(self):
         """@brief 帧数、门限和不可解析的单位参数应在启动时拒绝。"""

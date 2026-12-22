@@ -1,0 +1,303 @@
+{
+  "static_candidates": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "horizon_s": 0.30000000000000004,
+  "scenes": [
+    {
+      "depth_m": 2,
+      "frames": [
+        {
+          "frame": 0,
+          "candidates": 0
+        },
+        {
+          "frame": 1,
+          "candidates": 0
+        },
+        {
+          "frame": 2,
+          "candidates": 0
+        },
+        {
+          "frame": 3,
+          "candidates": 0
+        },
+        {
+          "frame": 4,
+          "candidates": 1,
+          "target_id": 4,
+          "method": "hold",
+          "error_m": 0.46770717334674267
+        },
+        {
+          "frame": 5,
+          "candidates": 1,
+          "target_id": 4,
+          "method": "cv",
+          "error_m": 0.9842509615420856
+        },
+        {
+          "frame": 6,
+          "candidates": 1,
+          "target_id": 4,
+          "method": "cv",
+          "error_m": 0.7938566576769307
+        },
+        {
+          "frame": 7,
+          "candidates": 1,
+          "target_id": 4,
+          "method": "residual",
+          "error_m": 0.6822627914981227
+        },
+        {
+          "frame": 8,
+          "candidates": 1,
+          "target_id": 4,
+          "method": "residual",
+          "error_m": 0.6372085458691897
+        },
+        {
+          "frame": 9,
+          "candidates": 1,
+          "target_id": 4,
+          "method": "residual",
+          "error_m": 0.4026711617142737
+        },
+        {
+          "frame": 10,
+          "candidates": 1,
+          "target_id": 4,
+          "method": "residual"
+        },
+        {
+          "frame": 11,
+          "candidates": 1,
+          "target_id": 4,
+          "method": "residual"
+        },
+        {
+          "frame": 12,
+          "candidates": 1,
+          "target_id": 4,
+          "method": "residual"
+        }
+      ]
+    },
+    {
+      "depth_m": 4,
+      "frames": [
+        {
+          "frame": 0,
+          "candidates": 1,
+          "target_id": 5,
+          "method": "hold",
+          "error_m": 0.6595066183078351
+        },
+        {
+          "frame": 1,
+          "candidates": 1,
+          "target_id": 5,
+          "method": "cv",
+          "error_m": 0.6618755650373582
+        },
+        {
+          "frame": 2,
+          "candidates": 0
+        },
+        {
+          "frame": 3,
+          "candidates": 0
+        },
+        {
+          "frame": 4,
+          "candidates": 0
+        },
+        {
+          "frame": 5,
+          "candidates": 0
+        },
+        {
+          "frame": 6,
+          "candidates": 0
+        },
+        {
+          "frame": 7,
+          "candidates": 1,
+          "target_id": 6,
+          "method": "hold",
+          "error_m": 0.649519052838329
+        },
+        {
+          "frame": 8,
+          "candidates": 1,
+          "target_id": 6,
+          "method": "cv",
+          "error_m": 0.649519052838329
+        },
+        {
+          "frame": 9,
+          "candidates": 1,
+          "target_id": 6,
+          "method": "cv",
+          "error_m": 0.2809711272028777
+        },
+        {
+          "frame": 10,
+          "candidates": 1,
+          "target_id": 6,
+          "method": "residual"
+        },
+        {
+          "frame": 11,
+          "candidates": 1,
+          "target_id": 6,
+          "method": "residual"
+        },
+        {
+          "frame": 12,
+          "candidates": 1,
+          "target_id": 6,
+          "method": "residual"
+        }
+      ]
+    },
+    {
+      "depth_m": 6,
+      "frames": [
+        {
+          "frame": 0,
+          "candidates": 0
+        },
+        {
+          "frame": 1,
+          "candidates": 0
+        },
+        {
+          "frame": 2,
+          "candidates": 0
+        },
+        {
+          "frame": 3,
+          "candidates": 0
+        },
+        {
+          "frame": 4,
+          "candidates": 0
+        },
+        {
+          "frame": 5,
+          "candidates": 1,
+          "target_id": 7,
+          "method": "hold",
+          "error_m": 0.5367727638395972
+        },
+        {
+          "frame": 6,
+          "candidates": 1,
+          "target_id": 7,
+          "method": "cv",
+          "error_m": 0.826500945770462
+        },
+        {
+          "frame": 7,
+          "candidates": 1,
+          "target_id": 7,
+          "method": "cv",
+          "error_m": 0.3835476330216889
+        },
+        {
+          "frame": 8,
+          "candidates": 1,
+          "target_id": 7,
+          "method": "residual",
+          "error_m": 0.30876618472896367
+        },
+        {
+          "frame": 9,
+          "candidates": 1,
+          "target_id": 7,
+          "method": "residual",
+          "error_m": 0.250941374790646
+        },
+        {
+          "frame": 10,
+          "candidates": 1,
+          "target_id": 7,
+          "method": "residual"
+        },
+        {
+          "frame": 11,
+          "candidates": 0
+        },
+        {
+          "frame": 12,
+          "candidates": 1,
+          "target_id": 7,
+          "method": "residual"
+        }
+      ]
+    }
+  ]
+}

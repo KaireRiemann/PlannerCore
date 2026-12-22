@@ -1,0 +1,312 @@
+{
+  "static_candidates": [
+    0,
+    0,
+    0,
+    6,
+    16,
+    21,
+    29,
+    35,
+    34,
+    34,
+    50,
+    42,
+    50,
+    39,
+    42,
+    44,
+    40,
+    51,
+    41,
+    44,
+    41,
+    48,
+    49,
+    40,
+    53,
+    50,
+    47,
+    50,
+    54,
+    57,
+    60,
+    54,
+    54,
+    54,
+    56,
+    56,
+    64,
+    56,
+    52,
+    46,
+    51,
+    56,
+    49,
+    53,
+    50,
+    51,
+    59,
+    64,
+    57,
+    49,
+    50,
+    44,
+    52,
+    51,
+    44,
+    44,
+    42,
+    51,
+    48,
+    45,
+    47
+  ],
+  "horizon_s": 0.30000000000000004,
+  "scenes": [
+    {
+      "depth_m": 2,
+      "frames": [
+        {
+          "frame": 0,
+          "candidates": 37
+        },
+        {
+          "frame": 1,
+          "candidates": 40
+        },
+        {
+          "frame": 2,
+          "candidates": 40
+        },
+        {
+          "frame": 3,
+          "candidates": 36
+        },
+        {
+          "frame": 4,
+          "candidates": 36,
+          "target_id": 355,
+          "method": "cv",
+          "error_m": 0.7998779140405532
+        },
+        {
+          "frame": 5,
+          "candidates": 37,
+          "target_id": 350,
+          "method": "cv",
+          "error_m": 0.7024647712550377
+        },
+        {
+          "frame": 6,
+          "candidates": 36,
+          "target_id": 302,
+          "method": "residual",
+          "error_m": 0.8655927080508641
+        },
+        {
+          "frame": 7,
+          "candidates": 36,
+          "target_id": 302,
+          "method": "residual",
+          "error_m": 0.7704353568621409
+        },
+        {
+          "frame": 8,
+          "candidates": 40,
+          "target_id": 302,
+          "method": "residual",
+          "error_m": 0.7927335033411885
+        },
+        {
+          "frame": 9,
+          "candidates": 36,
+          "target_id": 302,
+          "method": "residual",
+          "error_m": 0.6552260352708268
+        },
+        {
+          "frame": 10,
+          "candidates": 41,
+          "target_id": 302,
+          "method": "residual"
+        },
+        {
+          "frame": 11,
+          "candidates": 35,
+          "target_id": 302,
+          "method": "residual"
+        },
+        {
+          "frame": 12,
+          "candidates": 39,
+          "target_id": 302,
+          "method": "residual"
+        }
+      ]
+    },
+    {
+      "depth_m": 4,
+      "frames": [
+        {
+          "frame": 0,
+          "candidates": 37,
+          "target_id": 412,
+          "method": "hold",
+          "error_m": 0.6143626016042968
+        },
+        {
+          "frame": 1,
+          "candidates": 40,
+          "target_id": 412,
+          "method": "cv",
+          "error_m": 0.6002617099789974
+        },
+        {
+          "frame": 2,
+          "candidates": 40,
+          "target_id": 394,
+          "method": "residual",
+          "error_m": 0.6115963249214508
+        },
+        {
+          "frame": 3,
+          "candidates": 39
+        },
+        {
+          "frame": 4,
+          "candidates": 38
+        },
+        {
+          "frame": 5,
+          "candidates": 36
+        },
+        {
+          "frame": 6,
+          "candidates": 36
+        },
+        {
+          "frame": 7,
+          "candidates": 38,
+          "target_id": 385,
+          "method": "cv",
+          "error_m": 0.643707767539204
+        },
+        {
+          "frame": 8,
+          "candidates": 40,
+          "target_id": 385,
+          "method": "residual",
+          "error_m": 0.7281729764699792
+        },
+        {
+          "frame": 9,
+          "candidates": 37,
+          "target_id": 385,
+          "method": "residual",
+          "error_m": 0.6061528129664273
+        },
+        {
+          "frame": 10,
+          "candidates": 42,
+          "target_id": 385,
+          "method": "residual"
+        },
+        {
+          "frame": 11,
+          "candidates": 41,
+          "target_id": 385,
+          "method": "residual"
+        },
+        {
+          "frame": 12,
+          "candidates": 42,
+          "target_id": 385,
+          "method": "residual"
+        }
+      ]
+    },
+    {
+      "depth_m": 6,
+      "frames": [
+        {
+          "frame": 0,
+          "candidates": 39,
+          "target_id": 482,
+          "method": "hold",
+          "error_m": 0.7761640004248814
+        },
+        {
+          "frame": 1,
+          "candidates": 39,
+          "target_id": 482,
+          "method": "cv",
+          "error_m": 1.8074495915684277
+        },
+        {
+          "frame": 2,
+          "candidates": 39
+        },
+        {
+          "frame": 3,
+          "candidates": 38
+        },
+        {
+          "frame": 4,
+          "candidates": 37
+        },
+        {
+          "frame": 5,
+          "candidates": 35,
+          "target_id": 482,
+          "method": "cv",
+          "error_m": 0.34409181497277086
+        },
+        {
+          "frame": 6,
+          "candidates": 38,
+          "target_id": 482,
+          "method": "residual",
+          "error_m": 0.14804949037166884
+        },
+        {
+          "frame": 7,
+          "candidates": 36,
+          "target_id": 482,
+          "method": "residual",
+          "error_m": 0.1824203902270552
+        },
+        {
+          "frame": 8,
+          "candidates": 40,
+          "target_id": 482,
+          "method": "residual",
+          "error_m": 0.27990707900103984
+        },
+        {
+          "frame": 9,
+          "candidates": 38,
+          "target_id": 482,
+          "method": "residual",
+          "error_m": 0.3714411561205216
+        },
+        {
+          "frame": 10,
+          "candidates": 39,
+          "target_id": 482,
+          "method": "residual"
+        },
+        {
+          "frame": 11,
+          "candidates": 38,
+          "target_id": 482,
+          "method": "residual"
+        },
+        {
+          "frame": 12,
+          "candidates": 38
+        }
+      ]
+    }
+  ]
+}

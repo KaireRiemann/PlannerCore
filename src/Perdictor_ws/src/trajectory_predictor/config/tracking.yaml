@@ -8,3 +8,5 @@ minimum_cells: 3
 association_speed_m_s: 4.0
 max_gap_s: 0.4
 network_observations: 4
+background_radius_cells: 1.5
+background_lag_s: 0.2

@@ -23,16 +23,21 @@ class Tracking:
     association_speed_m_s: float = 4.0
     max_gap_s: float = 0.4
     network_observations: int = 4
+    background_radius_cells: float = 1.5
+    background_lag_s: float = 2 * SENSOR_STEP_S
 
     def isValid(self) -> bool:
         """@brief 检查时空门限和跨帧支持数。
         @return 无效尺度、帧数或超出模型历史长度时返回假。
         """
-        scales = (self.resolution_m, self.association_speed_m_s, self.max_gap_s)
+        scales = (self.resolution_m, self.association_speed_m_s, self.max_gap_s,
+                  self.background_radius_cells, self.background_lag_s)
         counts = (self.minimum_cells, self.minimum_clear, self.free_frames, self.network_observations)
         if not all(type(value) is int and value > 0 for value in counts):
             return False
         if not all(type(value) in (float, int) and np.isfinite(value) and value > 0 for value in scales):
+            return False
+        if self.background_lag_s >= self.free_frames * SENSOR_STEP_S:
             return False
         return self.minimum_clear <= self.free_frames and 2 <= self.network_observations <= HISTORY
 
@@ -66,13 +71,26 @@ def clusters(points_m: np.ndarray, config: Tracking) -> np.ndarray:
     return (sums / sizes[:, None])[sizes >= config.minimum_cells]
 
 
+@dataclass(frozen=True)
+class Observation:
+    stamp_ns: int
+    hits_m: np.ndarray
+    clear_keys: np.ndarray
+
+    def isValid(self) -> bool:
+        """@brief 核对缓存内的时间、三维点列及穿越键。
+        @return 缓存结构完整且时间有效时返回真。
+        """
+        return self.stamp_ns > 0 and self.hits_m.shape[1:] == (XYZ,) and self.clear_keys.ndim == 1
+
+
 class Associator:
     def __init__(self, config: Tracking):
         """@brief 创建单写者候选关联器，所有输入必须处于相同世界系。
         @param config 已通过合法性校验的配置。
         """
         self.config = config
-        self.clears = deque(maxlen=config.free_frames)
+        self.background = deque(maxlen=config.free_frames)
         self.previous = {}
         self.next_id = 1
 
@@ -87,11 +105,38 @@ class Associator:
         maximum_s = self.config.free_frames * SENSOR_STEP_S
         hit_keys = keys(hits_m, self.config.resolution_m)
         votes = np.zeros(len(hits_m), dtype=int)
-        for time_ns, prior in self.clears:
-            if (stamp_ns - time_ns) / NS_PER_S <= maximum_s:
-                votes += np.isin(hit_keys, prior, assume_unique=True)
-        self.clears.append((stamp_ns, keys(clear_m, self.config.resolution_m)))
+        while self.background and (stamp_ns - self.background[0].stamp_ns) / NS_PER_S > maximum_s:
+            self.background.popleft()
+        for prior in self.background:
+            votes += np.isin(hit_keys, prior.clear_keys, assume_unique=True)
 
+        # 留出时间间隔，防止紧邻的旧位置导致整簇运动目标被抑制。
+        surfaces = [prior.hits_m for prior in self.background
+                    if (stamp_ns - prior.stamp_ns) / NS_PER_S >= self.config.background_lag_s
+                    and len(prior.hits_m)]
+
+        centers = self.moving_centers(stamp_ns, hits_m, votes, surfaces)
+
+        # 已形成候选的局部表面不再作为静态证据，以免目标停止时抹去自己的观测。
+        background_m = hits_m.copy()
+        if len(centers):
+            distances, _ = cKDTree(centers).query(hits_m)
+            background_m = hits_m[distances > self.config.background_radius_cells * self.config.resolution_m]
+        frame = Observation(stamp_ns, background_m, keys(clear_m, self.config.resolution_m))
+        if not frame.isValid():
+            raise ValueError("Invalid observation")
+        self.background.append(frame)
+        return self.assign(stamp_ns, centers)
+
+    def moving_centers(self, stamp_ns: int, hits_m: np.ndarray, votes: np.ndarray,
+                       surfaces: list) -> np.ndarray:
+        """@brief 针对自由空间变化和已关联邻域筛选候选，排除近期背景边缘。
+        @param stamp_ns 已验证的帧时间（纳秒），会回收超时关联。
+        @param hits_m 世界系命中格心（米）。
+        @param votes 每格来自此前各帧的独立穿越票数。
+        @param surfaces 达到最小时间间隔的背景格心列表（世界系米）。
+        @return 当前满足连通与点数条件的中心（米），无候选则返回空矩阵。
+        """
         # 已追踪目标停下后可以不再具有历史自由票，保留其最近邻域支持。
         self.previous = {key: (time_ns, point) for key, (time_ns, point) in self.previous.items()
                          if (stamp_ns - time_ns) / NS_PER_S <= self.config.max_gap_s}
@@ -101,8 +146,13 @@ class Associator:
             distances, _ = cKDTree(old).query(hits_m)
             candidates |= distances <= np.sqrt(XYZ) * self.config.resolution_m
 
-        centers = clusters(hits_m[candidates], self.config)
-        return self.assign(stamp_ns, centers)
+        # 只在候选区域查询此前表面。边缘在邻格跳动时，自由穿越票本身不足以确认运动。
+        filtered = hits_m[candidates]
+        if surfaces and len(filtered):
+            radius_m = self.config.background_radius_cells * self.config.resolution_m
+            distances, _ = cKDTree(np.concatenate(surfaces)).query(filtered, distance_upper_bound=radius_m)
+            filtered = filtered[distances > radius_m]
+        return clusters(filtered, self.config)
 
     def assign(self, stamp_ns: int, centers_m: np.ndarray) -> Positions:
         """@brief 优先最大化有效匹配数量，再最小化位移；单写者调用。
