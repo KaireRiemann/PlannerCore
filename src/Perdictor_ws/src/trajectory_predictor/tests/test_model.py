@@ -40,7 +40,7 @@ class ModelTests(unittest.TestCase):
 
     def test_contract(self):
         """@brief 在线权重可独立加载，拒绝错配的预测步长和模型。"""
-        for mode in ("direct", "residual"):
+        for mode in ("direct", "residual", "adaptive"):
             model = load_model(WEIGHTS / f"synthetic_{mode}.pt", mode, SENSOR_STEP_S)
             original = encode(History(self.points, self.times, self.seen), SENSOR_STEP_S)
             shifted = encode(History(self.points + 2, self.times, self.seen), SENSOR_STEP_S)
@@ -49,6 +49,20 @@ class ModelTests(unittest.TestCase):
                 load_model(WEIGHTS / f"eth_{mode}.pt", mode, SENSOR_STEP_S)
         with self.assertRaises(ValueError):
             load_model(WEIGHTS / "synthetic_direct.pt", "residual", SENSOR_STEP_S)
+
+    def test_adaptive(self):
+        """@brief 检查门控模型与冻结骨干的一致性及逐步凸组合约束。"""
+        models = {name: load_model(WEIGHTS / f"synthetic_{name}.pt", name, SENSOR_STEP_S)
+                  for name in ("residual", "adaptive")}
+        batch = encode(History(self.points, self.times, self.seen), SENSOR_STEP_S)
+        adaptive = models["adaptive"]
+        for key, value in models["residual"].state_dict().items():
+            torch.testing.assert_close(adaptive.state_dict()[key], value)
+        correction = predict(models["residual"], batch) - batch.baseline_m
+        weights = adaptive.mixing(batch.features, correction)
+        self.assertTrue(((weights >= 0) & (weights <= 1)).all())
+        self.assertEqual(weights.shape, (1, HORIZON, 1))
+        torch.testing.assert_close(predict(adaptive, batch), batch.baseline_m + weights * correction)
 
     def test_no_gap_bridge(self):
         """@brief 行人原始帧号断裂时不得跨缺测拼接训练标签。"""

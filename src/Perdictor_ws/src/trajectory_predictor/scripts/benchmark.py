@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""分别训练、保存、重载，并对同一测试集执行三组单轨迹评测。"""
+"""分别训练、保存、重载，并对同一测试集执行多组单轨迹评测。"""
 import argparse
 import os
 import json
@@ -17,7 +17,7 @@ EPOCHS = 45
 
 
 def main():
-    """@brief 独占 训练进程，结果写入明确指定的目录；异常时非零退出。"""
+    """@brief 独占训练进程，结果写入明确指定的目录；异常时非零退出。"""
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--eth", type=Path, help="原版 Social GAN datasets.zip")
@@ -52,15 +52,30 @@ def main():
     print(dataset, counts, flush=True)
 
     # 逐个模式执行训练、重载和预测。
+    residual = None
     for mode in MODES:
-        trained = train(mode, sets["train"], sets["val"], options.epochs, options.seed)
+        trained = train(mode, sets["train"], sets["val"], options.epochs, options.seed, residual)
         path = options.output / f"{dataset}_{mode}.pt"
         if mode != "cv":
             save_model(trained, path, test.step_s)
         model = load_model(path, mode, test.step_s).to(device)
+        if mode == "residual":
+            residual = model
         with torch.inference_mode():
             errors = distances(model, data, test.future_m)
         result = metrics(errors)
+        if mode == "adaptive":
+            # 同一组物理与残差预测固定各占一半，衡量门控本身的贡献。
+            with torch.inference_mode():
+                correction = residual(data.features, data.anchor_m, data.baseline_m) - data.baseline_m
+                weights = model.mixing(data.features, correction).squeeze(-1)
+                half = data.baseline_m + correction / 2
+                report["fixed_half"] = metrics((half - test.future_m).norm(dim=-1))
+                result["mean_weight"] = weights.mean(0).tolist()
+                if not options.eth:
+                    groups = weights.chunk(len(SCENARIOS))
+                    result["scenario_weights"] = {key: group.mean(0).tolist()
+                                                  for key, group in zip(SCENARIOS, groups)}
         result["parameters"] = sum(weight.numel() for weight in model.parameters())
         result["latency"] = {size: latency(model, test, size) for size in LATENCY_BATCHES}
         if device == "cuda":

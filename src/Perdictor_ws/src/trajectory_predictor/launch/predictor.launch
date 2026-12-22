@@ -1,6 +1,6 @@
 <launch>
     <arg name="input" default="mapping"/>
-    <arg name="mode" default="residual"/>
+    <arg name="mode" default="adaptive"/>
     <arg name="device" default="cpu"/>
     <arg name="python" default="/usr/bin/python3"/>
     <arg name="frame" default="world"/>

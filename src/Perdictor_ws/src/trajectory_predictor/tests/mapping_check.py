@@ -67,7 +67,7 @@ class Integration(unittest.TestCase):
                 self.assertFalse(result.predictions)
                 continue
 
-            # 只允许真实命中启动预测；后续走过 hold、CV、残差三条路径。
+            # 只允许真实命中启动预测；后续走过 hold、CV、自适应融合三条路径。
             self.assertEqual(len(result.predictions), 1)
             item, = result.predictions
             if target_id is None:
@@ -82,7 +82,7 @@ class Integration(unittest.TestCase):
             if frame == 1:
                 self.assertEqual(item.method, "cv")
             if frame >= 3:
-                self.assertEqual(item.method, "residual")
+                self.assertEqual(item.method, "adaptive")
                 self.assertGreater(item.future[-1].y, item.observed.y)
 
 

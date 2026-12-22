@@ -11,7 +11,14 @@ LATEST = -1
 HIDDEN = 48
 # 相对位置、匀速拟合残差、拟合速度各三维，另含相对时间和有效位。
 FEATURES = 3 * XYZ + 2
-MODES = ("cv", "direct", "residual")
+MODES = ("cv", "direct", "residual", "adaptive")
+FIT_ERROR = slice(XYZ, 2 * XYZ)
+VELOCITY = slice(2 * XYZ, 3 * XYZ)
+TIME = FEATURES - 2
+VALID = FEATURES - 1
+GATE_WIDTH = 24
+# 每帧拟合误差、有效位，加上速度模长和各个预测时刻的修正模长。
+GATE_FEATURES = HISTORY * 2 + 1 + HORIZON + 2
 SENSOR_STEP_S = 0.1
 PEDESTRIAN_STEP_S = 0.4
 
@@ -122,8 +129,8 @@ def encode(history: History, step_s: float) -> Encoding:
 
 class Forecast(nn.Module):
     def __init__(self, mode: str):
-        """@brief 创建同宽度直接或残差网络，纯匀速模式没有可训练参数。
-        @param mode cv、direct 或 residual；未知模式拒绝构造。训练期单写。
+        """@brief 创建同宽度直接、残差或带时域门控的残差网络，纯匀速模式没有可训练参数。
+        @param mode cv、direct、residual 或 adaptive；未知模式拒绝构造。训练期单写。
         """
         super().__init__()
         if mode not in MODES:
@@ -134,6 +141,38 @@ class Forecast(nn.Module):
         if mode != "cv":
             self.recurrent = nn.GRU(FEATURES, HIDDEN, batch_first=True)
             self.head = nn.Linear(HIDDEN, HORIZON * XYZ)
+
+        if mode == "adaptive":
+            self.gate = nn.Sequential(
+                nn.Linear(GATE_FEATURES, GATE_WIDTH), nn.SiLU(),
+                nn.Linear(GATE_WIDTH, HORIZON), nn.Sigmoid(),
+            )
+
+    def mixing(self, features: Tensor, correction_m: Tensor) -> Tensor:
+        """@brief 根据历史偏离直线的程度、缺测分布和两个预测器的分歧决定各步权重。
+        @param features 仅使用当前及此前的观测编码。
+        @param correction_m 冻结残差网络输出的未来修正（米），不含未来真值。
+        @return 每目标每未来时刻一个 [0,1] 权重，三轴共享；权重不代表置信概率。
+        """
+        # 使用旋转不变的模长，避免将绝对位置或目标朝向当作模式标签。
+        deviations = features[:, :, FIT_ERROR].norm(dim=-1)
+        speed = features[:, LATEST, VELOCITY].norm(dim=-1, keepdim=True)
+        disagreement = correction_m.norm(dim=-1)
+        # 匀加速/弯道产生方向一致的二次偏离，利用与时间平方的相关性区分抖动。
+        seen = features[:, :, VALID]
+        times = features[:, :, TIME]
+        count = seen.sum(1, keepdim=True)
+        centered = (times - (times * seen).sum(1, keepdim=True) / count) * seen
+        quadratic = (centered.square() - centered.square().sum(1, keepdim=True) / count) * seen
+        basis = nn.functional.normalize(quadratic, dim=1)
+        projection = (basis.unsqueeze(-1) * features[:, :, FIT_ERROR]).sum(1).norm(dim=-1, keepdim=True)
+        energy = deviations.norm(dim=1, keepdim=True)
+        # 近似精确直线时，浮点消去误差的方向没有意义。
+        floor_m = torch.finfo(features.dtype).eps ** 0.5 * (1 + speed * times.abs().amax(1, keepdim=True))
+        coherence = torch.where(energy > floor_m, projection / energy.clamp_min(floor_m), 0.)
+        span = centered.amax(1, keepdim=True) - centered.amin(1, keepdim=True)
+        evidence = torch.cat((deviations, seen, speed, disagreement, coherence, span), dim=1)
+        return self.gate(evidence).unsqueeze(-1)
 
     def forward(self, features: Tensor, anchor_m: Tensor, baseline_m: Tensor) -> Tensor:
         """@brief 单次输出整段轨迹，避免使用未来真值递推。
@@ -146,5 +185,10 @@ class Forecast(nn.Module):
             return baseline_m
         _, hidden = self.recurrent(features)
         correction = self.head(hidden[LATEST]).reshape_as(baseline_m)
-        reference = baseline_m if self.mode == "residual" else anchor_m
-        return reference + correction
+        if self.mode == "direct":
+            return anchor_m + correction
+
+        # 逐预测步做凸组合，权重为零时恢复 CV，为一时恢复完整残差。
+        if self.mode == "adaptive":
+            correction = correction * self.mixing(features, correction)
+        return baseline_m + correction

@@ -1,6 +1,8 @@
 from copy import deepcopy
 from time import perf_counter_ns
 
+from typing import Optional
+
 import torch
 from torch import Tensor
 
@@ -39,13 +41,15 @@ def distances(model: Forecast, batch: Encoding, future_m: Tensor) -> Tensor:
     return torch.cat(errors)
 
 
-def train(mode: str, train_set: Samples, validation: Samples, epochs: int, seed: int) -> Forecast:
+def train(mode: str, train_set: Samples, validation: Samples, epochs: int, seed: int,
+          residual: Optional[Forecast] = None) -> Forecast:
     """@brief 单进程监督训练，独立运行以固定全局随机种子。
     @param mode 物理基线、直接回归或残差回归。
     @param train_set 训练分区。
     @param validation 仅用于选取最低 ADE 的权重。
     @param epochs 正整数训练轮数。
     @param seed 两种网络使用相同初始化和洗牌。
+    @param residual 仅门控训练需要，复制同种子验证集选出的残差骨干，不反向更新。
     @return 带所选轮次记录的模型，训练数值异常时拒绝导出。
     """
     if epochs < 1 or train_set.step_s != validation.step_s:
@@ -55,12 +59,18 @@ def train(mode: str, train_set: Samples, validation: Samples, epochs: int, seed:
     model = Forecast(mode).to(device)
     if mode == "cv":
         return model.eval()
-    optimizer = torch.optim.Adam(model.parameters(), lr=RATE)
+    if mode == "adaptive":
+        if residual is None or residual.mode != "residual":
+            raise ValueError("Adaptive fusion requires a trained residual model")
+        model.recurrent = deepcopy(residual.recurrent).requires_grad_(False)
+        model.recurrent.flatten_parameters()
+        model.head = deepcopy(residual.head).requires_grad_(False)
+    optimizer = torch.optim.Adam((param for param in model.parameters() if param.requires_grad), lr=RATE)
     data = encode(train_set.history, train_set.step_s)
     check = encode(validation.history, validation.step_s)
     best = None
 
-    # 两种网络的目标函数一致，预测绝对位置后再计算逐时刻欧氏误差。
+    # 保持骨干目标一致；门控阶段只优化残差混合系数。
     for epoch in range(1, epochs + 1):
         model.train()
         for indices in torch.randperm(len(data.features), device=device).split(BATCH):
