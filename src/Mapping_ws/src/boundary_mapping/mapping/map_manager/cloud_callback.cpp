@@ -2,6 +2,7 @@
 #include "local_probability_map/raycast.hpp"
 #include "cloud_callback.hpp"
 #include "window_display.hpp"
+#include "beam_monitor.hpp"
 #include <message_filters/subscriber.h>
 #include <message_filters/time_synchronizer.h>
 #include <sensor_msgs/point_cloud2_iterator.h>
@@ -49,6 +50,7 @@ class Node {
     std::unique_ptr<tf2_ros::TransformBroadcaster> forest_tf;
     ros::WallTime next_snapshot;
     std::unique_ptr<Mapper> map;
+    std::unique_ptr<BeamMonitor> monitor;
     Point extrinsic{};
     std::string frame;
     ros::Time last;
@@ -80,12 +82,20 @@ class Node {
             publish(fine_occ,h,cells,fine->resolution());
         }
     }
+    /** @brief 主线程融合严格同戳的世界点云与里程计，提交可选的只读观测版本。
+     * @param c 非空世界系点云，共享所有权，时间为本次定位结束时刻。
+     * @param o 非空世界系位姿，共享所有权，时间倒退或输入非法时忽略本帧。
+     */
     void update(const Cloud::ConstPtr& c,const Odom::ConstPtr& o) {
         if (frames && c->header.stamp<=last) { ROS_WARN("Non-increasing scan time, skipping"); return; }
         Scan scan;
         try { scan=decode(*c,*o,frame,extrinsic); }
         catch (const std::invalid_argument& e) { ROS_ERROR_THROTTLE(1.0,"%s",e.what()); return; }
         auto s=map->integrate(scan.origin,scan.points,c->header.stamp.toNSec());
+        // 原始方向没有写地图的入口。旁路只接收已完成的结果。
+        if (monitor) {
+            monitor->submit(*map, *o);
+        }
         showObservations(c->header);
         // 森林演示使用同一对消息中的机体位姿，不影响上游定位发布的 TF。
         if (forest_tf) {
@@ -208,6 +218,9 @@ public:
         }
         std::copy(translation_m.begin(), translation_m.end(), extrinsic.begin());
         map = std::make_unique<Mapper>(cfg, path, id + "/" + frame);
+        if (priv.param("beam_observation", false)) {
+            monitor = std::make_unique<BeamMonitor>(priv, cfg, extrinsic);
+        }
         sync.registerCallback(
             boost::bind(&Node::update, this, boost::placeholders::_1, boost::placeholders::_2));
         ROS_INFO("Waiting for exact cloud/odom pairs in %s", frame.c_str());

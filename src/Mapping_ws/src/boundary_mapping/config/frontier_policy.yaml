@@ -1,0 +1,11 @@
+# 仅探索调度使用。试验参数不改变占据后验。
+view_angle_deg: 15.0
+view_baseline_m: 0.75
+required_views: 3
+view_coverage: 1.0
+multi_coverage: 0.75
+max_low_gain: 0.05
+gain_depth_cells: 4
+# 可选任务范围，粗层世界栅格半开区间
+# task_min_cell: [-80, -80, 0]
+# task_max_cell: [80, 80, 32]
