@@ -49,7 +49,8 @@ void intersect(const Ray &ray, const Surface &face, const Vec &center_m, double 
         } else {
             out.echo_mask |= bit;
         }
-    } else if (!(out.empty_mask & bit)) {
+    } else if (!((out.empty_mask & out.blocked_mask) & bit)) {
+        // 同一子面的不同路径可能分别通畅和被挡，必须同时保留，避免遍历顺序影响休眠。
         if (blocked(ray.origin_m, ray.direction, distance_m)) {
             out.blocked_mask |= bit;
         } else {

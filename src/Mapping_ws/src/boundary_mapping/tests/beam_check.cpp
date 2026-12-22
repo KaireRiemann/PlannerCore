@@ -1,4 +1,5 @@
 #include "frontier_manager/evaluation/assessment.hpp"
+#include <algorithm>
 #include <iostream>
 
 using namespace mapping::beams;
@@ -95,6 +96,25 @@ void checkRegistration() {
         opposite.query({{0, 0, 0}, 0, width_m}, 0., 8., [](auto, auto, double) { return false; });
     require(evidence.empty_mask == 1, "azimuth wrap");
 }
+/** @brief 同一子面同时有通畅和被挡的路径，交换输入顺序也不能丢掉冲突。 */
+void checkMixedPaths() {
+    const Vec origin(-2, 0, 0);
+    const Ray lower{origin, Vec(2, 0.03, 0.05).normalized(), Result::NoReturn, 0};
+    const Ray upper{origin, Vec(2, 0.04, 0.05).normalized(), Result::NoReturn, 0};
+    const Surface face{target.cell, target.direction, width_m};
+    const auto blocked = [&](const Vec &, const Vec &unit, double) {
+        return unit.isApprox(lower.direction);
+    };
+    for (bool reverse : {false, true}) {
+        std::vector<Ray> rays{lower, upper};
+        if (reverse) {
+            std::reverse(rays.begin(), rays.end());
+        }
+        const AngularIndex index(std::move(rays), origin);
+        const auto mask = index.query(face, 0., 8., blocked);
+        require(mask.empty_mask == 1 && mask.blocked_mask == 1, "conflicting visibility");
+    }
+}
 } // namespace
 
 /** @brief 验证重复、遮挡、未采样、真实进展与休眠唤醒。
@@ -102,6 +122,7 @@ void checkRegistration() {
  */
 int main() {
     checkRegistration();
+    checkMixedPaths();
     const auto clear = corridor();
     Evaluator evaluator({});
     for (int frame = 0; frame < 20; ++frame) {
@@ -122,6 +143,6 @@ int main() {
     require(rate(bounded, clear, scan(0)).status == Status::Outside, "outside task");
     const auto progress = rate(evaluator, corridor(2), scan(0, 4.));
     require(progress.status == Status::Resolved && progress.gain == 0.5, "gain");
-    std::cout << "beam geometry, viewpoint diversity, coverage, gain and wake passed\\n";
+    std::cout << "beam geometry, viewpoint diversity, coverage, gain and wake passed\n";
     return 0;
 }
