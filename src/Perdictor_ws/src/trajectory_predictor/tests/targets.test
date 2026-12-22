@@ -1,0 +1,7 @@
+<launch>
+    <include file="$(find trajectory_predictor)/launch/predictor.launch">
+        <arg name="input" value="targets"/>
+        <arg name="mode" value="direct"/>
+    </include>
+    <test pkg="trajectory_predictor" test-name="predictor_targets" type="targets_check.py" time-limit="35"/>
+</launch>

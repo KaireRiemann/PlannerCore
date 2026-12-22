@@ -1,0 +1,10 @@
+# 粗格宽度须与 mapping.launch 的 resolution 一致。
+resolution_m: 0.25
+# 候选至少在近期多少个不同帧中有充分穿越。
+free_frames: 6
+minimum_clear: 2
+minimum_cells: 3
+# 关联门限按格宽和实际采样时间间隔计算。
+association_speed_m_s: 4.0
+max_gap_s: 0.4
+network_observations: 4

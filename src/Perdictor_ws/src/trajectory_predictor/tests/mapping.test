@@ -1,0 +1,14 @@
+<launch>
+    <arg name="device" default="cpu"/>
+    <arg name="python" default="/usr/bin/python3"/>
+    <include file="$(find boundary_mapping)/launch/mapping.launch">
+        <arg name="database" value=":memory:"/>
+        <arg name="map_id" value="test"/>
+        <arg name="lidar_translation" value="[0.0, 0.0, 0.0]"/>
+    </include>
+    <include file="$(find trajectory_predictor)/launch/predictor.launch">
+        <arg name="device" value="$(arg device)"/>
+        <arg name="python" value="$(arg python)"/>
+    </include>
+    <test pkg="trajectory_predictor" test-name="predictor_mapping" type="mapping_check.py" time-limit="45"/>
+</launch>

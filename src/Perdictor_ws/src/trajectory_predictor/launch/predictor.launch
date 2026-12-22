@@ -1,0 +1,25 @@
+<launch>
+    <arg name="input" default="mapping"/>
+    <arg name="mode" default="residual"/>
+    <arg name="device" default="cpu"/>
+    <arg name="python" default="/usr/bin/python3"/>
+    <arg name="frame" default="world"/>
+    <arg name="resolution" default="0.25"/>
+    <arg name="weights" default="$(find trajectory_predictor)/weights/synthetic_$(arg mode).pt"/>
+    <arg name="hits" default="/boundary_mapping/observed_hit"/>
+    <arg name="clear" default="/boundary_mapping/observed_clear"/>
+    <arg name="targets" default="/tracked_targets"/>
+    <node pkg="trajectory_predictor" name="trajectory_predictor" type="predictor_node.py"
+          launch-prefix="$(arg python)" output="screen" required="true">
+        <rosparam command="load" ns="tracking" file="$(find trajectory_predictor)/config/tracking.yaml"/>
+        <param name="tracking/resolution_m" value="$(arg resolution)" type="double"/>
+        <param name="input" value="$(arg input)"/>
+        <param name="device" value="$(arg device)"/>
+        <param name="mode" value="$(arg mode)"/>
+        <param name="frame" value="$(arg frame)"/>
+        <param name="weights" value="$(arg weights)"/>
+        <remap from="~hits" to="$(arg hits)"/>
+        <remap from="~clear" to="$(arg clear)"/>
+        <remap from="~targets" to="$(arg targets)"/>
+    </node>
+</launch>

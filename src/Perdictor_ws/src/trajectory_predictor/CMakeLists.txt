@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.14)
+project(trajectory_predictor)
+find_package(catkin REQUIRED COMPONENTS geometry_msgs message_generation std_msgs)
+catkin_python_setup()
+add_message_files(FILES Target.msg TargetArray.msg Prediction.msg PredictionArray.msg)
+generate_messages(DEPENDENCIES geometry_msgs std_msgs)
+catkin_package(CATKIN_DEPENDS geometry_msgs message_runtime std_msgs)
+catkin_install_python(PROGRAMS scripts/predictor_node.py scripts/benchmark.py
+    DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(DIRECTORY launch config weights DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
+if(CATKIN_ENABLE_TESTING)
+    find_package(rostest REQUIRED)
+    add_rostest(tests/mapping.test)
+    add_rostest(tests/targets.test)
+    add_test(NAME predictor_unit COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE}
+        -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endif()
