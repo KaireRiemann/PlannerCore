@@ -116,10 +116,10 @@ target_compile_options(${PROJECT_NAME}_node
 #---------------------------------------------------------------------------------------
 add_dependencies(${PROJECT_NAME}_node ${PROJECT_NAME}_generate_messages_cpp)
 if(CATKIN_ENABLE_TESTING)
-    add_executable(spherical_check tests/spherical_check.cpp)
+    add_executable(spherical_check tests/spherical_check.cpp src/comm/pub_handler.cpp)
     add_dependencies(spherical_check ${PROJECT_NAME}_generate_messages_cpp)
     target_include_directories(spherical_check PRIVATE src ${catkin_INCLUDE_DIRS})
-    target_link_libraries(spherical_check ${catkin_LIBRARIES})
+    target_link_libraries(spherical_check ${LIVOX_LIDAR_SDK_LIBRARY} ${catkin_LIBRARIES})
     add_test(NAME spherical_check COMMAND spherical_check)
 endif()
 

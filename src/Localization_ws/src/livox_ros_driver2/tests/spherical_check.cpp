@@ -1,10 +1,68 @@
 #include "io/beam_frame.h"
+#include "comm/pub_handler.h"
 #include <stdexcept>
 using namespace livox_ros;
+namespace {
+/** @brief 通过驱动实际分派与偏移处理获取定位输入，未设置驱动外参时应为恒等变换。
+ * @param packet 抓取或构造的单设备原始包副本，时间为纳秒。
+ * @return 按包内顺序排列的米制定位点，时间已扣除包基准。
+ */
+std::vector<PointXyzlt> decode(RawPacket packet) {
+    LidarPubHandler handler;
+    handler.PointCloudProcess(packet);
+    if (handler.GetLidarBaseTime() != packet.time_stamp) {
+        throw std::runtime_error("Base timestamp mismatch");
+    }
+    handler.SetLidarOffsetTime(packet.time_stamp);
+    std::vector<PointXyzlt> points;
+    handler.GetLidarPointClouds(points);
+    return points;
+}
+
+/** @brief 对照笛卡尔与球坐标的垂直回波、零距离和元数据，不启动硬件采集。 */
+void checkDriver() {
+    RawPacket packet{};
+    packet.lidar_type = LidarProtoType::kLivoxLidarType;
+    packet.time_stamp = kNsPerSecond;
+    packet.line_num = kLineNumberMid360;
+    packet.point_interval = 5000;
+    packet.point_num = 2;
+
+    // 垂直射线在没有设备外参时不能引入水平运动。
+    const LivoxLidarCartesianHighRawPoint xyz{0, 0, 2000, 35, 1};
+    packet.data_type = kLivoxLidarCartesianCoordinateHighData;
+    packet.raw_data.assign(packet.point_num * sizeof(xyz), 0);
+    std::memcpy(packet.raw_data.data(), &xyz, sizeof(xyz));
+    const auto reference = decode(packet);
+
+    const LivoxLidarSpherPoint spherical{2000, 0, 0, 35, 1};
+    packet.data_type = kLivoxLidarSphericalCoordinateData;
+    packet.raw_data.assign(packet.point_num * sizeof(spherical), 0);
+    std::memcpy(packet.raw_data.data(), &spherical, sizeof(spherical));
+    const auto converted = decode(packet);
+
+    // 第二个零槽仍保留原始时间和线号，避免后续样本错位。
+    if (reference.size() != packet.point_num || converted.size() != packet.point_num ||
+        reference.front().y != 0 || reference.front().z != 2) {
+        throw std::runtime_error("Invalid default extrinsic or point count");
+    }
+    for (size_t index = 0; index < converted.size(); ++index) {
+        const auto &expected = reference[index];
+        const auto &actual = converted[index];
+        if (actual.x != expected.x || actual.y != expected.y || actual.z != expected.z ||
+            actual.offset_time != expected.offset_time || actual.line != expected.line ||
+            actual.intensity != expected.intensity || actual.tag != expected.tag) {
+            throw std::runtime_error("Cartesian and spherical dispatch disagree");
+        }
+    }
+}
+} // namespace
+
 /** @brief 用同批正交回波和零距离检查定位、旁路、丢包与损坏包隔离。
  * @return 全部通过返回零，失配抛出异常。
  */
 int main() {
+    checkDriver();
     RawPacket packet{};
     packet.time_stamp = kNsPerSecond;
     packet.point_interval = 5000;
