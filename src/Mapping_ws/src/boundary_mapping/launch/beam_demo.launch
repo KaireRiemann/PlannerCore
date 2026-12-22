@@ -1,0 +1,15 @@
+<launch>
+  <!-- 定长实验，森林上空的真实渲染方向与可控回波丢失；不连接飞控。 -->
+  <arg name="rviz" default="true"/>
+  <arg name="lidar" default="3"/>
+  <arg name="database" default="/tmp/$(anon beam_demo).sqlite"/>
+  <include file="$(find boundary_mapping)/launch/forest_live.launch">
+    <arg name="beam_observation" value="true"/>
+    <arg name="beam_demo" value="true"/>
+    <arg name="control" value="false"/>
+    <arg name="fine_grid" value="true"/>
+    <arg name="rviz" value="$(arg rviz)"/>
+    <arg name="lidar" value="$(arg lidar)"/>
+    <arg name="database" value="$(arg database)"/>
+  </include>
+</launch>

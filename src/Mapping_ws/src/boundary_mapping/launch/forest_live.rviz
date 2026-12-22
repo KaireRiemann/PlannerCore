@@ -201,6 +201,30 @@ Visualization Manager:
       Enabled: true
       Displays:
         - Class: rviz/PointCloud2
+          Name: Active targets
+          Topic: /boundary_mapping/frontier_active
+          Enabled: true
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 75; 190; 245
+          Alpha: 0.96
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.075
+          Decay Time: 0
+        - Class: rviz/PointCloud2
+          Name: Dormant targets
+          Topic: /boundary_mapping/frontier_dormant
+          Enabled: true
+          Queue Size: 1
+          Color Transformer: FlatColor
+          Color: 211; 132; 247
+          Alpha: 0.96
+          Position Transformer: XYZ
+          Style: Boxes
+          Size (m): 0.075
+          Decay Time: 0
+        - Class: rviz/PointCloud2
           Name: In window
           Topic: /boundary_mapping/frontier
           Enabled: false
@@ -242,6 +266,13 @@ Visualization Manager:
       Pitch: 0.95
       Yaw: 4.7
     Saved:
+      - Class: rviz/Orbit
+        Name: Beam experiment
+        Target Frame: <Fixed Frame>
+        Distance: 12
+        Focal Point: {X: 0, Y: 0, Z: 1.6}
+        Pitch: 0.55
+        Yaw: 4.35
       - Class: rviz/Orbit
         Name: Forest overview
         Target Frame: <Fixed Frame>

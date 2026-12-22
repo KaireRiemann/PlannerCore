@@ -15,6 +15,7 @@ source /opt/ros/noetic/setup.bash
 cd "$HOME"
 cd ws
 catkin_make -j3 -DCMAKE_BUILD_TYPE=Release
+source devel/setup.bash
 (cd build && ctest --output-on-failure)
 cmake -S src/boundary_mapping/simulation -B "$HOME/simulator" \
     -DCMAKE_BUILD_TYPE=Release -DMARSIM_ROOT="$1"
@@ -32,6 +33,7 @@ done
 
 
 def run():
+    """@brief 在独立容器目录编译消息、建图与回放工具，保留指定的主机结果。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--container', default='ros1_noetic')
     parser.add_argument('--renderer', default='/root/ws/ripneon_ws/vendor/marsim_render')
@@ -47,8 +49,11 @@ def run():
         raise RuntimeError('unexpected temporary path')
     try:
         subprocess.run(docker+['mkdir',tmp+'/ws',tmp+'/ws/src'],check=True)
-        subprocess.run(['docker','cp',str(ROOT/'src/boundary_mapping'),
-                        args.container+':'+tmp+'/ws/src/'],check=True)
+        # 独立工作区必须同时生成球坐标消息，避免偶然使用其他工作区的头文件。
+        driver = ROOT.parent / 'Localization_ws/src/livox_ros_driver2'
+        for package in (driver, ROOT / 'src/boundary_mapping'):
+            subprocess.run(['docker', 'cp', str(package), args.container + ':' + tmp + '/ws/src/'],
+                           check=True)
         with (folder/'build.log').open('w') as log:
             cmd=['docker','exec','-e','HOME='+tmp,args.container,'bash','-c',BUILD,'forest',args.renderer]
             print('Building and testing, log:',log.name,flush=True)

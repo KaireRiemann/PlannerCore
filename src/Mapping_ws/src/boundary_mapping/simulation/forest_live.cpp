@@ -1,6 +1,7 @@
 // 手动运动学仿真。MARSIM 使用当前位姿渲染世界系扫描，场景点不进入建图节点。
 #include <marsim_render/marsim_render.hpp>
 #include <ros/ros.h>
+#include "beam_scene.hpp"
 #include <geometry_msgs/Twist.h>
 #include <nav_msgs/Odometry.h>
 #include <sensor_msgs/point_cloud2_iterator.h>
@@ -52,53 +53,160 @@ public:
     }
 };
 
-sensor_msgs::PointCloud2 scan(marsim::MarsimRender& sensor,const nav_msgs::Odometry& od,double time_s) {
-    auto& p=od.pose.pose.position;
-    auto& q=od.pose.pose.orientation;
-    pcl::PointCloud<pcl::PointXYZI>::Ptr points(new pcl::PointCloud<pcl::PointXYZI>);
-    sensor.renderOnceInWorld(Eigen::Vector3f(p.x,p.y,p.z),Eigen::Quaternionf(q.w,0,0,q.z),time_s,points);
-    sensor_msgs::PointCloud2 result;
-    result.header=od.header;
-    result.height=1;
-    sensor_msgs::PointCloud2Modifier fields(result);
-    fields.setPointCloud2FieldsByString(1,"xyz");
-    fields.resize(points->size());
-    if (!points->empty()) {
-        sensor_msgs::PointCloud2Iterator<float> xyz(result,"x");
-        for (const auto& point:*points) {
-            xyz[0]=point.x; xyz[1]=point.y; xyz[2]=point.z;
-            ++xyz;
+/** @brief 输出世界端点和可选的球坐标批次，禁止将渲染器的无穷远标记提交为回波。
+ * @param[in,out] sensor 带 OpenGL 上下文的渲染器，限主线程。
+ * @param od 当前采样的世界系姿态。
+ * @param time_s 扫描图案起点（秒）。
+ * @param scenario 可选实验帧号，普通森林飞行为空。
+ * @param[in,out] beams 旁路发布器，默认未启用。
+ * @return 当前时刻真实有效的 XYZ 点云，允许为空。
+ */
+sensor_msgs::PointCloud2 scan(marsim::MarsimRender &sensor, const nav_msgs::Odometry &od, double time_s,
+                              std::optional<unsigned> scenario, ros::Publisher &beams) {
+    using namespace beam_scene;
+    const auto &position = od.pose.pose.position;
+    const auto &orientation = od.pose.pose.orientation;
+    const Vec origin(position.x, position.y, position.z);
+    const Eigen::Quaterniond rotation(orientation.w, 0, 0, orientation.z);
+    std::vector<Vec> echoes;
+    Frame frame;
+    frame.header = od.header;
+    frame.sequence = od.header.stamp.toNSec();
+    frame.header.frame_id = "forest_body";
+    frame.packet_count = 1;
+    frame.clock_synced = true;
+
+    // 仿真器按单时刻渲染。初始地板扫描仅供专项回归构造自由与未知的边界。
+    if (scenario && *scenario < prior_frames) {
+        seed(origin, frame, echoes);
+    } else {
+        pcl::PointCloud<pcl::PointXYZI>::Ptr points(new pcl::PointCloud<pcl::PointXYZI>);
+        Vec renderer_origin = origin;
+        if (scenario) {
+            renderer_origin.z() += renderer_height_offset_m;
         }
+        sensor.renderOnceInWorld(renderer_origin.cast<float>(), rotation.cast<float>(), time_s, points);
+        echoes.reserve(points->size());
+        if (beams) {
+            frame.beams.reserve(points->size());
+        }
+        for (const auto &point : *points) {
+            const Vec world(point.x, point.y, point.z);
+            const Vec delta = world - renderer_origin;
+            const double distance = delta.norm();
+            if (!std::isfinite(distance) || distance <= 0) {
+                continue;
+            }
+            const Vec unit = delta / distance;
+            std::optional<double> depth;
+            if (distance <= horizon_m) {
+                depth = distance;
+            }
+            if (scenario) {
+                depth = panel(*scenario, origin, unit, depth);
+            }
+            if (beams) {
+                append(frame, rotation.inverse() * unit, depth);
+            }
+            if (depth) {
+                if (scenario) {
+                    echoes.push_back(origin + *depth * unit);
+                } else {
+                    echoes.push_back(world);
+                }
+            }
+        }
+    }
+
+    // 用相同时间戳分流。无回波只出现在 beams 话题。
+    if (beams) {
+        beams.publish(frame);
+    }
+    sensor_msgs::PointCloud2 result;
+    result.header = od.header;
+    result.height = 1;
+    sensor_msgs::PointCloud2Modifier fields(result);
+    fields.setPointCloud2FieldsByString(1, "xyz");
+    fields.resize(echoes.size());
+    if (echoes.empty()) {
+        return result;
+    }
+    sensor_msgs::PointCloud2Iterator<float> xyz(result, "x");
+    constexpr int X = 0, Y = 1, Z = 2;
+    for (const auto &hit : echoes) {
+        xyz[X] = hit.x();
+        xyz[Y] = hit.y();
+        xyz[Z] = hit.z();
+        ++xyz;
     }
     return result;
 }
 } // namespace
 
-int main(int argc,char** argv) try {
-    ros::init(argc,argv,"forest_sim");
+/** @brief 运行交互森林或定长无回波实验，单主线程渲染。
+ * @param argc 启动参数数量。
+ * @param argv 调用方持有的 ROS 命令行，进程生命周期内有效。
+ * @return 正常停止返回零，初始化或渲染失败返回一。
+ */
+int main(int argc, char **argv) try {
+    ros::init(argc, argv, "forest_sim");
     ros::NodeHandle nh("~");
-    int lidar=nh.param("lidar",3);
-    if (lidar!=2 && lidar!=3) throw std::invalid_argument("lidar must be 2 or 3");
+    int lidar = nh.param("lidar", 3);
+    if (lidar != 2 && lidar != 3) {
+        throw std::invalid_argument("lidar must be 2 or 3");
+    }
     Vehicle vehicle;
-    auto cmd=nh.subscribe("cmd_vel",1,&Vehicle::control,&vehicle);
-    auto odom=nh.advertise<nav_msgs::Odometry>("odom",2);
-    auto cloud=nh.advertise<sensor_msgs::PointCloud2>("cloud",2);
-    if (!std::getenv("DISPLAY")) throw std::runtime_error("MARSIM needs DISPLAY or xvfb-run");
-    marsim::MarsimRender sensor(std::string(SCENE_DIR)+"forest_"+std::to_string(lidar)+".yaml");
-    if (!glfwGetCurrentContext() || !glGetString(GL_RENDERER))
+    auto cmd = nh.subscribe("cmd_vel", 1, &Vehicle::control, &vehicle);
+    auto odom = nh.advertise<nav_msgs::Odometry>("odom", 2);
+    auto cloud = nh.advertise<sensor_msgs::PointCloud2>("cloud", 2);
+    const bool demo = nh.param("beam_demo", false);
+    const bool publish_beams = nh.param("publish_beams", false);
+    if (demo && !publish_beams) {
+        throw std::invalid_argument("demo requires beams");
+    }
+    ros::Publisher beams;
+    if (publish_beams) {
+        beams = nh.advertise<beam_scene::Frame>("beams", 4);
+    }
+    if (!std::getenv("DISPLAY")) {
+        throw std::runtime_error("MARSIM needs DISPLAY or xvfb-run");
+    }
+    const std::string prefix = publish_beams ? "beams_" : "forest_";
+    marsim::MarsimRender sensor(std::string(SCENE_DIR) + prefix + std::to_string(lidar) + ".yaml");
+    if (!glfwGetCurrentContext() || !glGetString(GL_RENDERER)) {
         throw std::runtime_error("MARSIM could not initialize OpenGL");
+    }
     ROS_INFO_STREAM("MARSIM forest.pcd, renderer " << glGetString(GL_RENDERER));
     ros::WallRate rate(10);
-    auto start=ros::WallTime::now(),prev=start;
+    auto start = ros::WallTime::now(), prev = start;
+    unsigned index = 0;
     while (ros::ok()) {
+        // 实验首帧需等待订阅建立。结束后保留进程供 RViz 查看。
+        if (demo && (index >= beam_scene::end_frame || !beams.getNumSubscribers() ||
+                     !odom.getNumSubscribers() || !cloud.getNumSubscribers())) {
+            rate.sleep();
+            continue;
+        }
         ros::spinOnce();
-        auto now=ros::WallTime::now();
-        auto od=vehicle.step(now,std::clamp((now-prev).toSec(),1e-6,0.2));
-        prev=now;
-        auto points=scan(sensor,od,(now-start).toSec());
+        auto now = ros::WallTime::now();
+        auto od = vehicle.step(now, std::clamp((now - prev).toSec(), 1e-6, 0.2));
+        prev = now;
+        std::optional<unsigned> scenario;
+        double time_s = (now - start).toSec();
+        if (demo) {
+            scenario = index;
+            od = beam_scene::pose(index);
+            constexpr double period_s = 0.1;
+            time_s = index * period_s;
+            ++index;
+        }
+        auto points = scan(sensor, od, time_s, scenario, beams);
         odom.publish(od);
         cloud.publish(points);
         rate.sleep();
     }
     return 0;
-} catch (const std::exception& e) { ROS_FATAL("%s",e.what()); return 1; }
+} catch (const std::exception &e) {
+    ROS_FATAL("%s", e.what());
+    return 1;
+}

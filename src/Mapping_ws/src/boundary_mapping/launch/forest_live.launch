@@ -1,5 +1,7 @@
 <launch>
   <!-- 直接渲染 forest.pcd，控制与传感器数据隔离在 /forest_sim 下。 -->
+  <arg name="beam_observation" default="false"/>
+  <arg name="beam_demo" default="false"/>
   <arg name="observation_frames" default="4"/>
   <arg name="min_chord_fraction" default="0.5"/>
   <arg name="fine_grid" default="false"/>
@@ -11,9 +13,15 @@
   <arg name="rviz" default="true"/>
   <arg name="database" default="/tmp/$(anon forest_live).sqlite"/>
   <node pkg="boundary_mapping" type="forest_live" name="forest_sim" output="screen" required="true">
+    <param name="publish_beams" value="$(arg beam_observation)"/>
+    <param name="beam_demo" value="$(arg beam_demo)"/>
     <param name="lidar" type="int" value="$(arg lidar)"/>
   </node>
   <include file="$(find boundary_mapping)/launch/mapping.launch">
+    <arg name="beam_observation" value="$(arg beam_observation)"/>
+    <arg name="beams" value="/forest_sim/beams"/>
+    <arg name="beam_frame" value="forest_body"/>
+    <arg name="lidar_rotation" value="[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0]"/>
     <arg name="cloud" value="/forest_sim/cloud"/>
     <arg name="odom" value="/forest_sim/odom"/>
     <arg name="database" value="$(arg database)"/>

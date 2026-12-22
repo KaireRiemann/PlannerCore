@@ -24,11 +24,16 @@ int main(int argc, char **argv) try {
     const std::string mode_prefix = "--ray-updates=";
     Config cfg;
     cfg.ray_updates = RayUpdates::Direct; // 保持 --hierarchical 作为原始基准
-    bool forest = false;
+    constexpr int forest_frames = 61;
+    constexpr int beam_demo_frames = 80;
+    std::optional<int> expected_frames;
     for (int index = FirstOption; index < argc; ++index) {
         const std::string arg = argv[index];
-        if (arg == "--forest") {
-            forest = true;
+        if (arg == "--forest" || arg == "--beam-demo") {
+            if (expected_frames) {
+                throw std::invalid_argument("choose one replay fixture");
+            }
+            expected_frames = arg == "--forest" ? forest_frames : beam_demo_frames;
         } else if (arg == "--fine" || arg == "--hierarchical") {
             cfg.fine_grid = true;
             cfg.hierarchical_raycast = arg == "--hierarchical";
@@ -43,7 +48,7 @@ int main(int argc, char **argv) try {
     if (argc < FirstOption) {
         std::cerr
             << "usage: mapping_replay bag NEW_OUT_DIR cloud_topic odom_topic tx ty tz slice_z_m "
-               "[--forest] [--fine | --hierarchical] "
+               "[--forest | --beam-demo] [--fine | --hierarchical] "
                "[--ray-updates=direct|block|saturated|sorted|simd|simd_refill] [--no-observations]\n";
         return 2;
     }
@@ -70,7 +75,7 @@ int main(int argc, char **argv) try {
         throw std::runtime_error("use a new output directory");
     }
     std::unique_ptr<audit::ForestAudit> reference;
-    if (forest) {
+    if (expected_frames) {
         constexpr double ForestBlindM = 0.2;
         constexpr double ForestRangeM = 12;
         constexpr size_t ForestCacheBlocks = 32;
@@ -237,13 +242,12 @@ int main(int argc, char **argv) try {
         total += stats.written.voxels;
     }
 
-    // 森林基准仅接收完整的同轨迹回放。
+    // 各场景独立验证规定帧数，禁止用截断数据生成对照。
     planes.close();
     log.close();
     std::cout << "frames=" << frames << " unmatched=" << unmatched << " changed=" << total << "\n";
-    constexpr int ForestFrames = 61;
-    if (forest && (frames != ForestFrames || unmatched)) {
-        throw std::runtime_error("incomplete forest replay");
+    if (expected_frames && (frames != *expected_frames || unmatched)) {
+        throw std::runtime_error("incomplete fixture replay");
     }
     return frames ? 0 : 1;
 } catch (const std::exception &e) {
