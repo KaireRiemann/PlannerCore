@@ -24,6 +24,18 @@ class Trajectory:
                 and bool(np.isfinite(self.future_m).all()))
 
 
+@dataclass(frozen=True)
+class CoastEstimate:
+    observed_ns: int
+    estimated_m: np.ndarray
+
+
+@dataclass(frozen=True)
+class LastForecast:
+    observed_ns: int
+    path_m: np.ndarray
+
+
 class Stream:
     def __init__(self, config: Tracking, model: Forecast, device: str):
         """@brief 创建单写者预测流，使用独立历史，不保存网络隐状态。
@@ -38,6 +50,8 @@ class Stream:
         self.model = model.eval()
         self.device = device
         self.last_ns = None
+        self.cache: Dict[int, LastForecast] = {}
+        self.coasts: Dict[int, CoastEstimate] = {}
 
     def history(self, targets: Positions) -> History:
         """@brief 从当前帧向前对齐同一目标，超时的旧 ID 不继承历史。
@@ -66,8 +80,36 @@ class Stream:
                        torch.as_tensor(timeline, device=self.device).expand(shape),
                        torch.as_tensor(seen, device=self.device))
 
-    @torch.inference_mode()
     def update(self, stamp_ns: int, targets: Positions) -> Dict[int, Trajectory]:
+        """@brief 单写者推进有效帧，缺测时从最后一条真实预测插值，不更新观测历史。
+        @param stamp_ns 同步消息采样时刻（纳秒），不得倒退。
+        @param targets 当前可见中心（世界系米），允许为空。
+        @return 仅当前真实观测的预测。缺测估计另存于 coasts，下一帧替换。非法输入抛异常。
+        """
+        forecasts = self.measure(stamp_ns, targets)
+        self.coasts = {}
+        # 禁止用本次外推刷新生存时间，超过预测时域也不延长末点。
+        for key, saved in list(self.cache.items()):
+            elapsed_s = (stamp_ns - saved.observed_ns) / NS_PER_S
+            if key in targets or elapsed_s > min(self.config.max_gap_s, HORIZON * SENSOR_STEP_S):
+                del self.cache[key]
+                continue
+            step = min(elapsed_s / SENSOR_STEP_S, HORIZON)
+            lower = int(step)
+            upper = min(lower + 1, HORIZON)
+            fraction = step - lower
+            point = (1 - fraction) * saved.path_m[lower] + fraction * saved.path_m[upper]
+            self.coasts[key] = CoastEstimate(saved.observed_ns, point)
+
+        # 单次回波没有速度依据，不对其做连续输出。独立拷贝避免调用者修改缓存。
+        for key, prediction in forecasts.items():
+            if prediction.observations >= 2 and prediction.isValid():
+                path = np.vstack((targets[key], prediction.future_m))
+                self.cache[key] = LastForecast(stamp_ns, path)
+        return forecasts
+
+    @torch.inference_mode()
+    def measure(self, stamp_ns: int, targets: Positions) -> Dict[int, Trajectory]:
         """@brief 对同一世界系所有可见目标批量推理，仅在本次有观测时输出。
         @param stamp_ns 当前采样时刻（纳秒），必须严格递增。
         @param targets 编号到三维中心（米）的映射；内部复制，空帧推进时间。

@@ -21,7 +21,7 @@ from perdictor.io.ros import decode_cloud
 ORIGIN_M = np.array([0., 0., 2.])
 HALF_M = np.array([0.2, 0.25, 0.85])
 GRID_M = 0.25
-DEPTHS_M = (2, 4, 6)
+DEPTHS_M = (2, 4, 6, 3, 5, 7)
 CYCLE = 10
 CROSSING = 13
 STEP_S = 0.1
@@ -84,6 +84,11 @@ class Forest(unittest.TestCase):
         self.clouds.publish(scan)
         response = self.received.get(timeout=TIMEOUT_S)
         self.assertEqual(response.header.stamp, scan.header.stamp)
+        for name, queue in self.observations.items():
+            message = queue.get(timeout=TIMEOUT_S)
+            self.assertEqual(message.header.stamp, scan.header.stamp)
+            self.captures[f"{self.sequence}_{name}"] = decode_cloud(message).astype(np.float32)
+        self.sequence += 1
         return response
 
     def crossing(self, depth_m: int, base_s: int) -> dict:
@@ -105,7 +110,12 @@ class Forest(unittest.TestCase):
                 continue
 
             # 近邻仅按当前观测选择，绝不通过未来真值选最好轨迹。
-            row = dict(frame=frame, candidates=len(response.predictions))
+            row = dict(frame=frame, candidates=len(response.predictions),
+                       truth_m=center(depth_m, frame).tolist())
+            row["echoes"] = int(np.count_nonzero(np.any(points != self.frames[index % CYCLE], axis=1)))
+            row["coasts"] = [dict(id=item.id, estimated_m=vector(item.estimated).tolist(),
+                                  age_s=(response.header.stamp - item.last_observation).to_sec())
+                             for item in response.coasts]
             rows.append(row)
             expected = center(depth_m, frame)
             nearby = [item for item in response.predictions
@@ -113,7 +123,8 @@ class Forest(unittest.TestCase):
             if not nearby:
                 continue
             closest = min(nearby, key=lambda item: np.linalg.norm(vector(item.observed) - expected))
-            row.update(target_id=closest.id, method=closest.method)
+            row.update(target_id=closest.id, method=closest.method, observed_m=vector(closest.observed).tolist(),
+                       future_m=[vector(pt).tolist() for pt in closest.future[:LOOKAHEAD]])
             if frame + LOOKAHEAD < CROSSING:
                 future = center(depth_m, frame + LOOKAHEAD)
                 row["error_m"] = float(np.linalg.norm(vector(closest.future[LOOKAHEAD - 1]) - future))
@@ -121,18 +132,30 @@ class Forest(unittest.TestCase):
 
     def test_forest(self):
         """@brief 单线程经过真实 ROS 建图节点，保留静态误候选和全部横穿失败帧。"""
+        # 可选记录同帧原始候选输入，用于分离检测、关联和预测阶段的影响。
+        capture = rospy.get_param("~capture", "")
+        self.sequence = 0
+        self.captures = {}
+        self.observations = {}
+        taps = []
+        if capture:
+            for name in ("hit", "clear"):
+                queue = Queue()
+                self.observations[name] = queue
+                taps.append(rospy.Subscriber("/boundary_mapping/observed_" + name, PointCloud2, queue.put))
         self.received = Queue()
         subscriber = rospy.Subscriber("/trajectory_predictor/predictions", PredictionArray, self.received.put)
         self.clouds = rospy.Publisher("/cloud_registered", PointCloud2, queue_size=1)
         self.poses = rospy.Publisher("/Odometry", Odometry, queue_size=1)
         deadline = time.monotonic() + TIMEOUT_S
-        while not all(pub.get_num_connections() for pub in (subscriber, self.clouds, self.poses)):
+        while not all(pub.get_num_connections() for pub in (subscriber, self.clouds, self.poses, *taps)):
             self.assertLess(time.monotonic(), deadline)
             rospy.sleep(STEP_S)
 
         # 按录包原始同戳配对，保存起步静止时的十帧输入。
         self.frames = []
         static = []
+        static_coasts = []
         with rosbag.Bag(rospy.get_param("~bag")) as bag:
             poses = {msg.header.stamp: msg for _, msg, _ in bag.read_messages(topics=["/Odometry"])}
             for _, cloud, _ in bag.read_messages(topics=["/cloud_registered"]):
@@ -141,7 +164,9 @@ class Forest(unittest.TestCase):
                     np.testing.assert_allclose(vector(pose.pose.pose.position), ORIGIN_M)
                     self.initial_pose = pose
                     self.frames.append(decode_cloud(cloud))
-                static.append(len(self.exchange(pose, cloud).predictions))
+                response = self.exchange(pose, cloud)
+                static.append(len(response.predictions))
+                static_coasts.append(len(response.coasts))
         self.assertEqual(len(static), FOREST_FRAMES)
 
         # 时间间隔超过近期证据和关联窗口，不继承上一测试段轨迹。
@@ -150,7 +175,10 @@ class Forest(unittest.TestCase):
         for depth in DEPTHS_M:
             scenes.append(self.crossing(depth, start_s))
             start_s += int((CYCLE + CROSSING) * STEP_S) + RESET_S
-        report = dict(static_candidates=static, horizon_s=LOOKAHEAD * STEP_S, scenes=scenes)
+        if capture:
+            np.savez_compressed(capture, **self.captures)
+        report = dict(static_candidates=static, static_coasts=static_coasts,
+                      horizon_s=LOOKAHEAD * STEP_S, scenes=scenes)
         Path(rospy.get_param("~report")).write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
 
 

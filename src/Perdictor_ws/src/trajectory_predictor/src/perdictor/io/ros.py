@@ -5,11 +5,11 @@ import numpy as np
 import rospy
 from geometry_msgs.msg import Point
 from sensor_msgs.msg import PointField
-from trajectory_predictor.msg import PredictionArray, Prediction
+from trajectory_predictor.msg import Coast, PredictionArray, Prediction
 
 from perdictor.core.model import SENSOR_STEP_S, XYZ
-from perdictor.core.tracking import Positions
-from perdictor.runtime.stream import Trajectory
+from perdictor.core.tracking import NS_PER_S, Positions
+from perdictor.runtime.stream import CoastEstimate, Trajectory
 
 
 def decode_cloud(cloud) -> np.ndarray:
@@ -57,11 +57,13 @@ def decode_targets(message) -> Positions:
     return positions
 
 
-def output(header, positions: Positions, forecasts: Dict[int, Trajectory]) -> PredictionArray:
+def output(header, positions: Positions, forecasts: Dict[int, Trajectory],
+           coasts: Dict[int, CoastEstimate]) -> PredictionArray:
     """@brief 沿用输入采样时刻和世界参考系封装预测，未关联目标不生成虚假中心。
     @param header 只读输入消息头。
     @param positions 输入目标中心（米）。
     @param forecasts 已验证的未来轨迹，第一点位于一步之后。
+    @param coasts 当前帧缺测且尚未过期的外推中心（米），与可见编号互斥。
     @return 由调用方持有的批次消息，空批次不代表空间已清空。
     """
     response = PredictionArray(header=header, step=rospy.Duration.from_sec(SENSOR_STEP_S))
@@ -70,4 +72,7 @@ def output(header, positions: Positions, forecasts: Dict[int, Trajectory]) -> Pr
                              method=item.method, observations=item.observations)
         message.future = [Point(*coords) for coords in item.future_m]
         response.predictions.append(message)
+    for target_id, estimate in coasts.items():
+        last = rospy.Time(*divmod(estimate.observed_ns, NS_PER_S))
+        response.coasts.append(Coast(id=target_id, last_observation=last, estimated=Point(*estimate.estimated_m)))
     return response

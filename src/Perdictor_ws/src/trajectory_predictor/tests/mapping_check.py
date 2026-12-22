@@ -51,13 +51,13 @@ class Integration(unittest.TestCase):
         # 使用超量程端点只提供前段穿越，不将背景误认作第二个目标。
         background = [point for frame in range(SCANS) for point in target(frame, 3 * DEPTH_M)]
         target_id = None
-        for frame in range(-WARMUP, SCANS):
+        for frame in range(-WARMUP, SCANS + 1):
             stamp = rospy.Time.from_sec(START_S + frame * STEP_S)
             header = Header(stamp=stamp, frame_id="world")
             pose = Odometry(header=header)
             pose.pose.pose.position = Point(WIDTH_M / 2, WIDTH_M / 2, HEIGHT_M)
             pose.pose.pose.orientation.w = 1
-            points = background if frame < 0 else target(frame, DEPTH_M)
+            points = background if frame < 0 or frame == SCANS else target(frame, DEPTH_M)
             odom.publish(pose)
             cloud.publish(create_cloud_xyz32(header, points))
             result = received.get(timeout=TIMEOUT_S)
@@ -66,6 +66,15 @@ class Integration(unittest.TestCase):
             if frame < 0:
                 self.assertFalse(result.predictions)
                 continue
+
+            # 只有背景时单列缺测估计，最后真实采样时间不能随外推刷新。
+            if frame == SCANS:
+                self.assertFalse(result.predictions)
+                coast, = result.coasts
+                self.assertEqual(coast.id, target_id)
+                self.assertAlmostEqual((stamp - coast.last_observation).to_sec(), STEP_S)
+                continue
+            self.assertFalse(result.coasts)
 
             # 只允许真实命中启动预测；后续走过 hold、CV、自适应融合三条路径。
             self.assertEqual(len(result.predictions), 1)

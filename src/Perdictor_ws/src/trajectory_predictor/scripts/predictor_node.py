@@ -70,7 +70,7 @@ class Node:
                         raise ValueError("Inconsistent observation pair")
                     positions = self.tracker.update(stamp_ns, decode_cloud(message), decode_cloud(clear))
                 forecasts = self.stream.update(stamp_ns, positions)
-                self.publisher.publish(output(header, positions, forecasts))
+                self.publisher.publish(output(header, positions, forecasts, self.stream.coasts))
             except (ValueError, RuntimeError, OverflowError) as error:
                 rospy.logerr_throttle(LOG_INTERVAL_S, str(error))
 
