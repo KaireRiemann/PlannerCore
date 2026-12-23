@@ -105,7 +105,7 @@ source /opt/ros/noetic/setup.bash
 catkin_make -j3 -DCMAKE_BUILD_TYPE=Release
 source devel/setup.bash
 (cd build && ctest --output-on-failure -R '^(mapper|history|observation|hierarchical|ray_updates)_check$')
-python3 -B src/Mapping_ws/analysis/ray_updates_bench.py "$(mktemp -d)/bench"
+python3 -B src/Planner_ws/analysis/ray_updates_bench.py "$(mktemp -d)/bench"
 ```
 
 实时手动飞行时每次启动一种模式。`forest_live.launch` 可换为 `forest_demo.launch` 固定轨迹。追加 `lidar:=2` 使用 GENERAL_360。

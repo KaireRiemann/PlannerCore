@@ -74,7 +74,7 @@ source /opt/ros/noetic/setup.bash
 catkin_make -j3 -DCMAKE_BUILD_TYPE=Release
 source devel/setup.bash
 (cd build && ctest --output-on-failure -R '^(mapper|history|observation|hierarchical)_check$')
-python3 -B src/Mapping_ws/analysis/hierarchical_bench.py "$(mktemp -d)/bench"
+python3 -B src/Planner_ws/analysis/hierarchical_bench.py "$(mktemp -d)/bench"
 ```
 
 实时手动飞行可用下列命令，每次运行一种模式。也可将 `forest_live.launch` 换成 `forest_demo.launch` 固定轨迹，追加 `lidar:=2` 切到 GENERAL_360。节点日志 `near_passes` 和 `handoffs` 在分层模式下统计近场父穿越与离开细窗后仍有有效射程的射线数量，独立模式下这两个分层专用计数为 0。`rays_ms` 为两层总射线时间。

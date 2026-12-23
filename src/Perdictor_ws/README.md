@@ -8,7 +8,7 @@
 
 **[自适应融合、连续跟踪和五张对照图](FUSION.md)** · [本轮逐帧数据](src/trajectory_predictor/results/fusion)
 
-本目录按工作空间名称组织，沿用 diff_core 根目录的 catkin 构建。预测器独立运行，可以直接接收外部跟踪器的世界系目标，也可以从 [Mapping_ws](../Mapping_ws/README.md) 的观测话题提取候选。它不修改静态概率、SQLite、Frontier 或飞控。
+本目录按工作空间名称组织，沿用 diff_core 根目录的 catkin 构建。预测器独立运行，可以直接接收外部跟踪器的世界系目标，也可以从 [建图模块](../Planner_ws/MAPPING.md) 的观测话题提取候选。它不修改静态概率、SQLite、Frontier 或飞控。
 
 **推荐用具有稳定 ID 的外部目标做轨迹预测。** 建图旁路提供实验性候选提取，尚有漏检、断轨和静态误候选。输出是一条点预测，不能保证覆盖其他运动方向。无轨迹、消息过期、低速目标被过滤和遮挡都不能作为通行许可。
 
@@ -143,10 +143,10 @@ source devel/setup.bash
 (cd build && ctest --output-on-failure)
 rostest trajectory_predictor mapping.test device:=cuda python:=/root/yopo_train/bin/python
 rostest trajectory_predictor forest.test device:=cuda python:=/root/yopo_train/bin/python \
-    bag:="$PWD/src/Mapping_ws/runs/forest/lidar3/forest.bag" report:=/tmp/predictor-forest.json
+    bag:="$PWD/src/Planner_ws/runs/forest/lidar3/forest.bag" report:=/tmp/predictor-forest.json
 ```
 
-常规测试包含模型和状态单测、外部 ID 接入及真实 `mapping_node` 的受控横穿。最后一项为额外的 [森林回放](src/trajectory_predictor/tests/forest_check.py)，依赖 [Mapping_ws 本地生成的 MID-360 仿真录包](../Mapping_ws/FOREST_MAPPING.md)。先回放 61 帧静态森林，再用起步静止 10 帧循环，截断背景回波合成 [动态分析](../Mapping_ws/DYNAMIC_OBSTACLES.md) 的三个箱体横穿，并新增 3、5、7 m 三段。当前共 199 次 ROS 输入输出，同戳逐帧等待，不能据此推断实时丢帧率。
+常规测试包含模型和状态单测、外部 ID 接入及真实 `mapping_node` 的受控横穿。最后一项为额外的 [森林回放](src/trajectory_predictor/tests/forest_check.py)，依赖 [Planner_ws 本地生成的 MID-360 仿真录包](../Planner_ws/FOREST_MAPPING.md)。先回放 61 帧静态森林，再用起步静止 10 帧循环，截断背景回波合成 [动态分析](../Planner_ws/DYNAMIC_OBSTACLES.md) 的三个箱体横穿，并新增 3、5、7 m 三段。当前共 199 次 ROS 输入输出，同戳逐帧等待，不能据此推断实时丢帧率。
 
 本轮结果和复现步骤见[跟踪评测](FUSION.md)。以下保留三距离的旧版历史数据。
 

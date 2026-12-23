@@ -172,7 +172,7 @@ commit(历史分类, 位图, 区域摘要, 任务, 批次号)
 在 `diff_core` 根目录运行，依赖 Python 3 标准库，使用临时 SQLite 文件。
 
 ```bash
-python3 src/Mapping_ws/analysis/frontier_memory_check.py
+python3 src/Planner_ws/analysis/frontier_memory_check.py
 ```
 
 [检查脚本](analysis/frontier_memory_check.py) 每批关闭数据库并清空工作页，再重开查询。对照端用独立的全量字典遍历所有空闲格，检查候选集合和块计数。测试通过 10 批确定性用例与 100 批固定种子随机更新。

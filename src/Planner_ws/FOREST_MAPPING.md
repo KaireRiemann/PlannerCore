@@ -46,7 +46,7 @@ roslaunch boundary_mapping forest_live.launch
 在宿主机执行以下命令。脚本会在运行中的 `ros1_noetic` 容器里创建临时 catkin 工作空间，编译和运行三个核心测试，调用 MARSIM 生成扫描，写两份 rosbag，回放建图，再在宿主机验证和出图。离线过程无需启动 ROS master。
 
 ```bash
-cd /home/diffbot/ros1_ws/diff_core/src/Mapping_ws
+cd /home/diffbot/ros1_ws/diff_core/src/Planner_ws
 python3 run_forest.py
 ```
 
@@ -58,7 +58,7 @@ python3 run_forest.py
 
 ## ROS1 和 RViz 回放
 
-本机已生成 `src/Mapping_ws/runs/forest/lidar3/forest.bag` 和 `src/Mapping_ws/runs/forest/lidar2/forest.bag`，路径相对于 `diff_core`。在 Noetic 容器中从根目录统一编译。已编译时可以跳过 `catkin_make`。选用独立的本地 ROS master，避免测试回放影响其他系统。
+本机已生成 `src/Planner_ws/runs/forest/lidar3/forest.bag` 和 `src/Planner_ws/runs/forest/lidar2/forest.bag`，路径相对于 `diff_core`。在 Noetic 容器中从根目录统一编译。已编译时可以跳过 `catkin_make`。选用独立的本地 ROS master，避免测试回放影响其他系统。
 
 ```bash
 cd /root/ws/diff_core

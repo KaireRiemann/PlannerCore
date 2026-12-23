@@ -204,7 +204,7 @@ for (;;) {
 在 `diff_core` 目录运行。仅需 CMake、C++17、SQLite3 开发库和 Linux 工具链，临时数据库由测试程序创建和清理。
 
 ```bash
-cd src/Mapping_ws/src/boundary_mapping
+cd src/Planner_ws/src/boundary_mapping
 out=$(mktemp -d)
 cmake -S . -B "$out" -DMAPPING_ROS=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build "$out" -j3

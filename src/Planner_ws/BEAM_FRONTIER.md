@@ -33,15 +33,15 @@ cd /root/ws/diff_core
 source /opt/ros/noetic/setup.bash
 source devel/setup.bash
 run_dir=$(mktemp -d)/beams
-xvfb-run -a python3 -B src/Mapping_ws/analysis/run_beam_demo.py "$run_dir"
+xvfb-run -a python3 -B src/Planner_ws/analysis/run_beam_demo.py "$run_dir"
 echo "$run_dir/report"
 ```
 
 [录制脚本](analysis/run_beam_demo.py) 自建本机 ROS master，启动 rosbag 和无 RViz 的专项场景，自动结束并等待写盘。目录必须是新路径。保留 `scans.bag`、`map.sqlite` 和日志。可单独用 [beam_audit.py](analysis/beam_audit.py) 复核已有实验，在装有 NumPy、Matplotlib 和 Noto Sans CJK 字体的环境下用 [plot_beams.py](analysis/plot_beams.py) 从 CSV 重绘图。
 
 ```bash
-python3 -B src/Mapping_ws/analysis/beam_audit.py "$run_dir" "$run_dir/recheck"
-python3 -B src/Mapping_ws/analysis/plot_beams.py "$run_dir/report"
+python3 -B src/Planner_ws/analysis/beam_audit.py "$run_dir" "$run_dir/recheck"
+python3 -B src/Planner_ws/analysis/plot_beams.py "$run_dir/report"
 ```
 
 ## 验证范围和结果

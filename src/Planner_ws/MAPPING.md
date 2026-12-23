@@ -1,4 +1,4 @@
-# Mapping_ws · ROS1 概率建图与探索历史
+# Planner_ws · ROS1 概率建图与探索历史
 
 [球坐标分流、多视点前沿与无回波实验](BEAM_FRONTIER.md) · [三视点效果图](results/beams/summary.png) · [直接启动](src/boundary_mapping/launch/beam_demo.launch)
 
@@ -26,7 +26,7 @@ roslaunch boundary_mapping forest_live.launch
 
 [MARSIM 森林往返测试与 RViz 使用说明](FOREST_MAPPING.md) · [建图对比图](results/forest/forest.png) · [统计结果](results/forest/summary.json) · [一键复跑](run_forest.py)
 
-在本机宿主的 Mapping_ws 目录执行 `python3 run_forest.py`，会在 Noetic 容器里从 `forest.pcd` 生成通用 360° 与 MID-360 扫描并验证建图结果。
+在本机宿主的 Planner_ws 目录执行 `python3 run_forest.py`，会在 Noetic 容器里从 `forest.pcd` 生成通用 360° 与 MID-360 扫描并验证建图结果。
 
 ## 建图模块
 
@@ -75,7 +75,7 @@ roslaunch boundary_mapping forest_demo.launch
 
 接入定位时，在定位所在的 ROS master 上执行 `roslaunch boundary_mapping mapping.launch database:="$PWD/mission.sqlite" map_id:=mission01`。[启动配置](src/boundary_mapping/launch/mapping.launch) 支持 cloud、odom、lidar_translation、resolution、range、blind、cache_blocks。时间戳不一致的输入不会融合，需在上游提供扫描时刻位姿。窗口内的私有话题为 `/boundary_mapping/occupied`、`/boundary_mapping/free` 和 `/boundary_mapping/frontier`，均为 world 系 PointCloud2。前两项是局部实时分类，第三项为窗口内历史库六向前沿去重后的空闲格心。另有 `history_occupied`、`history_free` 和 `history_frontier` 三个历史话题，显示窗口向外各扩一块的范围。另可订阅 `weak_occupied` 观察正 log-odds 的未确认格，`global_occupied` 低频显示历史占据，`window` 是窗口、机头和轨迹的 MarkerArray。只在有订阅时生成调试点云，这些遍历与发布会增加帧耗时。远处历史由 `History::pending` 分页检索和 `candidates` 按块恢复。
 
-以下核心测试与录包回归命令均从 `diff_core/src/Mapping_ws` 执行。只验证核心时无需 ROS。
+以下核心测试与录包回归命令均从 `diff_core/src/Planner_ws` 执行。只验证核心时无需 ROS。
 
 ```bash
 cmake -S src/boundary_mapping -B /tmp/boundary-core -DMAPPING_ROS=OFF -DCMAKE_BUILD_TYPE=Release

@@ -169,7 +169,7 @@ roslaunch boundary_mapping forest_live.launch fine_grid:=true
 
 ```bash
 (cd build && ctest --output-on-failure -R '^(observation|mapper|history)_check$')
-python3 src/Mapping_ws/analysis/observation_bench.py "$(mktemp -d)/report"
+python3 src/Planner_ws/analysis/observation_bench.py "$(mktemp -d)/report"
 ```
 
 复测脚本读取本机 `runs/forest/lidar{2,3}/forest.bag`，也可用 `--bags` 指定 [MARSIM 生成目录](FOREST_MAPPING.md)。默认每模式三轮，轮换执行顺序，临时库放在 `/dev/shm`，减少同步存储设备抖动。使用 `--tmp /tmp` 等路径可另测指定文件系统。该脚本会对照既有森林基准，场景或扫描配置变更后要单独建立新基准。

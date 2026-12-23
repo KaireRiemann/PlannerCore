@@ -87,7 +87,7 @@ cd /root/ws/diff_core/src/Perdictor_ws/src/trajectory_predictor
 export PYTHONPATH="$PWD/src:$PYTHONPATH" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 for mode in cv direct residual adaptive; do
     rostest trajectory_predictor forest.test mode:="$mode" device:=cuda python:=/root/yopo_train/bin/python \
-        bag:="$PWD/../../../Mapping_ws/runs/forest/lidar3/forest.bag" report:="/tmp/forest-$mode.json" \
+        bag:="$PWD/../../../Planner_ws/runs/forest/lidar3/forest.bag" report:="/tmp/forest-$mode.json" \
         capture:="/tmp/returns-$mode.npz"
 done
 python3 analysis/crossing.py > /tmp/crossing-new.json

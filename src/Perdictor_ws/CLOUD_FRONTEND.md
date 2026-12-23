@@ -128,7 +128,7 @@ roslaunch trajectory_predictor predictor.launch input:=targets targets:=/cloud_t
 
 ## 复测
 
-在容器中加载 Noetic 和工作区后运行。需保留 [森林录包](../Mapping_ws/FOREST_MAPPING.md)，自带主种子两份新前端逐帧记录及全部 18 组汇总。[批处理脚本](src/trajectory_predictor/analysis/run_cloud.sh) 在临时目录保存全部原始记录，并更新仓库结果。旧版记录位于 [random](src/trajectory_predictor/results/random)，用作逐帧一致性校验。首次正式实验使用多个 master，复现脚本顺序执行，等待时长会因系统负载而异。
+在容器中加载 Noetic 和工作区后运行。需保留 [森林录包](../Planner_ws/FOREST_MAPPING.md)，自带主种子两份新前端逐帧记录及全部 18 组汇总。[批处理脚本](src/trajectory_predictor/analysis/run_cloud.sh) 在临时目录保存全部原始记录，并更新仓库结果。旧版记录位于 [random](src/trajectory_predictor/results/random)，用作逐帧一致性校验。首次正式实验使用多个 master，复现脚本顺序执行，等待时长会因系统负载而异。
 
 ```bash
 cd /root/ws/diff_core/src/Perdictor_ws/src/trajectory_predictor

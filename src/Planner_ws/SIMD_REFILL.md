@@ -92,7 +92,7 @@ source /opt/ros/noetic/setup.bash
 catkin_make -j3 -DCMAKE_BUILD_TYPE=Release
 source devel/setup.bash
 (cd build && ctest --output-on-failure -R '^(mapper|history|observation|hierarchical|ray_updates|refill)_check$')
-python3 -B src/Mapping_ws/analysis/refill_bench.py "$(mktemp -d)/bench"
+python3 -B src/Planner_ws/analysis/refill_bench.py "$(mktemp -d)/bench"
 ```
 
 实时测试每次只运行一种调度。固定轨迹对照时替换为 `forest_demo.launch`，追加 `lidar:=2` 切换至 GENERAL_360。

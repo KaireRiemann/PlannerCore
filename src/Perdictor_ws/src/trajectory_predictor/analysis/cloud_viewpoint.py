@@ -11,7 +11,7 @@ from perdictor.frontend.types import Settings
 from perdictor.io.ros import decode_cloud
 
 ROOT = Path(__file__).resolve().parents[1]
-BAG = ROOT / "../../../Mapping_ws/runs/forest/lidar3/forest.bag"
+BAG = ROOT / "../../../Planner_ws/runs/forest/lidar3/forest.bag"
 
 
 def check(cfg: Settings) -> dict:

@@ -88,7 +88,7 @@ source /opt/ros/noetic/setup.bash
 catkin_make -j3 -DCMAKE_BUILD_TYPE=Release
 source devel/setup.bash
 (cd build && ctest --output-on-failure -R '^(mapper|history|observation|hierarchical|ray_updates)_check$')
-python3 -B src/Mapping_ws/analysis/ray_updates_bench.py "$(mktemp -d)/bench" --simd --repeats 4
+python3 -B src/Planner_ws/analysis/ray_updates_bench.py "$(mktemp -d)/bench" --simd --repeats 4
 ```
 
 脚本会验证实际 SIMD 批次数及有效射线数，遇到回退时停止效率比较。可在单独的核心测试构建中传 `-DMAPPING_ROS=OFF -DMAPPING_DISABLE_SIMD=ON` 验证回退。

@@ -15,7 +15,7 @@ from perdictor.simulation.scene import EVALUATION_FRAMES, LENGTH, ORIGIN_M, WARM
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results/cloud"
-FOREST = ROOT / "../../../Mapping_ws/runs/forest/lidar3/forest.bag"
+FOREST = ROOT / "../../../Planner_ws/runs/forest/lidar3/forest.bag"
 JITTER_M = .02
 SEED = 2301
 NS_PER_MS = 1e6

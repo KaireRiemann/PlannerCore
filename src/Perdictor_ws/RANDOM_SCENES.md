@@ -23,7 +23,7 @@ roslaunch -p 12025 trajectory_predictor random_scene.launch \
     device:=cuda python:=/root/yopo_train/bin/python
 ```
 
-- 改为 `environment:=forest` 使用 [MARSIM 森林录包](../Mapping_ws/FOREST_MAPPING.md) 的初始静止段，可通过 `bag:=` 覆盖路径。改 `seed` 生成其他参数、轨迹和随机速度指令。默认 2301，场次序号参与各自的随机流。
+- 改为 `environment:=forest` 使用 [MARSIM 森林录包](../Planner_ws/FOREST_MAPPING.md) 的初始静止段，可通过 `bag:=` 覆盖路径。改 `seed` 生成其他参数、轨迹和随机速度指令。默认 2301，场次序号参与各自的随机流。
 - 可选 `mode:=cv|direct|residual|adaptive` 中的一个。CPU 模式同时省略 `device` 和 `python`。离线逐帧等待默认尽快执行，开启 RViz 时默认按约 10 Hz 播放，`pace:=false` 可解除等待。每场先预热 10 帧，运动 72 帧，最后 12 帧提供未来标签。场次之间增加 2 s 时间戳间隔，超过两路短时缓存寿命。建图节点持续运行。
 - RViz 中蓝色为当前实体，绿色为准确中心分支预测，橙色为点云分支预测，红色为缺测位置。在线展示不会发布未来真值。可查看 `/scene/cloud`、`/scene/odom`、`/scene/truth`、`/scene/markers`、`/trajectory_predictor/predictions` 和 `/oracle/trajectory_predictor/predictions`。
 - 完整原始结果默认写入容器的 `/tmp/环境_模式.json.gz`，重复运行同名文件会被覆盖。可设置 `report:=/tmp/自定义文件.json.gz`。实验成功以场景节点的完成日志和记录文件为准。

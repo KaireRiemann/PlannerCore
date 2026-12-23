@@ -20,7 +20,7 @@ from perdictor.simulation.scene import (
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results" / "random"
-BAG = ROOT / "../../../Mapping_ws/runs/forest/lidar3/forest.bag"
+BAG = ROOT / "../../../Planner_ws/runs/forest/lidar3/forest.bag"
 INK = "#152d46"
 GREEN = "#008374"
 AMBER = "#d45c13"
