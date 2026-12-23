@@ -1,6 +1,6 @@
 #pragma once
 // 森林小场景专用稠密对照。只参与离线回归，不进入在线建图节点。
-#include "map_manager/cloud_callback.hpp"
+#include "io/ros1/cloud_callback.hpp"
 #include <fstream>
 #include <iostream>
 #include <filesystem>

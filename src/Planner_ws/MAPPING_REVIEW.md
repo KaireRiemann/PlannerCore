@@ -12,7 +12,7 @@
 | [射线](src/boundary_mapping/mapping/local_probability_map/raycast.cpp) 和 [融合](src/boundary_mapping/mapping/local_probability_map/probability_update.hpp) | 射线按盲区、量程和窗口裁剪。帧内冻结旧概率，hit 优先，饱和空闲格跳过 miss 计数。两级位图只提交有计数的格，活动块复用批次内存 | 每条有效射线仍执行 DDA。计数跳过发生在寻址之后。哈希用于找块，当前未实现整块射线跳过 |
 | [历史](src/boundary_mapping/mapping/global_history_map/history_storage.cpp) | 只提交转入已知的变化。哈希和 LRU 限制常驻解码块，SQLite 用三维复合主键存储。沿 Z 保存种子和跳变，按数据选择是否合并相同列 | 高频跳变列可能比两位位图更大。数据库随区域增长，临时工作集和 SQLite 缓存另算。WAL + FULL 同步提交仍有尾延迟 |
 | [前沿](src/boundary_mapping/mapping/frontier_manager) | 只更新变化列及邻域的有向面计数，按块索引分页检索，按需恢复具体面。持久化尝试次数和下次重试时间 | 大范围展开所有候选仍有成本。面数、前沿格数、聚类数含义不同 |
-| [显示](src/boundary_mapping/mapping/map_manager/cloud_callback.cpp) | 本次按订阅分别收集占据、空闲、弱证据和附近历史格。调试图层默认关闭，全局占据有订阅时约每秒更新一次 | 打开任一局部分类图层仍扫描整个窗口，打开全局占据会顺序解码历史块。30 万个占据格是显示上限，不限制历史写入 |
+| [显示](src/boundary_mapping/io/ros1/cloud_callback.cpp) | 本次按订阅分别收集占据、空闲、弱证据和附近历史格。调试图层默认关闭，全局占据有订阅时约每秒更新一次 | 打开任一局部分类图层仍扫描整个窗口，打开全局占据会顺序解码历史块。30 万个占据格是显示上限，不限制历史写入 |
 
 ### 既有森林往返基线
 

@@ -1,5 +1,5 @@
 #pragma once
-#include "map_manager.hpp"
+#include "map_manager/map_manager.hpp"
 #include <Eigen/Geometry>
 #include <nav_msgs/Odometry.h>
 #include <sensor_msgs/PointCloud2.h>

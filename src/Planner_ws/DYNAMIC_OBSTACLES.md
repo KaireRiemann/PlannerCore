@@ -8,14 +8,14 @@
 
 | 环节 | 现有行为 | 对动态目标的影响 |
 |---|---|---|
-| [FAST-LIO](../Localization_ws/src/FAST_LIO/src/laserMapping.cpp#L631) → [decode](src/boundary_mapping/mapping/map_manager/cloud_callback.hpp) | 世界系点云和里程计以扫描结束时间配对。只取 XYZ，用该时刻机体位姿和雷达平移算一个原点 | 自身运动补偿不能让运动物体在整帧内静止。只有帧末时间时，会低估早期回波的年龄。位姿误差也会制造整片表面移动的假象 |
+| [FAST-LIO](../Localization_ws/src/FAST_LIO/src/laserMapping.cpp#L631) → [decode](src/boundary_mapping/io/ros1/cloud_callback.hpp) | 世界系点云和里程计以扫描结束时间配对。只取 XYZ，用该时刻机体位姿和雷达平移算一个原点 | 自身运动补偿不能让运动物体在整帧内静止。只有帧末时间时，会低估早期回波的年龄。位姿误差也会制造整片表面移动的假象 |
 | [raycast](src/boundary_mapping/mapping/local_probability_map/raycast.cpp) → [RollingBuffer](src/boundary_mapping/mapping/local_probability_map/rolling_buffer.cpp) | 默认格宽 0.25 m、盲区 0.5 m、量程 8 m。有效端点贡献 hit，端点之前的正长度穿越贡献 miss。超量程或窗外端点截断后不产生 hit | DDA 可以提供射线经过哪里的信息。一次穿越不能表明整个格子为空，端点后方也没有自由证据 |
 | [观测缓存](src/boundary_mapping/mapping/observation_manager/observation_manager.hpp) | 默认 4 帧，最多 8 帧。保留融合前分类、hit、穿越、合格穿越及每格本帧首个端点。清除票要求有合格穿越且同格无 hit | 10 Hz 下 4 帧首尾仅相隔 0.3 s，丢帧会改变跨度。票数过期不改变概率。每格首点足以预警，不能还原物体形状、全部射线或点级时刻 |
 | [可见性](src/boundary_mapping/mapping/observation_manager/observation_manager.cpp#L27) | 沿代表端点向后延长，按需构建遮挡位图。直接观测优先 | 遮挡见证只覆盖部分方向。没有见证也可能是扫描空洞。不能把缺点、看不见或窗外解释成空闲 |
-| [粗细层](src/boundary_mapping/mapping/fine_obstacle_map/fine_map.hpp) → [ROS 输出](src/boundary_mapping/mapping/map_manager/cloud_callback.cpp) | 默认关闭细层。开启后近场格宽 0.125 m，`layers().strict()` 可用细层占据否决粗层空闲。`occupied`、`free` 仍取粗层，`weak_occupied` 仅显示正 log-odds 的未知格 | 开细层能分开部分邻近表面，但两个分辨率都累积概率。订阅这三个输出仍可能漏掉有直接命中的格子。`observed_hit` 才显示当帧直接命中格心 |
+| [粗细层](src/boundary_mapping/mapping/fine_obstacle_map/fine_map.hpp) → [ROS 输出](src/boundary_mapping/io/ros1/cloud_callback.cpp) | 默认关闭细层。开启后近场格宽 0.125 m，`layers().strict()` 可用细层占据否决粗层空闲。`occupied`、`free` 仍取粗层，`weak_occupied` 仅显示正 log-odds 的未知格 | 开细层能分开部分邻近表面，但两个分辨率都累积概率。订阅这三个输出仍可能漏掉有直接命中的格子。`observed_hit` 才显示当帧直接命中格心 |
 | [Mapper::integrate](src/boundary_mapping/mapping/map_manager/map_manager.cpp#L29) → [历史](src/boundary_mapping/mapping/global_history_map/history_storage.cpp#L40) → [滑窗](src/boundary_mapping/mapping/map_manager/map_sliding.cpp#L29) | 粗层分类变化到 Free 或 Occupied 立即提交，变回 Unknown 不撤销历史。换入按阈值附近的弱先验恢复。历史变化联动 Frontier | 一帧密集回波可进入 SQLite。局部已经不确定时，历史还可能占据。换窗返回时旧障碍又出现。历史空闲也不能作当前清场证明 |
 
-另有一条可利用的观测通路。[驱动 BeamFrame](../Localization_ws/src/livox_ros_driver2/msg/BeamFrame.msg) 使用批次起点和逐束偏移，[BeamMonitor](src/boundary_mapping/mapping/map_manager/beam_monitor.cpp) 在可选旁路中检查时钟、缺包、位姿插值和外参。[角度索引](src/boundary_mapping/mapping/observation_manager/angular/coverage.cpp) 对前沿子面求交。它在地图融合后只读评价前沿，默认关闭。其 `echo_mask` 没有区分落在旧目标表面和穿过目标后命中背景，`empty_mask` 是无回波尝试。两者都不能原样当成动态清除票。
+另有一条可利用的观测通路。[驱动 BeamFrame](../Localization_ws/src/livox_ros_driver2/msg/BeamFrame.msg) 使用批次起点和逐束偏移，[BeamMonitor](src/boundary_mapping/io/ros1/beam_monitor.cpp) 在可选旁路中检查时钟、缺包、位姿插值和外参。[角度索引](src/boundary_mapping/mapping/observation_manager/angular/coverage.cpp) 对前沿子面求交。它在地图融合后只读评价前沿，默认关闭。其 `echo_mask` 没有区分落在旧目标表面和穿过目标后命中背景，`empty_mask` 是无回波尝试。两者都不能原样当成动态清除票。
 
 定位还有两个独立风险。[发布里程计](../Localization_ws/src/FAST_LIO/src/laserMapping.cpp#L742) 时，当前实现先 publish 再填本次协方差，做运动显著性检验前要核实协方差与位姿是否同帧。[定位增量树更新](../Localization_ws/src/FAST_LIO/src/laserMapping.cpp#L1354) 发生在发布世界点云之前。下游过滤历史写入无法消除动态点对当次配准的影响。先单独评估定位残差，避免将下游误判直接反馈到定位。
 

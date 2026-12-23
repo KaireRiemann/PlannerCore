@@ -1,5 +1,5 @@
 #include "config/ray_updates.hpp"
-#include "map_manager/cloud_callback.hpp"
+#include "io/ros1/cloud_callback.hpp"
 #include "tests/forest_audit.hpp"
 #include <rosbag/bag.h>
 #include <rosbag/view.h>

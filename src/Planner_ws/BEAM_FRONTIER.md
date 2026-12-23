@@ -72,7 +72,7 @@ python3 -B src/Planner_ws/analysis/plot_beams.py "$run_dir/report"
 
 1. [定位路径](../Localization_ws/src/livox_ros_driver2/src/comm/spherical.h) 用毫米深度、百分之一度天顶角 θ 和方位角 φ 还原米制坐标。方向为 `(sin θ cos φ, sin θ sin φ, cos θ)`。按原顺序保留线号、强度、标签和相对时间，零距离保留零向量时隙。现有 `/livox/lidar` 仍为 CustomMsg，FAST-LIO 原有盲区过滤继续生效。未修改 FAST-LIO 源码。
 2. [旁路](../Localization_ws/src/livox_ros_driver2/src/io/beam_frame.h) 在定位点转换后接管原始包。定位回调完成后投递到容量 4 的单生产者单消费者队列。满时舍弃观测批，不等待订阅者。驱动主线程组装 `/livox/beams`，保留零距离的方向、首包时间、逐点偏移、设备和批次元数据。对单雷达运行，检测到混合设备或损坏包则拒绝。包序检查只覆盖批内可见的跳号，无法证明每个激光脉冲都已接收。
-3. [建图接入](src/boundary_mapping/mapping/map_manager/beam_monitor.cpp) 等待 `/cloud_registered` 与 `/Odometry` 严格同戳。原有分层 DDA 和概率融合结束后，主线程复制当前窗已知段和命中风险，无需等待方向观测。工作线程保留至多 6 个地图时刻做关联。末束与最近地图版本差不超过 5 ms，按各束采样时刻线性插值平移、SLERP 插值姿态，再应用雷达到 IMU 外参。禁止外推，拒绝超过 200 ms 的位姿间隔、缺包标记和异常时序。拒绝只影响评估。快照复制有额外开销，分流也会增加驱动解码和 ROS 带宽。
+3. [建图接入](src/boundary_mapping/io/ros1/beam_monitor.cpp) 等待 `/cloud_registered` 与 `/Odometry` 严格同戳。原有分层 DDA 和概率融合结束后，主线程复制当前窗已知段和命中风险，无需等待方向观测。工作线程保留至多 6 个地图时刻做关联。末束与最近地图版本差不超过 5 ms，按各束采样时刻线性插值平移、SLERP 插值姿态，再应用雷达到 IMU 外参。禁止外推，拒绝超过 200 ms 的位姿间隔、缺包标记和异常时序。拒绝只影响评估。快照复制有额外开销，分流也会增加驱动解码和 ROS 带宽。
 
 ### 可见性、覆盖和收益
 
