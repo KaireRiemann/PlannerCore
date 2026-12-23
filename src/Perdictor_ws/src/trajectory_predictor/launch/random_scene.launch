@@ -1,0 +1,46 @@
+<launch>
+    <arg name="environment" default="arena"/>
+    <arg name="bag" default="$(find boundary_mapping)/../../runs/forest/lidar3/forest.bag"/>
+    <arg name="seed" default="2301"/>
+    <arg name="episodes" default="12"/>
+    <arg name="mode" default="adaptive"/>
+    <arg name="device" default="cpu"/>
+    <arg name="python" default="/usr/bin/python3"/>
+    <arg name="rviz" default="false"/>
+    <arg name="pace" default="$(arg rviz)"/>
+    <arg name="report" default="/tmp/$(arg environment)_$(arg mode).json.gz"/>
+
+    <include file="$(find boundary_mapping)/launch/mapping.launch">
+        <arg name="database" value=":memory:"/>
+        <arg name="map_id" value="random_scene"/>
+        <arg name="lidar_translation" value="[0.0, 0.0, 0.0]"/>
+        <arg name="cloud" value="/scene/cloud"/>
+        <arg name="odom" value="/scene/odom"/>
+    </include>
+    <include file="$(find trajectory_predictor)/launch/predictor.launch">
+        <arg name="mode" value="$(arg mode)"/>
+        <arg name="device" value="$(arg device)"/>
+        <arg name="python" value="$(arg python)"/>
+    </include>
+    <group ns="oracle">
+        <include file="$(find trajectory_predictor)/launch/predictor.launch">
+            <arg name="input" value="targets"/>
+            <arg name="targets" value="/scene/truth"/>
+            <arg name="mode" value="$(arg mode)"/>
+            <arg name="device" value="$(arg device)"/>
+            <arg name="python" value="$(arg python)"/>
+        </include>
+    </group>
+    <node if="$(arg rviz)" pkg="rviz" name="random_view" type="rviz"
+          args="-d $(find trajectory_predictor)/config/random.rviz"/>
+    <node pkg="trajectory_predictor" type="random_scene.py" name="scene" required="true" output="screen">
+        <param name="environment" value="$(arg environment)"/>
+        <param name="bag" value="$(arg bag)"/>
+        <param name="seed" value="$(arg seed)" type="int"/>
+        <param name="episodes" value="$(arg episodes)" type="int"/>
+        <param name="mode" value="$(arg mode)"/>
+        <param name="device" value="$(arg device)"/>
+        <param name="pace" value="$(arg pace)" type="bool"/>
+        <param name="report" value="$(arg report)"/>
+    </node>
+</launch>

@@ -1,0 +1,34 @@
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Background Color: 22; 30; 45
+    Fixed Frame: world
+    Frame Rate: 30
+  Displays:
+    - Class: rviz/Grid
+      Name: Ground
+      Enabled: true
+      Plane Cell Count: 16
+      Cell Size: 1
+    - Class: rviz/PointCloud2
+      Name: Simulated returns
+      Enabled: true
+      Topic: /scene/cloud
+      Style: Points
+      Size (Pixels): 2
+      Color Transformer: FlatColor
+      Color: 145; 164; 188
+    - Class: rviz/MarkerArray
+      Name: Truth and forecasts
+      Marker Topic: /scene/markers
+      Enabled: true
+  Views:
+    Current:
+      Class: rviz/Orbit
+      Distance: 14
+      Pitch: 0.95
+      Yaw: 3.14
+      Focal Point:
+        X: 3
+        Y: 0
+        Z: 2

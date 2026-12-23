@@ -14,7 +14,8 @@
     <exec_depend>message_filters</exec_depend>
     <exec_depend>rospy</exec_depend>
     <exec_depend>boundary_mapping</exec_depend>
-    <test_depend>nav_msgs</test_depend>
-    <test_depend>rosbag</test_depend>
+    <exec_depend>visualization_msgs</exec_depend>
+    <exec_depend>nav_msgs</exec_depend>
+    <exec_depend>rosbag</exec_depend>
     <test_depend>rostest</test_depend>
 </package>

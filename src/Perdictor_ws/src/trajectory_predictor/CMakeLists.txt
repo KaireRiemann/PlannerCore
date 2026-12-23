@@ -5,7 +5,7 @@ catkin_python_setup()
 add_message_files(FILES Target.msg TargetArray.msg Prediction.msg Coast.msg PredictionArray.msg)
 generate_messages(DEPENDENCIES geometry_msgs std_msgs)
 catkin_package(CATKIN_DEPENDS geometry_msgs message_runtime std_msgs)
-catkin_install_python(PROGRAMS scripts/predictor_node.py scripts/benchmark.py
+catkin_install_python(PROGRAMS scripts/random_scene.py scripts/predictor_node.py scripts/benchmark.py
     DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(DIRECTORY launch config weights DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
 if(CATKIN_ENABLE_TESTING)
