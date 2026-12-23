@@ -9,7 +9,8 @@ find_package(catkin REQUIRED COMPONENTS
 
 add_message_files(FILES PlannerStatus.msg)
 generate_messages(DEPENDENCIES std_msgs)
-catkin_package(CATKIN_DEPENDS boundary_mapping geometry_msgs message_runtime nav_msgs roscpp std_msgs std_srvs)
+catkin_package(INCLUDE_DIRS include DEPENDS EIGEN3
+  CATKIN_DEPENDS boundary_mapping geometry_msgs message_runtime nav_msgs roscpp std_msgs std_srvs)
 
 add_library(motion_runtime STATIC
   src/frontend/preview.cpp
@@ -24,6 +25,7 @@ target_include_directories(planner_node PRIVATE ${catkin_INCLUDE_DIRS})
 target_link_libraries(planner_node PRIVATE motion_runtime ${catkin_LIBRARIES})
 target_compile_options(planner_node PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS planner_node RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(DIRECTORY include/${PROJECT_NAME}/ DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION})
 install(DIRECTORY launch config DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
 
 if(CATKIN_ENABLE_TESTING)
