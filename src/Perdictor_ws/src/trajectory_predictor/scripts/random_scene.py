@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from queue import Queue
 import time
+import zlib
 
 import rospy
 from geometry_msgs.msg import Point
@@ -56,7 +57,10 @@ class Simulation:
         self.subscribers = [rospy.Subscriber(topic, PredictionArray, self.queues[name].put)
                             for name, topic in TOPICS.items()]
         self.settings = {name: rospy.get_param("~" + name)
-                         for name in ("environment", "seed", "episodes", "mode", "device", "pace")}
+                         for name in ("environment", "seed", "episodes", "mode", "device", "pace",
+                                      "frontend", "geometry", "fusion")}
+        if self.settings["frontend"] not in ("mapping", "cloud"):
+            raise ValueError("Expected mapping or cloud")
         if self.settings["environment"] not in ("arena", "forest") or self.settings["episodes"] <= 0:
             raise ValueError("Invalid scene settings")
         self.background = []
@@ -88,12 +92,16 @@ class Simulation:
         pose.pose.pose.position = Point(*ORIGIN_M)
         pose.pose.pose.orientation.w = 1.
         current = [Target(id=body.identity, center=Point(*body.centers_m[frame])) for body in objects]
+        cloud = create_cloud_xyz32(header, scan.points_m)
+        checksum = zlib.crc32(cloud.data)
+        start_ns = time.perf_counter_ns()
         self.truth.publish(TargetArray(header=header, targets=current))
         self.odom.publish(pose)
-        self.cloud.publish(create_cloud_xyz32(header, scan.points_m))
+        self.cloud.publish(cloud)
 
         # 保持单帧在途，禁止用未来帧补当前响应。
         replies = {key: queue.get(timeout=TIMEOUT_S) for key, queue in self.queues.items()}
+        elapsed_ns = time.perf_counter_ns() - start_ns
         for result in replies.values():
             if result.header.stamp != stamp or result.header.frame_id != "world":
                 raise ValueError("Mismatched frame")
@@ -101,7 +109,8 @@ class Simulation:
                 raise ValueError("Mismatched horizon step")
         if self.visual.get_num_connections():
             self.visual.publish(markers(header, objects, frame, replies))
-        return dict(frame=frame, echoes=scan.counts, stamp_ns=stamp.to_nsec(),
+        return dict(frame=frame, elapsed_ns=elapsed_ns, echoes=scan.counts,
+                    stamp_ns=stamp.to_nsec(), cloud_crc32=checksum,
                     **{name: record(result) for name, result in replies.items()})
 
     def run(self):

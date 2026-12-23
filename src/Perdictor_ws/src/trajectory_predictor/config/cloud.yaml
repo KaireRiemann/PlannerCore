@@ -1,0 +1,21 @@
+# 初始静态世界系表面。超出以地图原点为中心的半宽范围不处理。
+background_frames: 10
+cell_m: 0.075
+extent_m: 10.0
+reset_gap_s: 1.0
+# 三维簇的水平连接距离、垂向距离缩放及起跟支持。
+link_m: 0.65
+height_scale: 0.25
+birth_points: 4
+max_width_m: 1.6
+max_height_m: 2.5
+# 单面厚度不可辨识时的半厚度先验与曲面残差门限。
+half_depth_m: 0.35
+fit_tolerance_m: 0.012
+history_frames: 4
+# 仅保留关联身份，预测器外推期限仍由 tracking.yaml 控制。
+max_gap_s: 0.8
+speed_limit_m_s: 4.0
+acceleration_std_m_s2: 5.0
+center_std_m: 0.06
+vertical_std_m: 0.14

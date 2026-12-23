@@ -4,13 +4,24 @@
     <arg name="seed" default="2301"/>
     <arg name="episodes" default="12"/>
     <arg name="mode" default="adaptive"/>
+    <arg name="frontend" default="mapping"/>
+    <arg name="geometry" default="true"/>
+    <arg name="fusion" default="true"/>
     <arg name="device" default="cpu"/>
     <arg name="python" default="/usr/bin/python3"/>
     <arg name="rviz" default="false"/>
     <arg name="pace" default="$(arg rviz)"/>
-    <arg name="report" default="/tmp/$(arg environment)_$(arg mode).json.gz"/>
+    <arg name="report" default="$(eval '/tmp/' + ('cloud_' if arg('frontend') == 'cloud' else '') + arg('environment') + '_' + arg('mode') + '.json.gz')"/>
 
-    <include file="$(find boundary_mapping)/launch/mapping.launch">
+    <include if="$(eval arg('frontend') == 'cloud')" file="$(find trajectory_predictor)/launch/cloud.launch">
+        <arg name="cloud" value="/scene/cloud"/>
+        <arg name="odom" value="/scene/odom"/>
+        <arg name="device" value="$(arg device)"/>
+        <arg name="python" value="$(arg python)"/>
+        <arg name="geometry" value="$(arg geometry)"/>
+        <arg name="fusion" value="$(arg fusion)"/>
+    </include>
+    <include if="$(eval arg('frontend') == 'mapping')" file="$(find boundary_mapping)/launch/mapping.launch">
         <arg name="database" value=":memory:"/>
         <arg name="map_id" value="random_scene"/>
         <arg name="lidar_translation" value="[0.0, 0.0, 0.0]"/>
@@ -18,6 +29,8 @@
         <arg name="odom" value="/scene/odom"/>
     </include>
     <include file="$(find trajectory_predictor)/launch/predictor.launch">
+        <arg name="input" value="$(eval 'targets' if arg('frontend') == 'cloud' else 'mapping')"/>
+        <arg name="targets" value="/cloud_tracker/targets"/>
         <arg name="mode" value="$(arg mode)"/>
         <arg name="device" value="$(arg device)"/>
         <arg name="python" value="$(arg python)"/>
@@ -34,6 +47,9 @@
     <node if="$(arg rviz)" pkg="rviz" name="random_view" type="rviz"
           args="-d $(find trajectory_predictor)/config/random.rviz"/>
     <node pkg="trajectory_predictor" type="random_scene.py" name="scene" required="true" output="screen">
+        <param name="frontend" value="$(arg frontend)"/>
+        <param name="geometry" value="$(arg geometry)" type="bool"/>
+        <param name="fusion" value="$(arg fusion)" type="bool"/>
         <param name="environment" value="$(arg environment)"/>
         <param name="bag" value="$(arg bag)"/>
         <param name="seed" value="$(arg seed)" type="int"/>
