@@ -1,0 +1,32 @@
+cmake_minimum_required(VERSION 3.14)
+project(motion_planner LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(Eigen3 REQUIRED)
+find_package(Threads REQUIRED)
+find_package(catkin REQUIRED COMPONENTS
+  boundary_mapping geometry_msgs message_generation nav_msgs roscpp std_msgs std_srvs)
+
+add_message_files(FILES PlannerStatus.msg)
+generate_messages(DEPENDENCIES std_msgs)
+catkin_package(CATKIN_DEPENDS boundary_mapping geometry_msgs message_runtime nav_msgs roscpp std_msgs std_srvs)
+
+add_library(motion_runtime STATIC
+  src/frontend/preview.cpp
+  src/runtime/supervisor.cpp)
+target_include_directories(motion_runtime PUBLIC src ${boundary_mapping_INCLUDE_DIRS})
+target_link_libraries(motion_runtime PUBLIC Eigen3::Eigen Threads::Threads ${boundary_mapping_LIBRARIES})
+target_compile_options(motion_runtime PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(planner_node apps/planner_node.cpp src/config/ros_options.cpp src/io/ros1/planner_io.cpp)
+add_dependencies(planner_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+target_include_directories(planner_node PRIVATE ${catkin_INCLUDE_DIRS})
+target_link_libraries(planner_node PRIVATE motion_runtime ${catkin_LIBRARIES})
+target_compile_options(planner_node PRIVATE -Wall -Wextra -Wpedantic)
+install(TARGETS planner_node RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(DIRECTORY launch config DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
+
+if(CATKIN_ENABLE_TESTING)
+  find_package(rostest REQUIRED)
+  add_rostest(tests/runtime.test DEPENDENCIES planner_node)
+endif()

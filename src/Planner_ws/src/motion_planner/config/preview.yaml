@@ -1,0 +1,7 @@
+# 仅供静态预览。机体外包立方体半边长已包含定位与跟踪裕量，单位 m。
+half_extent_m: 0.20
+corridor_padding_m: 0.05
+# 监督周期小于地图时限，证据时限至少覆盖地图时限，单位 ms。
+period_ms: 20
+map_timeout_ms: 500
+evidence_age_ms: 1000

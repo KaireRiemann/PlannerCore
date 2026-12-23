@@ -1,0 +1,10 @@
+<launch>
+  <include file="$(find motion_planner)/launch/planner.launch">
+    <arg name="resolution" value="1.0"/>
+    <arg name="blind" value="0.0"/>
+    <arg name="lidar_translation" value="[0, 0, 0]"/>
+    <arg name="map_id" value="integration"/>
+    <arg name="config" value="$(find motion_planner)/tests/preview.yaml"/>
+  </include>
+  <test pkg="motion_planner" type="runtime_check.py" test-name="motion_runtime" time-limit="40"/>
+</launch>

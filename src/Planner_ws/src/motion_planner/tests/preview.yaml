@@ -1,0 +1,6 @@
+# 降低繁忙测试机对回调先后顺序的影响。
+period_ms: 10
+map_timeout_ms: 2000
+evidence_age_ms: 3000
+half_extent_m: 0.10
+corridor_padding_m: 0.10

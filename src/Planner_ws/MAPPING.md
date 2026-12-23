@@ -57,7 +57,7 @@ roslaunch boundary_mapping forest_live.launch
 2. [Mapper](src/boundary_mapping/mapping/map_manager/map_manager.cpp) 使用 5×5×3 个 16³ 块构成的固定环形窗口，默认 0.25 m，每次跨 4 m 的块边界移动，窗口物理尺寸 20×20×12 m。保留重叠块完整概率。仅新进入的槽先清空，再通过 `History::known` 恢复已确认段，以刚越过分类阈值的弱先验初始化。跳转后原历史不丢失。
 3. DDA 从盲区外沿开始，真实回波端点才有 hit，量程或窗口外的回波只对截断前穿过的格贡献 miss。相邻格边界按半开区间处理，角点同时跨轴。输入必须是单次扫描的有效返回点，不能将未知含义的无回波占位点或累计点云当成真实 hit。
 4. [批量更新](src/boundary_mapping/mapping/local_probability_map/probability_update.hpp) 每帧固定原始概率，采用本机 ROG 实现的命中优先策略。有 hit 时累加 `0.65 × hit次数`，否则累加 `−0.27 × miss次数`，log-odds 限幅 [−2,3]，小于 −0.4 判空闲，大于等于 0.9 判占据。单个初始命中仍不确定，两次命中即可确认，同帧重复点也会增加权重。该模型能缓解偶发误测，也会受相关噪声、外参或位姿偏差影响。对比测试未给出真实误检率。
-5. [历史库](src/boundary_mapping/mapping/global_history_map/history_storage.cpp) 每帧只提交变为 FREE 或 OCCUPIED 的分类变化。中间不确定及窗口清空保留上次已确认历史。写入时更新相邻列、跨块六向前沿面数与尝试记录，历史不做第二遍 DDA。历史空闲不代表当前可安全通行。在线接口未接膨胀、ESDF、规划器和飞控。
+5. [历史库](src/boundary_mapping/mapping/global_history_map/history_storage.cpp) 每帧只提交变为 FREE 或 OCCUPIED 的分类变化。中间不确定及窗口清空保留上次已确认历史。写入时更新相邻列、跨块六向前沿面数与尝试记录，历史不做第二遍 DDA。历史空闲不代表当前可安全通行。独立建图不启动规划。联合模式见[规划预览](README.md)，尚未接入 ESDF 和飞控。
 
 ## 构建与运行
 

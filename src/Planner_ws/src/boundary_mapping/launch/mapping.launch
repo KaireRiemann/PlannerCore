@@ -1,4 +1,6 @@
 <launch>
+  <arg name="runtime_package" default="boundary_mapping"/>
+  <arg name="runtime_type" default="mapping_node"/>
   <arg name="beam_observation" default="false"/>
   <arg name="beams" default="/livox/beams"/>
   <arg name="beam_frame" default="livox_frame"/>
@@ -20,7 +22,7 @@
   <arg name="hierarchical_raycast" default="true"/>
   <arg name="ray_updates" default="block"
        doc="双层策略可选 direct、block、saturated、sorted、simd（固定八路）或 simd_refill（动态补位）"/>
-  <node pkg="boundary_mapping" type="mapping_node" name="boundary_mapping" output="screen">
+  <node pkg="$(arg runtime_package)" type="$(arg runtime_type)" name="boundary_mapping" output="screen">
     <param name="beam_observation" value="$(arg beam_observation)"/>
     <remap from="~beams" to="$(arg beams)"/>
     <param name="beam_frame" value="$(arg beam_frame)"/>

@@ -1,0 +1,33 @@
+<launch>
+  <arg name="database" default=":memory:"/>
+  <arg name="map_id" default="preview"/>
+  <arg name="cloud" default="/cloud_registered"/>
+  <arg name="odom" default="/Odometry"/>
+  <arg name="lidar_translation" default="[0.02268, -0.02329, 0.06687]"/>
+  <arg name="resolution" default="0.25"/>
+  <arg name="blind" default="0.5"/>
+  <arg name="range" default="8.0"/>
+  <arg name="fine_grid" default="false"/>
+  <arg name="observation_frames" default="4"/>
+  <arg name="ray_updates" default="block"/>
+  <arg name="goal" default="/move_base_simple/goal"/>
+  <arg name="config" default="$(find motion_planner)/config/preview.yaml"/>
+  <rosparam ns="planner" command="load" file="$(arg config)"/>
+  <remap from="planner/goal" to="$(arg goal)"/>
+  <!-- 复用同一建图参数和节点命名空间，联合模式只启动一个进程。 -->
+  <include file="$(find boundary_mapping)/launch/mapping.launch">
+    <arg name="runtime_package" value="motion_planner"/>
+    <arg name="runtime_type" value="planner_node"/>
+    <arg name="database" value="$(arg database)"/>
+    <arg name="map_id" value="$(arg map_id)"/>
+    <arg name="cloud" value="$(arg cloud)"/>
+    <arg name="odom" value="$(arg odom)"/>
+    <arg name="lidar_translation" value="$(arg lidar_translation)"/>
+    <arg name="resolution" value="$(arg resolution)"/>
+    <arg name="blind" value="$(arg blind)"/>
+    <arg name="range" value="$(arg range)"/>
+    <arg name="fine_grid" value="$(arg fine_grid)"/>
+    <arg name="observation_frames" value="$(arg observation_frames)"/>
+    <arg name="ray_updates" value="$(arg ray_updates)"/>
+  </include>
+</launch>
