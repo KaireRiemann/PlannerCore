@@ -18,6 +18,7 @@ class Settings:
     cell_m: float = .075
     extent_m: float = 10.
     reset_gap_s: float = 1.
+    max_origin_shift_m: float = .05
     link_m: float = .65
     height_scale: float = .25
     birth_points: int = 4

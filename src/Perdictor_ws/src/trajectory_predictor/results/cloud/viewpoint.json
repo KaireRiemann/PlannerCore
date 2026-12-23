@@ -1,0 +1,455 @@
+{
+  "fixed": {
+    "rows": [
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "rejected"
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      }
+    ],
+    "rejected": 47,
+    "candidates": 0
+  },
+  "unrestricted": {
+    "rows": [
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "calibrating",
+        "candidates": 0
+      },
+      {
+        "status": "accepted",
+        "candidates": 31
+      },
+      {
+        "status": "accepted",
+        "candidates": 24
+      },
+      {
+        "status": "accepted",
+        "candidates": 23
+      },
+      {
+        "status": "accepted",
+        "candidates": 29
+      },
+      {
+        "status": "accepted",
+        "candidates": 30
+      },
+      {
+        "status": "accepted",
+        "candidates": 23
+      },
+      {
+        "status": "accepted",
+        "candidates": 30
+      },
+      {
+        "status": "accepted",
+        "candidates": 24
+      },
+      {
+        "status": "accepted",
+        "candidates": 29
+      },
+      {
+        "status": "accepted",
+        "candidates": 34
+      },
+      {
+        "status": "accepted",
+        "candidates": 31
+      },
+      {
+        "status": "accepted",
+        "candidates": 33
+      },
+      {
+        "status": "accepted",
+        "candidates": 24
+      },
+      {
+        "status": "accepted",
+        "candidates": 29
+      },
+      {
+        "status": "accepted",
+        "candidates": 30
+      },
+      {
+        "status": "accepted",
+        "candidates": 29
+      },
+      {
+        "status": "accepted",
+        "candidates": 28
+      },
+      {
+        "status": "accepted",
+        "candidates": 30
+      },
+      {
+        "status": "accepted",
+        "candidates": 42
+      },
+      {
+        "status": "accepted",
+        "candidates": 21
+      },
+      {
+        "status": "accepted",
+        "candidates": 29
+      },
+      {
+        "status": "accepted",
+        "candidates": 32
+      },
+      {
+        "status": "accepted",
+        "candidates": 23
+      },
+      {
+        "status": "accepted",
+        "candidates": 28
+      },
+      {
+        "status": "accepted",
+        "candidates": 28
+      },
+      {
+        "status": "accepted",
+        "candidates": 34
+      },
+      {
+        "status": "accepted",
+        "candidates": 30
+      },
+      {
+        "status": "accepted",
+        "candidates": 28
+      },
+      {
+        "status": "accepted",
+        "candidates": 31
+      },
+      {
+        "status": "accepted",
+        "candidates": 26
+      },
+      {
+        "status": "accepted",
+        "candidates": 31
+      },
+      {
+        "status": "accepted",
+        "candidates": 27
+      },
+      {
+        "status": "accepted",
+        "candidates": 27
+      },
+      {
+        "status": "accepted",
+        "candidates": 26
+      },
+      {
+        "status": "accepted",
+        "candidates": 28
+      },
+      {
+        "status": "accepted",
+        "candidates": 31
+      },
+      {
+        "status": "accepted",
+        "candidates": 39
+      },
+      {
+        "status": "accepted",
+        "candidates": 35
+      },
+      {
+        "status": "accepted",
+        "candidates": 35
+      },
+      {
+        "status": "accepted",
+        "candidates": 34
+      },
+      {
+        "status": "accepted",
+        "candidates": 38
+      },
+      {
+        "status": "accepted",
+        "candidates": 37
+      },
+      {
+        "status": "accepted",
+        "candidates": 32
+      },
+      {
+        "status": "accepted",
+        "candidates": 45
+      },
+      {
+        "status": "accepted",
+        "candidates": 47
+      },
+      {
+        "status": "accepted",
+        "candidates": 52
+      },
+      {
+        "status": "accepted",
+        "candidates": 48
+      },
+      {
+        "status": "accepted",
+        "candidates": 1
+      },
+      {
+        "status": "accepted",
+        "candidates": 1
+      },
+      {
+        "status": "accepted",
+        "candidates": 3
+      },
+      {
+        "status": "accepted",
+        "candidates": 1
+      }
+    ],
+    "rejected": 0,
+    "candidates": 1481
+  }
+}

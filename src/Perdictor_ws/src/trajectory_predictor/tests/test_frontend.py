@@ -7,7 +7,7 @@ import torch
 
 from perdictor.core.model import SENSOR_STEP_S, XYZ
 from perdictor.core.tracking import NS_PER_S
-from perdictor.frontend.detector import Detector
+from perdictor.frontend.detector import Detector, ViewChanged
 from perdictor.frontend.geometry import estimate
 from perdictor.frontend.tracks import Tracks
 from perdictor.frontend.types import Detection, Settings, X, Z
@@ -97,6 +97,17 @@ class FrontendTests(unittest.TestCase):
             result = tracker.update(2 * STEP_NS, estimate([partial], SENSOR_M, cfg, "cpu"))
             errors[enabled] = abs(result[1][Z] - CENTER_M[Z])
         self.assertLess(errors[True], errors[False])
+
+    def test_reference_view(self):
+        """@brief 传感器离开初始标定点后拒绝输出，不能把新暴露的静态区域当作目标。"""
+        detector = Detector(self.cfg, "cpu")
+        detector.update(STEP_NS, self.static, SENSOR_M)
+        moved = SENSOR_M.copy()
+        moved[X] += 2 * self.cfg.max_origin_shift_m
+        with self.assertRaises(ViewChanged):
+            detector.update(2 * STEP_NS, arc(True), moved)
+        self.assertEqual(detector.last_ns, STEP_NS)
+        self.assertFalse(detector.tracks.active)
 
     def test_invalid(self):
         """@brief 拒绝超大栅格、非法类型、非有限读数和非单调时间。"""
