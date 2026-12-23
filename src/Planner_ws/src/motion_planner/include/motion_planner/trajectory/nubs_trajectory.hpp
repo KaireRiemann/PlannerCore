@@ -11,33 +11,37 @@
 
 namespace motion_planner::trajectory {
 
-/** @brief 夹持非均匀 B 样条，简单内结点处连续至 Degree−1 阶。
+/** @brief 最小 s 阶导数平方积分的夹持非均匀 B 样条，简单内结点处连续至 Degree−1 阶。
  * 每个实例独占分解与伴随工作区；生成和反传需串行，生成后可并发只读采样。
- * 偶数次时起点比终点多约束一阶。所有空间量使用调用方的同一参考系。
+ * 次数 Degree=2s−1，两端均固定零至 s−1 阶物理导数。所有空间量使用调用方的同一参考系。
  */
 template<int Dim, int Degree>
 class NUBSTrajectory {
-    static_assert(Dim > 0 && Degree > 0, "NUBS requires positive dimension and degree");
+    static_assert(Dim > 0, "NUBS requires a positive dimension");
+    static_assert(Degree > 0 && Degree % 2 == 1, "NUBS requires a positive odd degree");
+
+public:
+    static constexpr int derivative_order = (Degree + 1) / 2;
+
+private:
     using Index = Eigen::Index;
     using Extraction = detail::Extraction<Degree>;
     static constexpr int order = Degree + 1;
     static constexpr int storage = Dim == 1 ? Eigen::ColMajor : Eigen::RowMajor;
-    static constexpr int width = Degree == 1 ? 1 : Degree / 2;
+    // 两端各消去 s 个控制点，上下半带宽均为 s−1。一次插值以单行单位块处理。
+    static constexpr int width = derivative_order == 1 ? 1 : derivative_order - 1;
 
 public:
-    static constexpr int head_count = Degree / 2 + 1;
-    static constexpr int tail_count = order - head_count;
     using Rows = Eigen::Matrix<double, Eigen::Dynamic, Dim, storage>;
-    using Head = Eigen::Matrix<double, Dim, head_count>;
-    using Tail = Eigen::Matrix<double, Dim, tail_count>;
+    using Endpoint = Eigen::Matrix<double, Dim, derivative_order>;
     using Coefficients = Eigen::Matrix<double, order, Dim>;
     using Blocks = std::vector<Coefficients>;
     using State = Eigen::Matrix<double, Dim, 1>;
 
     struct Gradient {
         Rows points;
-        Head head = Head::Zero();
-        Tail tail = Tail::Zero();
+        Endpoint head = Endpoint::Zero();
+        Endpoint tail = Endpoint::Zero();
         Eigen::VectorXd durations;
 
         /** @brief 检查输出形状及全部偏导数值。
@@ -51,8 +55,8 @@ public:
 
     /** @brief 生成轨迹，时间网格相同或同段数等距时复用提取矩阵和分解。
      * @param points (M−1)×Dim 内点，每行为一个位置。
-     * @param head Dim×head_count 起点物理导数，列依次为位置、速度等。
-     * @param tail Dim×tail_count 终点物理导数，与起点同单位。
+     * @param head Dim×derivative_order 起点物理导数，列依次为位置、速度等。
+     * @param tail Dim×derivative_order 终点物理导数，与起点同单位。
      * @param durations_s M 个正段时长（秒），累加后须有限且严格递增。
      * @throws std::invalid_argument 形状或数据非法；数值分解或提取失败抛 runtime_error。
      * 每次调用均使之前的视图失效，失败后不可读取旧轨迹。
@@ -213,8 +217,8 @@ public:
             local_[piece].noalias() = maps_[piece].map().transpose() * partials[piece];
             adjoint_.template middleRows<order>(piece) += local_[piece];
         }
-        solver_.template solve<true>(adjoint_, head_count);
-        gradient.points = adjoint_.middleRows(head_count, pieces - 1);
+        solver_.template solve<true>(adjoint_, derivative_order);
+        gradient.points = adjoint_.middleRows(derivative_order, pieces - 1);
 
         // 消去已知控制点在插值约束中的贡献，再通过端点三角变换的转置。
         for (Index piece = 1; piece < pieces; ++piece) {
@@ -239,7 +243,7 @@ private:
     void propagateTime(const Blocks &partials, const Eigen::VectorXd &direct, Gradient &gradient) {
         motion_.build(controls_, padded_s_);
         gradient.durations = direct;
-        local_.front().template topRows<head_count>() -= adjoint_.template topRows<head_count>();
+        local_.front().template topRows<derivative_order>() -= adjoint_.template topRows<derivative_order>();
         const Index last = times_s_.size() - 1;
         for (Index piece = 0; piece <= last; ++piece) {
             // 固定物理多项式时，归一化系数按 h 的幂次缩放。
@@ -265,7 +269,7 @@ private:
         }
 
         // 固定终端状态时，移动尾结点带来负的下一阶物理导数。
-        for (int rank = 0; rank < tail_count; ++rank) {
+        for (int rank = 0; rank < derivative_order; ++rank) {
             gradient.durations(last) -= gradient.tail.col(rank).dot(evaluate(last, 1.0, rank + 1));
         }
     }
@@ -282,8 +286,9 @@ private:
                          const Eigen::Ref<const Eigen::MatrixXd> &tail,
                          const Eigen::VectorXd &times_s) {
         if (times_s.size() < 1 || points.rows() != times_s.size() - 1 || points.cols() != Dim
-            || head.rows() != Dim || head.cols() != head_count || tail.rows() != Dim
-            || tail.cols() != tail_count || !points.allFinite() || !head.allFinite() || !tail.allFinite()) {
+            || head.rows() != Dim || head.cols() != derivative_order
+            || tail.rows() != Dim || tail.cols() != derivative_order
+            || !points.allFinite() || !head.allFinite() || !tail.allFinite()) {
             throw std::invalid_argument("NUBS: invalid input states");
         }
 
@@ -307,7 +312,7 @@ private:
             maps_[piece].build(padded_s_, piece);
             if (piece > 0) {
                 const auto band = maps_[piece].map().row(0).template head<Degree>();
-                solver_.setRow(piece - 1, piece - head_count, band);
+                solver_.setRow(piece - 1, piece - derivative_order, band);
             }
         }
         solver_.factor();
@@ -320,10 +325,10 @@ private:
     template<class Visitor>
     void visitBoundary(Index piece, Visitor visit) const {
         const auto &weights = maps_[piece].map();
-        for (Index column = piece; column < head_count; ++column) {
+        for (Index column = piece; column < derivative_order; ++column) {
             visit(column, weights(0, column - piece));
         }
-        const Index tail_start = head_count + times_s_.size() - 1;
+        const Index tail_start = derivative_order + times_s_.size() - 1;
         for (Index column = tail_start; column < piece + Degree; ++column) {
             visit(column, weights(0, column - piece));
         }
@@ -336,13 +341,13 @@ private:
     void interpolate(const Eigen::Ref<const Eigen::MatrixXd> &points) {
         // 消除两端已知控制点；单段时没有内部行。
         const Index pieces = times_s_.size();
-        controls_.middleRows(head_count, pieces - 1) = points;
+        controls_.middleRows(derivative_order, pieces - 1) = points;
         for (Index piece = 1; piece < pieces; ++piece) {
             visitBoundary(piece, [&](Index column, double weight) {
-                controls_.row(head_count + piece - 1) -= weight * controls_.row(column);
+                controls_.row(derivative_order + piece - 1) -= weight * controls_.row(column);
             });
         }
-        solver_.template solve<false>(controls_, head_count);
+        solver_.template solve<false>(controls_, derivative_order);
 
         // 各段局部支撑恰好覆盖 order 个控制点。
         coefficients_.resize(pieces);
@@ -373,8 +378,8 @@ private:
     Rows adjoint_;
     Blocks coefficients_;
     std::vector<Extraction> maps_;
-    detail::Boundary<Degree, head_count, false> start_;
-    detail::Boundary<Degree, tail_count, true> end_;
+    detail::Boundary<derivative_order, false> start_;
+    detail::Boundary<derivative_order, true> end_;
     detail::BlockThomas<width> solver_;
 };
 

@@ -5,8 +5,9 @@
 namespace motion_planner::trajectory::detail {
 
 /** @brief 夹持端点的物理导数到已知控制点的三角变换，尾端按反向结点顺序处理。 */
-template<int Degree, int Count, bool Tail>
+template<int Count, bool Tail>
 class Boundary {
+    static constexpr int degree = 2 * Count - 1;
     using Triangle = Eigen::Matrix<double, Count, Count>;
     using Index = Eigen::Index;
     static constexpr double direction = Tail ? -1.0 : 1.0;
@@ -24,7 +25,7 @@ class Boundary {
 public:
     /** @brief 将物理时间 Taylor 展开极化，生成端点附近的控制点。
      * @param jet 每列为同一坐标系下从零阶起的物理导数，时间单位秒。
-     * @param padded_s 两侧各补 Degree 个零的时长，跨过另一端时继续使用重复结点。
+     * @param padded_s 两侧各补 degree 个零的时长，跨过另一端时继续使用重复结点。
      * @param[in,out] controls 仅覆盖本端 Count 个控制点，按行存放。
      */
     template<class Jet, class Rows>
@@ -32,11 +33,11 @@ public:
         // 第 r 列为初等对称多项式除以次数的 r 阶下降阶乘。
         double offset_s = 0.0;
         for (int row = 1; row < Count; ++row) {
-            const Index slot = index(padded_s.size(), Degree + row - 1);
+            const Index slot = index(padded_s.size(), degree + row - 1);
             offset_s += direction * padded_s(slot);
             transform_(row, 0) = 1.0;
             for (int derivative = 1; derivative <= row; ++derivative) {
-                const double factor = offset_s / (Degree + 1 - derivative);
+                const double factor = offset_s / (degree + 1 - derivative);
                 transform_(row, derivative) = transform_(row - 1, derivative)
                                            + factor * transform_(row - 1, derivative - 1);
             }

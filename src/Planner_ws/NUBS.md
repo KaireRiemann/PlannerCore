@@ -4,11 +4,11 @@
 
 ## 输入与输出
 
-`motion_planner::trajectory::NUBSTrajectory<Dim, Degree>` 使用正整数编译期参数，第二个参数是次数 p。三维五次与七次分别写作 `NUBSTrajectory<3, 5>` 和 `NUBSTrajectory<3, 7>`。原版 `BlockTrajectory<S>` 的参数则是 s=(p+1)/2。
+`motion_planner::trajectory::NUBSTrajectory<Dim, Degree>` 要求维度 Dim 为正整数，次数 p=Degree 为正奇数。编译期由次数确定能量导数阶 s=(p+1)/2，类中记为 `derivative_order`。三维五次与七次分别写作 `NUBSTrajectory<3, 5>` 和 `NUBSTrajectory<3, 7>`。原版 `BlockTrajectory<S>` 的参数则是 s=(p+1)/2。
 
 | 接口 | 约定 |
 |---|---|
-| `generate(points, head, tail, durations_s)` | M 个正时长，单位秒。内点矩阵 (M−1)×Dim，行按时间升序。两端矩阵分别为 Dim×L、Dim×R，列从位置开始按物理导数阶递增 |
+| `generate(points, head, tail, durations_s)` | M 个正时长，单位秒。内点矩阵 (M−1)×Dim，行按时间升序。两端均使用 Dim×s 的 `Endpoint` 矩阵，列从位置开始按物理导数阶递增至 s−1 阶 |
 | `controls()`、`reducedRows()` | M+p 个控制点按行排列，实际分解 M−1 个标量方程。单段时内点矩阵保留 Dim 列 |
 | `normalizedCoefficients()` | 各段 (p+1)×Dim 矩阵，行为归一化时间 u 的升幂系数，u=(t−tᵢ)/hᵢ |
 | `evaluate(piece, phase, derivative)` | 零起段号、闭区间 [0,1] 内的 u、0 至 p 阶物理时间导数。在结点处由段号选择左右极限 |
@@ -18,11 +18,23 @@
 
 同一实例生成和反传串行调用，成功生成后可并发只读采样。返回的只读引用在下一次生成时失效。输入形状不符、时间累加不推进、分解失败或计算溢出会抛异常。生成失败后不可继续读取旧轨迹。
 
+## 最优性与唯一性
+
+给定严格递增的结点时刻、内点位置和两端零至 s−1 阶物理导数，目标为
+
+$$
+J[x]=\int_{t_0}^{t_M}\|x^{(s)}(t)\|^2\,dt .
+$$
+
+在段内取紧支撑变分，分部积分 s 次得到 $x^{(2s)}=0$。因此每段多项式的次数至多为 $2s-1$，这里统一用 **p=2s−1** 的奇数次样条空间表示。特殊数据可令最高次项为零。内点位置固定，允许一至 s−1 阶导数自由变化，结点两侧的边界项相消要求 s 至 2s−2 阶导数连续，结合可行曲线已有的连续性得到 $C^{2s-2}$。
+
+若两个可行解均最优，由平方范数的严格凸性，它们的 s 阶导数必然相同。两者之差是至多 s−1 次的全局多项式，起点零至 s−1 阶导数又全部为零，故差恒为零。唯一性来自目标与约束共同消除了零空间。偶数次配合不对称端点条件也可能唯一插值，但改变了这里的边界条件，构造时直接拒绝。
+
 ## 消元、块追赶和梯度
 
-1. 开放夹持两端各重复 p+1 次，内结点单重，连续至 p−1 阶。取 L=⌊p/2⌋+1、R=p+1−L。奇数次两端对称，偶数次约定起点多约束一阶，例如四次起点约束位置、速度、加速度，终点约束位置、速度。偶数次支持插值及通用反传，未套用奇数次最小能量恒等式。
-2. [端点变换](src/motion_planner/include/motion_planner/trajectory/detail/boundary.hpp)用有符号结点距离的初等对称多项式除以下降阶乘，直接构造 L+R 个已知控制点。[局部提取](src/motion_planner/include/motion_planner/trajectory/detail/extraction.hpp)递推得到各段矩阵 Eᵢ，归一化系数为 Eᵢ 乘局部控制点。取内结点右段的常数行，将已知两端移至右侧，保留 M+p−L−R=M−1 个未知控制点。
-3. 标量下、上带宽分别为 L−1、R−1。[块追赶](src/motion_planner/include/motion_planner/trajectory/detail/block_thomas.hpp)按较大带宽分块，最小块宽为一。五次块宽 2、七次块宽 3。末块补独立单位行，不读写端点。块 LDU 分解供全部轴及转置系统复用。完全相同的网格复用分解，等距网格按单位时长建表，可复用到相同段数的另一等距尺度。
+1. 开放夹持两端各重复 p+1 次，内结点单重，连续至 p−1 阶。两端各有 s 个已知条件。五次两端固定位置、速度、加速度，七次两端再固定 jerk。
+2. [端点变换](src/motion_planner/include/motion_planner/trajectory/detail/boundary.hpp)用有符号结点距离的初等对称多项式除以下降阶乘，直接构造 2s 个已知控制点。[局部提取](src/motion_planner/include/motion_planner/trajectory/detail/extraction.hpp)递推得到各段矩阵 Eᵢ，归一化系数为 Eᵢ 乘局部控制点。取内结点右段的常数行，将已知两端移至右侧，保留 M+p−2s=M−1 个未知控制点。
+3. 标量上下半带宽均为 s−1。[块追赶](src/motion_planner/include/motion_planner/trajectory/detail/block_thomas.hpp)按半带宽分块，最小块宽为一。五次块宽 2、七次块宽 3。末块补独立单位行，不读写端点。块 LDU 分解供全部轴及转置系统复用。完全相同的网格复用分解，等距网格按单位时长建表，可复用到相同段数的另一等距尺度。
 4. 对归一化系数偏导 Gᵢ 累加 EᵢᵀGᵢ，解 Aᵀλ=∂J/∂C内。λ 即内点梯度，消去已知列的贡献后通过端点变换的转置得到两端梯度。[时间反传](src/motion_planner/include/motion_planner/trajectory/detail/interface_motion.hpp)沿共享窗口双向累积结点移动速度，组合归一化幂次缩放、界面移动、尾端导数和直接时长项。等距输入仍输出 M 个独立偏导。若 hᵢ=ρᵢT 且比例固定，总时长梯度为 ρ 与段时长梯度的内积。
 5. 对固定维度和次数，生成、反传和存储均随 M 线性增长。块宽 B 时，分解约 O(MB²)，多轴回代约 O(MB·Dim)。未构造全局稠密雅可比。高次数会增加模板实例大小和幂基条件数，极端时间比例下需复核数值误差。
 
@@ -75,7 +87,7 @@
 
 ## 复现
 
-在 diff_core 根目录执行。默认 catkin 测试只需本仓库。独立构建时指定原版头文件路径即可增加两个对照目标。
+在 diff_core 根目录执行。默认 catkin 测试只需本仓库。测试配置阶段会尝试[实例化四次轨迹](src/motion_planner/tests/trajectory/reject_even.cpp)，仅在编译器报出正奇数次数约束时通过。独立构建时指定原版头文件路径即可增加两个对照目标。
 
 ```bash
 ref="$PWD/../NUBSTrajectory_ws/src/nubs_planner/third_party/nubs/include"

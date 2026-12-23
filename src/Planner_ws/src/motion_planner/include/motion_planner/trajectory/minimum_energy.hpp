@@ -64,8 +64,7 @@ struct Legendre {
 template<int Dim, int Degree>
 double minimumEnergy(const NUBSTrajectory<Dim, Degree> &trajectory,
                      typename NUBSTrajectory<Dim, Degree>::Gradient &gradient) {
-    static_assert(Degree % 2 == 1, "Minimum energy identity requires symmetric endpoint jets");
-    constexpr int derivative = (Degree + 1) / 2;
+    constexpr int derivative = NUBSTrajectory<Dim, Degree>::derivative_order;
     constexpr double jump_sign = derivative % 2 == 1 ? 2.0 : -2.0;
     const auto &coefficients = trajectory.normalizedCoefficients();
     const auto &times_s = trajectory.durations();

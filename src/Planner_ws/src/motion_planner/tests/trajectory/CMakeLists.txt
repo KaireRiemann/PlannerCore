@@ -5,6 +5,19 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   enable_testing()
 endif()
 
+# 强制实例化偶数次轨迹，只有命中次数约束才算通过，避免缺失依赖造成假阳性。
+try_compile(NUBS_EVEN_DEGREE_ACCEPTED
+  "${CMAKE_CURRENT_BINARY_DIR}/degree_contract"
+  "${CMAKE_CURRENT_SOURCE_DIR}/reject_even.cpp"
+  CMAKE_FLAGS "-DINCLUDE_DIRECTORIES:STRING=${CMAKE_CURRENT_SOURCE_DIR}/../../include"
+  LINK_LIBRARIES Eigen3::Eigen
+  CXX_STANDARD 17
+  OUTPUT_VARIABLE degree_diagnostic)
+if(NUBS_EVEN_DEGREE_ACCEPTED OR NOT degree_diagnostic MATCHES "NUBS requires a positive odd degree")
+  message(FATAL_ERROR "Expected the NUBS odd-degree constraint to reject degree 4.
+${degree_diagnostic}")
+endif()
+
 set(NUBS_REFERENCE_INCLUDE "" CACHE PATH "Optional upstream include directory containing nubs/compact.hpp")
 foreach(degree IN ITEMS 5 7)
   set(target nubs_check_${degree})
