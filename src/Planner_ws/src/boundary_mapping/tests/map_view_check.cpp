@@ -1,0 +1,130 @@
+#include <boundary_mapping/map_view.hpp>
+#include "map_manager/map_manager.hpp"
+
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+using namespace mapping::planning;
+const mapping::Point origin_m{0.5, 0.5, 0.5};
+const mapping::Point background_m{6.5, 0.5, 0.5};
+const Position start_m{1.5, 0.5, 0.5};
+const Position end_m{4.5, 0.5, 0.5};
+constexpr std::uint64_t stamp_ns = 100;
+constexpr std::uint64_t age_ns = 10;
+const Query fresh{stamp_ns, age_ns, 0.1};
+
+/** @brief 即使在 Release 下也保留回归断言。
+ * @param condition 必须满足的条件。
+ * @param reason 静态错误描述，调用期间非空且不转移所有权。
+ */
+void require(bool condition, const char *reason) {
+    if (!condition) {
+        throw std::runtime_error(reason);
+    }
+}
+
+/** @brief 构造一米栅格的小型内存测试配置。
+ * @return 覆盖负坐标与滑窗换入的有效配置。
+ */
+mapping::Config testConfig() {
+    mapping::Config config;
+    config.resolution = 1;
+    config.blind = 0;
+    config.blocks = {3, 3, 3};
+    return config;
+}
+
+/** @brief 验证离散边界、机体外扩、时效以及折线走廊。
+ * @param view 仅 x 轴单行有实测空闲的静态场景。
+ */
+void checkSpace(const MapView &view) {
+    // 负坐标向下取整，窗口最大端排除。
+    const GridIndex expected{-1, 0, 0};
+    require(view.locate({-0.01, 0, 0}) == expected, "negative grid");
+    require(!view.locate(view.bounds().upper_m), "exclusive upper bound");
+    require(view.center(expected) == Position(-0.5, 0.5, 0.5), "center");
+    require(!view.locate(Position::Constant(std::numeric_limits<double>::infinity())), "inf");
+
+    // 边接触未观测的相邻格，即使中心线安全也不能授权。
+    require(view.checkSegment(start_m, end_m, fresh) == Verdict::Clear, "line");
+    const Query touching{stamp_ns, age_ns, 0.5};
+    require(view.checkSegment(start_m, end_m, touching) == Verdict::Indeterminate, "touch");
+    const Query expired{stamp_ns + age_ns + 1, age_ns, 0};
+    require(view.inspect({1, 0, 0}, expired) == Cell::Expired, "static expiry");
+    require(view.corridor({start_m, end_m}, 0.1, fresh).has_value(), "corridor");
+    require(!view.corridor({start_m, end_m}, 0.5, fresh), "corridor outside");
+}
+
+/** @brief 验证五次曲线的真实采样碰撞与仅控制点越界的区别。
+ * @param view 单行空闲、末格命中的观测版本。
+ */
+void checkCurve(const MapView &view) {
+    BezierPiece curve;
+    curve.fill(start_m);
+    constexpr auto inner = quintic_degree / 2;
+    curve[inner].y() = 1.2;
+    require(view.checkMotion(curve, fresh, 0) == Verdict::Indeterminate, "split budget");
+    require(view.checkMotion(curve, fresh, 8) == Verdict::Clear, "subdivision");
+
+    // 两个端点都安全，曲线中点位于新命中格内部。
+    curve.fill(Position{6.8, 0.5, 0.5});
+    curve.front() = start_m;
+    curve.back() = start_m;
+    require(view.checkMotion(curve, fresh, 8) == Verdict::Blocked, "interior hit");
+}
+
+/** @brief 验证滑窗复用、先验恢复和快照独立性。 */
+void checkHistory() {
+    mapping::Mapper mapper(testConfig(), ":memory:", "history");
+    mapper.integrate(origin_m, {background_m, background_m}, stamp_ns);
+    const MapView original(mapper);
+    checkSpace(original);
+    checkCurve(original);
+
+    // 移出再移回，历史仍空闲但不能借用换出前的穿越票。
+    mapper.integrate({80, 0, 0}, {}, stamp_ns + 1);
+    mapper.integrate(origin_m, {}, stamp_ns + 2);
+    const MapView restored(mapper);
+    const Query current{stamp_ns + 2, age_ns, 0};
+    require(restored.revision() > original.revision(), "revision");
+    require(restored.inspect({1, 0, 0}, current) == Cell::Unverified, "prior");
+    require(original.checkSegment(start_m, end_m, fresh) == Verdict::Clear, "stable copy");
+}
+
+/** @brief 确认强空闲后的新命中立即阻挡，并且细层不完整时不能通行。 */
+void checkHits() {
+    for (bool fine : {false, true}) {
+        auto config = testConfig();
+        config.fine_grid = fine;
+        mapping::Mapper mapper(config, ":memory:", "hits");
+        mapper.integrate(origin_m, std::vector<mapping::Point>(10, background_m), stamp_ns);
+        const MapView before(mapper);
+        if (fine) {
+            require(before.checkSegment(start_m, end_m, fresh) != Verdict::Clear, "fine unknown");
+        }
+
+        // 同帧有穿越与命中，单次命中仍不足以改变饱和空闲概率。
+        mapper.integrate(origin_m, {background_m, {3.5, 0.5, 0.5}}, stamp_ns + 1);
+        const MapView after(mapper);
+        const Query current{stamp_ns + 1, age_ns, 0};
+        require(mapper.local({3, 0, 0}) == mapping::State::Free, "fixture");
+        require(after.checkSegment(start_m, end_m, current) == Verdict::Blocked, "hit priority");
+    }
+}
+} // namespace
+
+/** @brief 执行只读规划地图的无 ROS 回归。
+ * @return 全部通过为零，任一断言异常返回非零。
+ */
+int main() {
+    try {
+        checkHistory();
+        checkHits();
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << std::endl;
+        return 1;
+    }
+    return 0;
+}

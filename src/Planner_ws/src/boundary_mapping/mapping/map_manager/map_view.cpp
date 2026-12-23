@@ -1,0 +1,177 @@
+#include <boundary_mapping/map_view.hpp>
+#include "map_manager/map_manager.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace mapping::planning {
+namespace {
+
+/** @brief 将已有建图坐标转换为公开的世界格表示。
+ * @param index 父格或子格的三轴世界编号。
+ * @return 不依赖原数组的格号副本。
+ */
+GridIndex worldIndex(const Index &index) {
+    return Eigen::Map<const GridIndex>(index.data());
+}
+
+/** @brief 从新到旧只取本次连续在窗内的决定性证据，避免换入先验冒充实测。
+ * @param history 单层观测历史，调用期间由写线程独占。
+ * @param index 对应层的世界格号。
+ * @param stamp_ns 最新融合时刻（ROS ns）。
+ * @param[in,out] oldest_ns 累计父格与全部必要子格的最早有效清除时刻，缺证时置空。
+ * @return 最近决定性事件为命中时返回真。同帧清除不得覆盖命中。
+ */
+bool collectHit(const ObservationManager &history, const Index &index, std::uint64_t stamp_ns,
+                std::optional<std::uint64_t> &oldest_ns) {
+    for (std::size_t age = 0; age < history.size(); ++age) {
+        const auto &frame = *history.frame(age);
+        if (!inside(frame.window(), index) || !frame.stampNs() || frame.stampNs() > stamp_ns) {
+            break;
+        }
+        const auto evidence = frame.direct(index);
+        if (evidence.hit) {
+            return true;
+        }
+        if (evidence.clearVote()) {
+            if (oldest_ns) {
+                oldest_ns = std::min(*oldest_ns, frame.stampNs());
+            }
+            return false;
+        }
+    }
+    oldest_ns.reset();
+    return false;
+}
+
+/** @brief 聚合细窗内所有子格的观测时间，任一命中均优先。
+ * @param fine 与粗图同一帧的细层。
+ * @param parent 世界粗格号，整个父格必须在细窗内。
+ * @param stamp_ns 最新扫描时刻（ROS ns）。
+ * @param[in,out] oldest_ns 累计的实测清除时间，缺证时置空。
+ * @return 任一子格仍有命中风险时为真。
+ */
+bool childHit(const FineMap &fine, const GridIndex &parent, std::uint64_t stamp_ns,
+              std::optional<std::uint64_t> &oldest_ns) {
+    constexpr int refinement = 2;
+    const GridIndex first = refinement * parent;
+    const auto &history = fine.grid().observations();
+    for (int dx = 0; dx < refinement; ++dx) {
+        for (int dy = 0; dy < refinement; ++dy) {
+            for (int dz = 0; dz < refinement; ++dz) {
+                const Index child{first.x() + dx, first.y() + dy, first.z() + dz};
+                if (collectHit(history, child, stamp_ns, oldest_ns)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+MapView::MapView(const Mapper &source) {
+    // 仅捕获已完成同帧融合的视图，拒绝无时钟和失败的地图。
+    const auto *frame = source.observations().frame();
+    if (!frame || !frame->stampNs() || !source.contains(frame->window().lo)) {
+        throw std::invalid_argument("map view requires stamped observations");
+    }
+    stamp_ns_ = frame->stampNs();
+    revision_ = frame->id();
+    resolution_m_ = frame->resolution();
+    lower_ = worldIndex(frame->window().lo);
+    upper_ = worldIndex(frame->window().hi);
+
+    // 在写线程复制证据，不把可变的环槽或观测历史交给规划线程。
+    const GridIndex size = upper_ - lower_;
+    cells_.resize(static_cast<std::size_t>(size.x()) * size.y() * size.z());
+    for (int z = lower_.z(); z < upper_.z(); ++z) {
+        for (int y = lower_.y(); y < upper_.y(); ++y) {
+            for (int x = lower_.x(); x < upper_.x(); ++x) {
+                const GridIndex grid{x, y, z};
+                cells_[offset(grid)] = capture(source, grid);
+            }
+        }
+    }
+}
+
+MapView::Evidence MapView::capture(const Mapper &source, const GridIndex &grid) const {
+    const Index index{grid.x(), grid.y(), grid.z()};
+    const auto layers = source.layers(index);
+    Evidence cell;
+    cell.clear_ns = stamp_ns_;
+
+    // 近期命中覆盖尚未翻转的空闲概率，细层缺证不能用父格代替。
+    const bool hit = collectHit(source.observations(), index, stamp_ns_, cell.clear_ns);
+    const bool fine_hit = layers.refined &&
+        childHit(*source.fineMap(), grid, stamp_ns_, cell.clear_ns);
+    if (hit || fine_hit) {
+        cell.state = Cell::RecentHit;
+    } else if (layers.strict() == State::Occupied) {
+        cell.state = Cell::Occupied;
+    } else if (layers.strict() == State::Free) {
+        cell.state = cell.clear_ns ? Cell::Free : Cell::Unverified;
+    }
+    return cell;
+}
+
+bool Box::isValid() const {
+    return lower_m.allFinite() && upper_m.allFinite() &&
+           (lower_m.array() <= upper_m.array()).all();
+}
+
+bool Query::isValid() const {
+    return until_ns > 0 && evidence_age_ns > 0 &&
+           std::isfinite(half_extent_m) && half_extent_m >= 0;
+}
+
+Box MapView::bounds() const {
+    return {lower_.cast<double>() * resolution_m_, upper_.cast<double>() * resolution_m_};
+}
+
+bool MapView::contains(const GridIndex &index) const {
+    return (index.array() >= lower_.array()).all() && (index.array() < upper_.array()).all();
+}
+
+std::size_t MapView::offset(const GridIndex &index) const {
+    const GridIndex local = index - lower_;
+    const GridIndex size = upper_ - lower_;
+    return local.x() + static_cast<std::size_t>(size.x()) * (local.y() + size.y() * local.z());
+}
+
+std::optional<GridIndex> MapView::locate(const Position &position_m) const {
+    // 转整数前在浮点域排除非有限值和越界坐标。
+    const Position grid = (position_m / resolution_m_).array().floor();
+    if (!grid.allFinite() || (grid.array() < lower_.cast<double>().array()).any() ||
+        (grid.array() >= upper_.cast<double>().array()).any()) {
+        return std::nullopt;
+    }
+    return grid.cast<int>();
+}
+
+std::optional<Position> MapView::center(const GridIndex &index) const {
+    if (!contains(index)) {
+        return std::nullopt;
+    }
+    return (index.cast<double>().array() + 0.5) * resolution_m_;
+}
+
+Cell MapView::inspect(const GridIndex &index, const Query &query) const {
+    if (!contains(index)) {
+        return Cell::Outside;
+    }
+    if (!query.isValid() || query.until_ns < stamp_ns_) {
+        return Cell::Unverified;
+    }
+
+    // 正向证据可随时间失效，即使没有下一帧地图更新也不例外。
+    const auto &cell = cells_[offset(index)];
+    if (cell.state == Cell::Free && query.until_ns - *cell.clear_ns > query.evidence_age_ns) {
+        return Cell::Expired;
+    }
+    return cell.state;
+}
+
+} // namespace mapping::planning

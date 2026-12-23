@@ -1,0 +1,170 @@
+#pragma once
+
+#include <Eigen/Core>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace mapping {
+class Mapper;
+
+namespace planning {
+
+using Position = Eigen::Vector3d;
+using GridIndex = Eigen::Vector3i;
+constexpr std::size_t quintic_degree = 5;
+using BezierPiece = std::array<Position, quintic_degree + 1>;
+
+enum class Cell { Outside, Unknown, Occupied, RecentHit, Unverified, Expired, Free };
+enum class Verdict { Clear, Blocked, Indeterminate };
+
+/** 世界系轴对齐闭盒，单位 m。走廊盒描述机体参考点的可选位置。 */
+struct Box {
+    Position lower_m = Position::Zero();
+    Position upper_m = Position::Zero();
+
+    /** @brief 检查闭盒，允许退化为点或面。
+     * @return 两端有限且各轴有序时为真。
+     */
+    bool isValid() const;
+};
+
+/** 查询的最晚使用时刻与实测证据寿命。半边长含机体及误差，采用世界系外包立方体。 */
+struct Query {
+    std::uint64_t until_ns = 0;
+    std::uint64_t evidence_age_ns = 0;
+    double half_extent_m = 0;
+
+    /** @brief 检查 ROS 绝对时间、时效预算及非负包络。
+     * @return 时间与预算为正且包络有效时为真。
+     */
+    bool isValid() const;
+};
+
+/** 单次融合后的不可变局部地图。所有查询可并发执行，无 ROS 或存储访问。 */
+class MapView {
+public:
+    /** @brief 在写线程冻结粗细分类和连续在窗期间的最近有效观测。
+     * @param source 已成功融合带时间戳扫描的地图，仅构造时借用，期间禁止写入。
+     * @throws std::invalid_argument 未启用观测、无有效采样时间或窗口不可用。
+     */
+    explicit MapView(const Mapper &source);
+
+    /** @brief 获取当前 Mapper 生命周期内的扫描序号。
+     * @return 观测帧递增序号，重建地图后重新计数。
+     */
+    std::uint64_t revision() const { return revision_; }
+
+    /** @brief 获取冻结扫描的采样时刻。
+     * @return ROS 时钟纳秒，非构造时刻。
+     */
+    std::uint64_t stampNs() const { return stamp_ns_; }
+
+    /** @brief 获取粗格边长。
+     * @return 世界系米。
+     */
+    double resolutionM() const { return resolution_m_; }
+
+    /** @brief 获取半开窗口的世界坐标边界。
+     * @return 最小端包含、最大端排除，单位 m。
+     */
+    Box bounds() const;
+
+    /** @brief 将世界位置量化到粗格，负坐标使用向下取整。
+     * @param position_m 世界坐标（m）。
+     * @return 世界格号，越窗或非有限时为空。
+     */
+    std::optional<GridIndex> locate(const Position &position_m) const;
+
+    /** @brief 计算当前窗口内粗格的格心。
+     * @param index 世界格号。
+     * @return 世界系格心（m），窗外为空。
+     */
+    std::optional<Position> center(const GridIndex &index) const;
+
+    /** @brief 查询粗细层合并后的单格证据，不做机体膨胀。
+     * @param index 世界粗格号。
+     * @param query 使用时刻与时效要求，包络仅在几何接口使用。
+     * @return 仅新鲜、实测且无命中冲突的空闲格返回 Free，非法条件返回 Unverified。
+     */
+    Cell inspect(const GridIndex &index, const Query &query) const;
+
+    /** @brief 检查沿闭线段移动的立方体，退化线段用于单点查询。
+     * @param start_m 世界起点（m）。
+     * @param end_m 世界终点（m）。
+     * @param query 空间与时效约束，接触也视为相交。
+     * @return 全部覆盖时 Clear，确认相交时 Blocked，越界、证据不足或输入错误时 Indeterminate。
+     */
+    Verdict checkSegment(const Position &start_m, const Position &end_m,
+                         const Query &query) const;
+
+    /** @brief 验证参考点闭盒内所有位置的静态净空。
+     * @param region 世界系闭盒（m），尚未计入机体尺寸。
+     * @param query 空间与时效约束。
+     * @return 整盒已知空闲时 Clear，接触风险格时 Blocked，其余情况 Indeterminate。
+     */
+    Verdict checkRegion(const Box &region, const Query &query) const;
+
+    /** @brief 验证单段五次 Bernstein 静态扫掠体，按参数中点二分。
+     * @param controls_m 归一化参数从零到一的六个世界系控制点（m）。
+     * @param query 最晚使用时间覆盖整个曲线区间，不包含动态障碍预测。
+     * @param split_budget 整次查询允许的最大二分次数，耗尽后不猜测未证区间。
+     * @return 所有子段通过时 Clear，曲线上有碰撞见证时 Blocked，其他情况 Indeterminate。
+     */
+    Verdict checkMotion(const BezierPiece &controls_m, const Query &query,
+                        std::size_t split_budget) const;
+
+    /** @brief 验证折线各边的轴对齐外包盒，按给定余量对参考点空间扩张。
+     * @param guide_m 至少两个有序世界系引导点（m）。
+     * @param padding_m 各轴两侧额外扩展的距离（m），应为正。
+     * @param query 一致的机体与时效约束。
+     * @return 每条边一个有公共端点邻域的安全盒。任一盒不通过或输入无效则整体为空。
+     */
+    std::optional<std::vector<Box>> corridor(const std::vector<Position> &guide_m,
+                                             double padding_m, const Query &query) const;
+
+private:
+    struct Evidence {
+        Cell state = Cell::Unknown;
+        std::optional<std::uint64_t> clear_ns;
+    };
+
+    /** @brief 合并一个父格的概率分类与观测有效期。
+     * @param source 构造期间独占的同版本地图。
+     * @param grid 世界粗格号，必须在窗内。
+     * @return 独立证据副本，命中优先于空闲。
+     */
+    Evidence capture(const Mapper &source, const GridIndex &grid) const;
+
+    /** @brief 将已确认在窗内的世界格映射到快照线性存储。
+     * @param index 不带环槽编号的世界格号。
+     * @return 当前快照的连续偏移。
+     */
+    std::size_t offset(const GridIndex &index) const;
+
+    /** @brief 判断世界格号是否在本版本的半开窗口中。
+     * @param index 世界格号。
+     * @return 在窗内为真。
+     */
+    bool contains(const GridIndex &index) const;
+
+    /** @brief 遍历膨胀后的候选格，线段模式额外剔除未触及的格。
+     * @param region 参考点的世界系包围盒（m）。
+     * @param query 机体包络与证据要求。
+     * @param segment 有值时为待检查的线段两端，否则检查整个盒。
+     * @return 确认风险优先于未知，仅完整通过时返回 Clear。
+     */
+    Verdict scan(const Box &region, const Query &query,
+                 const std::optional<std::array<Position, 2>> &segment) const;
+
+    GridIndex lower_ = GridIndex::Zero();
+    GridIndex upper_ = GridIndex::Zero();
+    double resolution_m_ = 0;
+    std::uint64_t stamp_ns_ = 0;
+    std::uint64_t revision_ = 0;
+    std::vector<Evidence> cells_;
+};
+
+} // namespace planning
+} // namespace mapping
