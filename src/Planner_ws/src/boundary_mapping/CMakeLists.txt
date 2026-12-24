@@ -74,3 +74,9 @@ foreach(test_name map_view_check beam_check history_check mapper_check observati
   target_link_libraries(${test_name} PRIVATE boundary_core SQLite::SQLite3)
   add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
+
+if(CATKIN_ENABLE_TESTING)
+  add_library(mapping_line_scene STATIC tests/fixtures/line_scene.cpp)
+  target_include_directories(mapping_line_scene PUBLIC tests/fixtures PRIVATE mapping)
+  target_link_libraries(mapping_line_scene PUBLIC boundary_core PRIVATE SQLite::SQLite3)
+endif()

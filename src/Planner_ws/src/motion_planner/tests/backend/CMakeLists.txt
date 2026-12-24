@@ -5,7 +5,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   enable_testing()
 endif()
 
-set(REAL_PLANNER_DIR "" CACHE PATH "Optional upstream general_planner source directory")
 add_library(offline_backend INTERFACE)
 target_include_directories(offline_backend INTERFACE ../../src ../../include)
 target_link_libraries(offline_backend INTERFACE Eigen3::Eigen)
@@ -18,3 +17,10 @@ foreach(degree IN ITEMS 5 7)
   target_link_libraries(${target} PRIVATE offline_backend)
   add_test(NAME ${target} COMMAND ${target})
 endforeach()
+
+
+if(TARGET mapping_line_scene)
+  add_executable(backend_preview_check preview.cpp)
+  target_link_libraries(backend_preview_check PRIVATE offline_backend mapping_line_scene)
+  add_test(NAME backend_preview_check COMMAND backend_preview_check)
+endif()

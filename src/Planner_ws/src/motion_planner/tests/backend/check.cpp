@@ -1,4 +1,5 @@
 #include "cases.hpp"
+#include "continuation.hpp"
 #include <iostream>
 
 namespace motion_planner::optimization::comparison {
@@ -142,6 +143,8 @@ int main() {
         }
         compareTrees();
         solveCases();
+        require(checkContinuation(), "stitch and cut");
+        require(checkWitnesses(), "hull validation");
     } catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;
         return 1;
