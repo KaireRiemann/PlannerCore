@@ -25,9 +25,15 @@ bool History::attempted(Face f,int64_t retry_at) {
 }
 
 std::vector<Candidate> History::ready(Block b,int64_t now) const {
-    auto items=candidates(b);
-    items.erase(std::remove_if(items.begin(),items.end(),
-        [now](const Candidate& c){ return c.retry_at>now; }),items.end());
+    // 先恢复全量几何候选，重试时间与持久休眠是独立的调度约束。
+    auto items = candidates(b);
+    const auto page = views_->load(b);
+    const auto deferred = [&](const Candidate &candidate) {
+        const auto &face = candidate.face;
+        const auto found = page.find(faceId(face.g, face.dir));
+        return candidate.retry_at > now || (found != page.end() && found->second.dormant);
+    };
+    items.erase(std::remove_if(items.begin(), items.end(), deferred), items.end());
     return items;
 }
 } // namespace history

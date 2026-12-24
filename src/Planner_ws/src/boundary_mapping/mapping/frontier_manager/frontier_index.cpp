@@ -4,39 +4,70 @@
 #include <limits>
 #include <algorithm>
 namespace history {
-size_t updateIndex(Work& w,const std::vector<Delta>& delta) {
+namespace {
+/** @brief 将一列旧面掩码追加到自由侧块，避免为每个面存三维坐标。
+ * @param[in,out] retired 本事务的失效集。
+ * @param column 世界列的块底格。
+ * @param direction 有向法向编号。
+ * @param mask 旧面消失的高度位图。
+ */
+void recordRemoval(Retired &retired, Index column, int direction, uint16_t mask) {
+    auto &ids = retired[blockOf(column)];
+    const FaceId first = faceId(column, direction);
+    while (mask) {
+        ids.push_back(first + face_directions * __builtin_ctz(mask));
+        mask &= mask - 1;
+    }
+}
+} // namespace
+size_t updateIndex(Work &w, const std::vector<Delta> &delta, Retired *retired) {
+    // 仅收集变化列及六邻域的旧面。
 
-    std::unordered_map<Index,Masks,Hash> old;
-    for (const auto& change:delta) {
-        Index g=change.g;
-        int z=local(g[2]);
-        g[2]-=z;
+    constexpr int axis_z = 2;
+    std::unordered_map<Index, Masks, Hash> old;
+    for (const auto &change : delta) {
+        Index g = change.g;
+        int z = local(g[axis_z]);
+        g[axis_z] -= z;
         old.try_emplace(g);
-        for (int d=0;d<4;++d) {
-            Index n=g; n[d/2]+=d%2 ? 1 : -1;
+        for (int d = 0; d < 4; ++d) {
+            Index n = g;
+            n[d / 2] += d % 2 ? 1 : -1;
             old.try_emplace(n);
         }
-        if (!z || z==N-1) { g[2]+=z ? N : -N; old.try_emplace(g); }
+        if (!z || z == N - 1) {
+            g[axis_z] += z ? N : -N;
+            old.try_emplace(g);
+        }
     }
-    for (auto& [p,m]:old) m=extractFaces(w,p);
-    for (const auto& [g,s]:delta) {
-        w.column(g).set(local(g[2]),s);
-        w.page(blockOf(g)).dirty=true;
+    for (auto &[p, m] : old) {
+        m = extractFaces(w, p);
     }
-    Query erase(w.db,"DELETE FROM attempts WHERE x=? AND y=? AND z>=? AND z<? AND d=? "
-                   "AND (? & (1 << (z-?))) != 0");
-    bool has_attempts=Query(w.db,"SELECT 1 FROM attempts LIMIT 1").row();
-    for (const auto& [p,m]:old) {
-        auto now=extractFaces(w,p);
-        int diff=0;
-        for (int d=0;d<6;++d) {
-            diff+=__builtin_popcount(now[d])-__builtin_popcount(m[d]);
-            uint16_t removed=m[d] & ~now[d];
-            if (has_attempts && removed) eraseAttempts(erase,p,d,removed);
+    for (const auto &[g, s] : delta) {
+        w.column(g).set(local(g[axis_z]), s);
+        w.page(blockOf(g)).dirty = true;
+    }
+    // 对照新面掩码，按自由侧分组，不能仅凭总数是否变化判断失效。
+    Query erase(w.db, "DELETE FROM attempts WHERE x=? AND y=? AND z>=? AND z<? AND d=? "
+                      "AND (? & (1 << (z-?))) != 0");
+    bool has_attempts = Query(w.db, "SELECT 1 FROM attempts LIMIT 1").row();
+    for (const auto &[p, m] : old) {
+        auto now = extractFaces(w, p);
+        int diff = 0;
+        for (int d = 0; d < 6; ++d) {
+            diff += __builtin_popcount(now[d]) - __builtin_popcount(m[d]);
+            uint16_t removed = m[d] & ~now[d];
+            if (has_attempts && removed) {
+                eraseAttempts(erase, p, d, removed);
+            }
+            if (retired && removed) {
+                recordRemoval(*retired, p, d, removed);
+            }
         }
         if (diff) {
-            Page& owner=w.page(blockOf(p));
-            owner.faces+=diff; owner.dirty=true;
+            Page &owner = w.page(blockOf(p));
+            owner.faces += diff;
+            owner.dirty = true;
         }
     }
     return old.size();

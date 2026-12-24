@@ -22,6 +22,8 @@ add_library(boundary_core SHARED
   mapping/local_probability_map/raycast.cpp
   mapping/local_probability_map/hierarchical_raycast.cpp
   mapping/local_probability_map/simd_raycast.cpp
+  mapping/global_history_map/view_codec.cpp
+  mapping/global_history_map/view_store.cpp
   mapping/global_history_map/boundary_codec.cpp
   mapping/global_history_map/block_cache.cpp
   mapping/global_history_map/history_storage.cpp
@@ -69,7 +71,8 @@ add_executable(ray_updates_check tests/ray_updates_check.cpp)
 add_executable(refill_check tests/refill_check.cpp)
 add_executable(beam_check tests/beam_check.cpp)
 add_executable(map_view_check tests/map_view_check.cpp)
-foreach(test_name map_view_check beam_check history_check mapper_check observation_check hierarchical_check ray_updates_check refill_check)
+add_executable(view_store_check tests/view_store_check.cpp)
+foreach(test_name view_store_check map_view_check beam_check history_check mapper_check observation_check hierarchical_check ray_updates_check refill_check)
   target_include_directories(${test_name} PRIVATE mapping)
   target_link_libraries(${test_name} PRIVATE boundary_core SQLite::SQLite3)
   add_test(NAME ${test_name} COMMAND ${test_name})

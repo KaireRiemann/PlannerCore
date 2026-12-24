@@ -4,6 +4,7 @@
 struct sqlite3;
 namespace history {
 class BlockCache;
+class ViewStore;
 struct CacheStats { size_t capacity, resident, hits, misses, evictions; };
 struct Face { Index g; int dir; }; // -x,+x,-y,+y,-z,+z
 struct Candidate { Face face; int attempts; int64_t retry_at; };
@@ -25,10 +26,21 @@ public:
     std::vector<Candidate> candidates(Block b) const;
     // An attempt is not evidence that the unknown side was observed.
     bool attempted(Face f, int64_t retry_at);
-    // 已过重试时间的有效有向面。调用者在区域筛选后按块查询。
+    /** @brief 单写线程访问独立的观测持久层。
+     * @return 借用至 History 析构，不可从评估线程调用。
+     */
+    ViewStore &viewStore() {
+        return *views_;
+    }
+    /** @brief 查询已过重试时间且未休眠的几何前沿。
+     * @param block 自由侧世界块号。
+     * @param now 与 attempted 相同的调用方时间轴。
+     * @return 可尝试的面副本，几何 candidates 保持全量。
+     */
     std::vector<Candidate> ready(Block block, int64_t now) const;
 private:
     std::unique_ptr<BlockCache> cache_;
+    std::unique_ptr<ViewStore> views_;
     sqlite3* db_ = nullptr;
 };
 } // namespace history
