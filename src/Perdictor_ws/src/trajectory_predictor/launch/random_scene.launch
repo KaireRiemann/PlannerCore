@@ -5,6 +5,8 @@
     <arg name="episodes" default="12"/>
     <arg name="mode" default="adaptive"/>
     <arg name="frontend" default="mapping"/>
+    <arg name="flight" default="false"/>
+    <arg name="empty" default="false"/>
     <arg name="geometry" default="true"/>
     <arg name="fusion" default="true"/>
     <arg name="device" default="cpu"/>
@@ -50,6 +52,8 @@
         <param name="frontend" value="$(arg frontend)"/>
         <param name="geometry" value="$(arg geometry)" type="bool"/>
         <param name="fusion" value="$(arg fusion)" type="bool"/>
+        <param name="flight" value="$(arg flight)" type="bool"/>
+        <param name="empty" value="$(arg empty)" type="bool"/>
         <param name="environment" value="$(arg environment)"/>
         <param name="bag" value="$(arg bag)"/>
         <param name="seed" value="$(arg seed)" type="int"/>

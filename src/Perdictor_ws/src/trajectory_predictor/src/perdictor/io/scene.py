@@ -4,11 +4,12 @@ from typing import List
 
 import numpy as np
 import rosbag
+from perdictor.simulation.flight import FOREST_CYCLE, View
 from geometry_msgs.msg import Point
 from visualization_msgs.msg import Marker, MarkerArray
 
 from perdictor.io.ros import decode_cloud
-from perdictor.simulation.scene import ORIGIN_M, WARMUP, Obstacle
+from perdictor.simulation.scene import ORIGIN_M, WARMUP, SENSOR_STEP_S, Obstacle
 
 SHAPE_TYPES = {"box": Marker.CUBE, "sphere": Marker.SPHERE, "cylinder": Marker.CYLINDER}
 TRUTH = (.24, .67, 1., .58)
@@ -35,6 +36,40 @@ def scans(path: Path) -> List[np.ndarray]:
             if len(frames) == WARMUP:
                 return frames
     raise ValueError("Incomplete static forest cycle")
+
+
+def flight_scans(path: Path) -> List[View]:
+    """@brief 提取无旋转的 MID-360 往返飞行背景，要求每帧位姿完全同步。
+    @param path 森林仿真录包。
+    @return 预热与一个闭合周期（世界系米），坐标、航向、周期错误时抛异常。
+    """
+    frames = []
+    previous = None
+    with rosbag.Bag(str(path)) as source:
+        poses = {msg.header.stamp: msg for _, msg, _ in source.read_messages(topics=["/Odometry"])}
+        for _, cloud, _ in source.read_messages(topics=["/cloud_registered"]):
+            stamp = cloud.header.stamp
+            pose = poses[stamp]
+            if pose.header.frame_id != "world" or cloud.header.frame_id != "world":
+                raise ValueError("Expected world coordinates")
+            if previous is not None and not np.isclose((stamp - previous).to_sec(), SENSOR_STEP_S):
+                raise ValueError("Irregular scan clock")
+            previous = stamp
+
+            # 本轨迹不含姿态旋转，禁止对其他录包隐式丢弃姿态。
+            rotation = pose.pose.pose.orientation
+            if not np.allclose([rotation.x, rotation.y, rotation.z, rotation.w], [0., 0., 0., 1.]):
+                raise ValueError("Unexpected sensor rotation")
+            point = pose.pose.pose.position
+            view = View(np.array([point.x, point.y, point.z]), 0., decode_cloud(cloud))
+            if not view.isValid():
+                raise ValueError("Invalid flight view")
+            frames.append(view)
+            if len(frames) == WARMUP + FOREST_CYCLE:
+                if not np.allclose(view.origin_m, frames[WARMUP - 1].origin_m):
+                    raise ValueError("Open flight loop")
+                return frames
+    raise ValueError("Incomplete flight")
 
 
 def markers(header, objects: List[Obstacle], frame: int, responses: dict) -> MarkerArray:

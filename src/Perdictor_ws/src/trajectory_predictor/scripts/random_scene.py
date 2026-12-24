@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """同一时钟驱动两个实际 ROS 预测节点，保存完整观测、外推和真值供离线评估。"""
+from dataclasses import replace
+import math
 import gzip
 import json
 from pathlib import Path
@@ -16,7 +18,8 @@ from std_msgs.msg import Header
 from trajectory_predictor.msg import PredictionArray, Target, TargetArray
 from visualization_msgs.msg import MarkerArray
 
-from perdictor.io.scene import markers, scans
+from perdictor.io.scene import flight_scans, markers, scans
+from perdictor.simulation.flight import FOREST_CYCLE, View, airborne, beside_route
 from perdictor.simulation.rays import arena, render
 from perdictor.simulation.scene import LENGTH, ORIGIN_M, SENSOR_STEP_S, WARMUP, generate
 
@@ -58,14 +61,15 @@ class Simulation:
                             for name, topic in TOPICS.items()]
         self.settings = {name: rospy.get_param("~" + name)
                          for name in ("environment", "seed", "episodes", "mode", "device", "pace",
-                                      "frontend", "geometry", "fusion")}
+                                      "frontend", "geometry", "fusion", "flight", "empty")}
         if self.settings["frontend"] not in ("mapping", "cloud"):
             raise ValueError("Expected mapping or cloud")
         if self.settings["environment"] not in ("arena", "forest") or self.settings["episodes"] <= 0:
             raise ValueError("Invalid scene settings")
         self.background = []
         if self.settings["environment"] == "forest":
-            self.background = scans(Path(rospy.get_param("~bag")))
+            reader = flight_scans if self.settings["flight"] else scans
+            self.background = reader(Path(rospy.get_param("~bag")))
 
         # 避免节点尚未加载权重时首帧丢失。
         deadline = time.monotonic() + TIMEOUT_S
@@ -74,6 +78,20 @@ class Simulation:
             if time.monotonic() > deadline:
                 raise TimeoutError("Missing ROS scene connection")
             rospy.sleep(SENSOR_STEP_S)
+
+    def view(self, index: int) -> View:
+        """@brief 按同一采样序号选择世界系光心和对应的静态环境回波。
+        @param index 含预热的非负帧号。
+        @return 室内解析扫描或森林实录仿真扫描（米、弧度）。
+        """
+        if not self.settings["flight"]:
+            points = self.background[index % WARMUP] if self.background else arena(index)
+            return View(ORIGIN_M, 0., points)
+        if self.background:
+            offset = index if index < WARMUP else WARMUP + (index - WARMUP) % FOREST_CYCLE
+            return self.background[offset]
+        view = airborne(index)
+        return replace(view, points_m=arena(index, view.origin_m, view.yaw_rad))
 
     def exchange(self, episode: int, frame: int, objects: list) -> dict:
         """@brief 串行发送一次世界系观测，仅独立对照节点收到当前真值。
@@ -86,11 +104,12 @@ class Simulation:
         elapsed_s = (episode * (WARMUP + LENGTH) + index) * SENSOR_STEP_S
         stamp = rospy.Time.from_sec(START_S + episode * BREAK_S + elapsed_s)
         header = Header(frame_id="world", stamp=stamp)
-        background = self.background[index % WARMUP] if self.background else arena(index)
-        scan = render(background, objects, frame)
+        view = self.view(index)
+        scan = render(view.points_m, objects, frame, view.origin_m)
         pose = Odometry(header=header)
-        pose.pose.pose.position = Point(*ORIGIN_M)
-        pose.pose.pose.orientation.w = 1.
+        pose.pose.pose.position = Point(*view.origin_m)
+        pose.pose.pose.orientation.z = math.sin(view.yaw_rad / 2)
+        pose.pose.pose.orientation.w = math.cos(view.yaw_rad / 2)
         current = [Target(id=body.identity, center=Point(*body.centers_m[frame])) for body in objects]
         cloud = create_cloud_xyz32(header, scan.points_m)
         checksum = zlib.crc32(cloud.data)
@@ -110,6 +129,7 @@ class Simulation:
         if self.visual.get_num_connections():
             self.visual.publish(markers(header, objects, frame, replies))
         return dict(frame=frame, elapsed_ns=elapsed_ns, echoes=scan.counts,
+                    origin_m=view.origin_m.tolist(), yaw_rad=view.yaw_rad,
                     stamp_ns=stamp.to_nsec(), cloud_crc32=checksum,
                     **{name: record(result) for name, result in replies.items()})
 
@@ -118,6 +138,10 @@ class Simulation:
         runs = []
         for episode in range(self.settings["episodes"]):
             objects = generate(self.settings["seed"], episode)
+            if self.settings["flight"] and self.background:
+                objects = beside_route(objects)
+            if self.settings["empty"]:
+                objects = []
             truth = [dict(id=body.identity, shape=body.shape, motion=body.motion, half=body.half_m.tolist(),
                           centers=body.centers_m.tolist()) for body in objects]
             rows = []

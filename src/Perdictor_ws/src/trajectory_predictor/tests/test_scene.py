@@ -69,3 +69,22 @@ class SceneTests(unittest.TestCase):
         """@brief 室内背景每束射线必须到达且不越过最近的墙面。"""
         normalized = np.abs(arena(0) - ORIGIN_M) / ROOM_HALF_M
         np.testing.assert_allclose(normalized.max(axis=1), 1.)
+
+    def test_flight(self):
+        """@brief 移动光心改变首交，旋转后的通道与轨迹保持刚体几何。"""
+        from perdictor.simulation.flight import airborne, beside_route
+        view = airborne(1)
+        scan = arena(1, view.origin_m, view.yaw_rad)
+        ratio = np.abs(scan - ORIGIN_M) / ROOM_HALF_M
+        np.testing.assert_allclose(ratio.max(axis=1), 1.)
+        sensor = ORIGIN_M + [1., 0., 0.]
+        target = body("sphere", 2)
+        endpoint = np.array([sensor + [4., 0., 0.]])
+        hits = render(endpoint, [target], 0, sensor)
+        np.testing.assert_allclose(hits.points_m, [sensor + [1. - RADIUS_M, 0., 0.]])
+
+        original = generate(SEED, 0)
+        for before, after in zip(original, beside_route(original)):
+            self.assertTrue(after.isValid())
+            self.assertTrue((after.centers_m[:, Y] + after.half_m[Y] < 0).all())
+            np.testing.assert_allclose(np.diff(before.centers_m[:, Y]), np.diff(after.centers_m[:, X]))

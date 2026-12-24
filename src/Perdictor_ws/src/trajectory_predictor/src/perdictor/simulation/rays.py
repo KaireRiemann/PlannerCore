@@ -4,7 +4,7 @@ from typing import List
 
 import numpy as np
 
-from perdictor.simulation.scene import ORIGIN_M, Obstacle, X, Z, XYZ
+from perdictor.simulation.scene import ORIGIN_M, Obstacle, X, Z
 
 ROOM_HALF_M = np.array([7., 7., 2.])
 BEAMS = 12000
@@ -57,14 +57,15 @@ def radial(origin: np.ndarray, rays: np.ndarray, radius_m: float):
     return np.where(invalid, np.inf, start), end
 
 
-def entry(obstacle: Obstacle, frame: int, rays: np.ndarray) -> np.ndarray:
+def entry(obstacle: Obstacle, frame: int, rays: np.ndarray, sensor_m: np.ndarray) -> np.ndarray:
     """@brief 计算雷达位于目标外部时的第一交点，圆柱包含两端盖。
     @param obstacle 已验证目标。
     @param frame 动态段的采样序号。
     @param rays 从雷达到背景回波的三维位移（米）。
+    @param sensor_m 同刻世界系光心（米）。
     @return 无量纲首交参数，无有效交点时取正无穷以便最近面归约。
     """
-    origin = ORIGIN_M - obstacle.centers_m[frame]
+    origin = sensor_m - obstacle.centers_m[frame]
     half = obstacle.half_m
     if obstacle.shape == "box":
         start, end = slab(origin, rays, half)
@@ -78,36 +79,40 @@ def entry(obstacle: Obstacle, frame: int, rays: np.ndarray) -> np.ndarray:
     return np.where((start > 0) & (start <= end), start, np.inf)
 
 
-def render(background_m: np.ndarray, objects: List[Obstacle], frame: int) -> ReturnFrame:
+def render(background_m: np.ndarray, objects: List[Obstacle],
+           frame: int, sensor_m: np.ndarray = ORIGIN_M) -> ReturnFrame:
     """@brief 每束只保留背景与所有目标中最近表面，禁止叠加被遮挡的点。
     @param background_m 该时刻世界系原始回波（米）。
     @param objects 当前同时存在的目标，预热阶段为空。
     @param frame 动态段帧号，预热时不查询轨迹。
+    @param sensor_m 背景回波采样时的世界系光心（米）。
     @return 新的世界系点云及每个目标实际截获的射线数，保留零回波目标。
     """
-    rays = background_m - ORIGIN_M
+    rays = background_m - sensor_m
     fractions = np.ones(len(rays))
     owner = np.zeros(len(rays), dtype=int)
     for obstacle in objects:
-        candidate = entry(obstacle, frame, rays)
+        candidate = entry(obstacle, frame, rays, sensor_m)
         nearer = candidate < fractions
         fractions[nearer] = candidate[nearer]
         owner[nearer] = obstacle.identity
     counts = {obj.identity: int(np.count_nonzero(owner == obj.identity)) for obj in objects}
-    return ReturnFrame(ORIGIN_M + rays * fractions[:, None], counts)
+    return ReturnFrame(sensor_m + rays * fractions[:, None], counts)
 
 
-def arena(index: int) -> np.ndarray:
-    """@brief 生成固定雷达的理想全周扫描，沿黄金角逐束改变方位，仰角正弦均匀。
+def arena(index: int, sensor_m: np.ndarray = ORIGIN_M, yaw_rad: float = 0.) -> np.ndarray:
+    """@brief 生成给定视点的理想全周扫描，沿黄金角逐束改变方位，仰角正弦均匀。
     @param index 当前环境帧号，每帧改变扫描方向。
+    @param sensor_m 室内光心世界坐标（米）。
+    @param yaw_rad 绕世界竖轴的航向（弧度）。
     @return 与室内六面墙体的首交世界位置（米），无测距噪声。
     """
     samples = np.arange(BEAMS)
-    azimuth = GOLDEN_ANGLE * (samples + index * BEAMS)
+    azimuth = GOLDEN_ANGLE * (samples + index * BEAMS) + yaw_rad
     low = np.sin(np.deg2rad(MIN_ELEVATION_DEG))
     high = np.sin(np.deg2rad(MAX_ELEVATION_DEG))
     vertical = low + (high - low) * (samples + .5) / BEAMS
     planar = np.sqrt(1 - vertical ** 2)
     rays = np.column_stack((planar * np.cos(azimuth), planar * np.sin(azimuth), vertical))
-    _, end = slab(np.zeros(XYZ), rays, ROOM_HALF_M)
-    return ORIGIN_M + rays * end[:, None]
+    _, end = slab(sensor_m - ORIGIN_M, rays, ROOM_HALF_M)
+    return sensor_m + rays * end[:, None]
