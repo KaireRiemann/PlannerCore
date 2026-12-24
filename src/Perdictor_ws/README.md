@@ -1,5 +1,7 @@
 # Perdictor_ws · 轻量级三维目标轨迹预测
 
+[移动无人机检测、预测网络与双场地飞行实测](FLIGHT.md) · [飞行版 ROS 入口](src/trajectory_predictor/launch/mobile.launch) · [144 秒同帧视频](src/trajectory_predictor/results/flight/flight.mp4)
+
 [独立点云前端、跟踪对比和 144 秒视频](CLOUD_FRONTEND.md) · [固定视点部署入口](src/trajectory_predictor/launch/cloud.launch)
 
 [随机障碍物 ROS 实验、视频和逐帧结果](RANDOM_SCENES.md) · [直接启动仿真](src/trajectory_predictor/launch/random_scene.launch)
