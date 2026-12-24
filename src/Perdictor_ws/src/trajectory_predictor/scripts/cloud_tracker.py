@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """直接由已配准点云及雷达位姿发布真实观测支持的目标数组。"""
+from pathlib import Path
 from threading import Lock
 
 import message_filters
@@ -13,6 +14,8 @@ from scipy.spatial.transform import Rotation
 from trajectory_predictor.msg import Target, TargetArray
 
 from perdictor.frontend.detector import Detector
+from perdictor.frontend.recovery import Recovery, RecoveryDetector
+from perdictor.io.checkpoint import load_patch
 from perdictor.frontend.types import Settings
 from perdictor.io.ros import decode_cloud
 from perdictor.frontend.visibility import Visibility
@@ -30,7 +33,16 @@ class CloudTracker:
         if not self.frame or self.sensor_frame == self.frame:
             raise ValueError("Invalid sensor/world frame configuration")
         visibility = Visibility(**rospy.get_param("~visibility")) if rospy.get_param("~mobile", False) else None
-        self.detector = Detector(cfg, rospy.get_param("~device"), visibility)
+        device = rospy.get_param("~device")
+        if rospy.get_param("~learned", False):
+            if visibility is None:
+                raise ValueError("The temporal patch model requires a mobile depth history")
+            policy = Recovery(**rospy.get_param("~recovery"))
+            model = load_patch(Path(rospy.get_param("~patch_weights")))
+            self.detector = RecoveryDetector(cfg, visibility, policy, model, device)
+            rospy.loginfo("Temporal point classifier on %s, policy %s", device, policy)
+        else:
+            self.detector = Detector(cfg, device, visibility)
         self.lock = Lock()
         self.publisher = rospy.Publisher("~targets", TargetArray, queue_size=1)
         self.cloud = message_filters.Subscriber("~cloud", PointCloud2, queue_size=QUEUE_DEPTH)

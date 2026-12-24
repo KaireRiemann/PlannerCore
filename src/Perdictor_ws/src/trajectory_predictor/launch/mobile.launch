@@ -1,4 +1,8 @@
 <launch>
+    <arg name="learned" default="true"/>
+    <arg name="adaptive_range" default="true"/>
+    <arg name="search" default="true"/>
+    <arg name="occlusion" default="true"/>
     <arg name="device" default="cpu"/>
     <arg name="python" default="/usr/bin/python3"/>
     <arg name="frame" default="world"/>
@@ -7,6 +11,10 @@
     <arg name="odom" default="/Odometry"/>
     <arg name="mode" default="adaptive"/>
     <include file="$(find trajectory_predictor)/launch/cloud.launch">
+        <arg name="learned" value="$(arg learned)"/>
+        <arg name="adaptive_range" value="$(arg adaptive_range)"/>
+        <arg name="search" value="$(arg search)"/>
+        <arg name="occlusion" value="$(arg occlusion)"/>
         <arg name="mobile" value="true"/>
         <arg name="device" value="$(arg device)"/>
         <arg name="python" value="$(arg python)"/>

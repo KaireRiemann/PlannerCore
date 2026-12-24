@@ -1,4 +1,8 @@
 <launch>
+    <arg name="learned" default="false"/>
+    <arg name="adaptive_range" default="true"/>
+    <arg name="search" default="true"/>
+    <arg name="occlusion" default="true"/>
     <arg name="device" default="cpu"/>
     <arg name="python" default="/usr/bin/python3"/>
     <arg name="frame" default="world"/>
@@ -15,6 +19,12 @@
         <rosparam command="load" ns="config" file="$(find trajectory_predictor)/config/cloud.yaml"/>
         <param name="config/use_geometry" value="$(arg geometry)" type="bool"/>
         <param name="config/use_fusion" value="$(arg fusion)" type="bool"/>
+        <param name="learned" value="$(arg learned)" type="bool"/>
+        <param if="$(arg learned)" name="patch_weights" value="$(find trajectory_predictor)/weights/temporal_patch.pt"/>
+        <rosparam if="$(arg learned)" command="load" ns="recovery" file="$(find trajectory_predictor)/config/recovery.yaml"/>
+        <param if="$(arg learned)" name="recovery/adaptive" value="$(arg adaptive_range)" type="bool"/>
+        <param if="$(arg learned)" name="recovery/search" value="$(arg search)" type="bool"/>
+        <param if="$(arg learned)" name="recovery/occlusion" value="$(arg occlusion)" type="bool"/>
         <param name="mobile" value="$(arg mobile)" type="bool"/>
         <rosparam if="$(arg mobile)" command="load" ns="visibility" file="$(find trajectory_predictor)/config/visibility.yaml"/>
         <param if="$(arg mobile)" name="visibility/use_consistency" value="$(arg consistency)" type="bool"/>

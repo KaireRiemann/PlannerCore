@@ -63,7 +63,8 @@ class Simulation:
         self.settings = {name: rospy.get_param("~" + name)
                          for name in ("environment", "seed", "episodes", "mode", "device", "pace",
                                       "frontend", "geometry", "fusion", "flight", "empty",
-                                      "mobile", "consistency")}
+                                      "mobile", "consistency", "learned", "adaptive_range",
+                                      "search", "occlusion")}
         if self.settings["frontend"] not in ("mapping", "cloud"):
             raise ValueError("Expected mapping or cloud")
         if self.settings["environment"] not in ("arena", "forest") or self.settings["episodes"] <= 0:

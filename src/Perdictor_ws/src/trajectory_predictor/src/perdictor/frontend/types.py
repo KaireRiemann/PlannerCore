@@ -64,10 +64,12 @@ class Detection:
     center_m: np.ndarray
     fitted: bool
     sphere: bool = False
+    noise_scale: float = 1.
 
     def isValid(self) -> bool:
         """@brief 验证点簇与几何估计，供单帧算法边界检查。
         @return 真实点集非空且三维中心有限时返回真。
         """
         return (len(self.points_m) > 0 and self.points_m.shape[1:] == (XYZ,)
-                and self.center_m.shape == (XYZ,) and bool(np.isfinite(self.center_m).all()))
+                and self.center_m.shape == (XYZ,) and bool(np.isfinite(self.center_m).all())
+                and np.isfinite(self.noise_scale) and self.noise_scale >= 1.)

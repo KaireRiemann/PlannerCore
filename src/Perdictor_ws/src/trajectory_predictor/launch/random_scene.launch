@@ -1,4 +1,8 @@
 <launch>
+    <arg name="learned" default="false"/>
+    <arg name="adaptive_range" default="true"/>
+    <arg name="search" default="true"/>
+    <arg name="occlusion" default="true"/>
     <arg name="environment" default="arena"/>
     <arg name="bag" default="$(find boundary_mapping)/../../runs/forest/lidar3/forest.bag"/>
     <arg name="seed" default="2301"/>
@@ -18,6 +22,10 @@
     <arg name="report" default="$(eval '/tmp/' + ('cloud_' if arg('frontend') == 'cloud' else '') + arg('environment') + '_' + arg('mode') + '.json.gz')"/>
 
     <include if="$(eval arg('frontend') == 'cloud')" file="$(find trajectory_predictor)/launch/cloud.launch">
+        <arg name="learned" value="$(arg learned)"/>
+        <arg name="adaptive_range" value="$(arg adaptive_range)"/>
+        <arg name="search" value="$(arg search)"/>
+        <arg name="occlusion" value="$(arg occlusion)"/>
         <arg name="cloud" value="/scene/cloud"/>
         <arg name="odom" value="/scene/odom"/>
         <arg name="device" value="$(arg device)"/>
@@ -53,6 +61,10 @@
     <node if="$(arg rviz)" pkg="rviz" name="random_view" type="rviz"
           args="-d $(find trajectory_predictor)/config/random.rviz"/>
     <node pkg="trajectory_predictor" type="random_scene.py" name="scene" required="true" output="screen">
+        <param name="learned" value="$(arg learned)" type="bool"/>
+        <param name="adaptive_range" value="$(arg adaptive_range)" type="bool"/>
+        <param name="search" value="$(arg search)" type="bool"/>
+        <param name="occlusion" value="$(arg occlusion)" type="bool"/>
         <param name="frontend" value="$(arg frontend)"/>
         <param name="mobile" value="$(arg mobile)" type="bool"/>
         <param name="consistency" value="$(arg consistency)" type="bool"/>

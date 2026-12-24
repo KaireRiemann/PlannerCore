@@ -52,11 +52,11 @@ class Surface:
         return points[~self.reference[keys]].cpu().numpy().astype(np.float64)
 
 
-def clusters(points_m: np.ndarray, cfg: Settings) -> list:
+def cluster_indices(points_m: np.ndarray, cfg: Settings) -> list:
     """@brief 先将端点压缩到细格再建邻接图，垂直稀疏时适度压缩高度。
     @param points_m 本帧前景点，世界系米。
     @param cfg 有效配置。
-    @return 有限尺度簇的原始点列表，保留弱回波供二次关联。
+    @return 有限尺度簇在原始点集中的索引，保留强弱证据的逐点对应。
     """
     if not len(points_m):
         return []
@@ -72,5 +72,14 @@ def clusters(points_m: np.ndarray, cfg: Settings) -> list:
 
     # 拒绝大面积新表面，聚类降采样不影响几何拟合的实际点数和位置。
     limits = np.array([cfg.max_width_m, cfg.max_width_m, cfg.max_height_m])
-    groups = np.split(points_m[order], boundaries)
-    return [group for group in groups if (np.ptp(group, axis=0) <= limits).all()]
+    groups = np.split(order, boundaries)
+    return [group for group in groups if (np.ptp(points_m[group], axis=0) <= limits).all()]
+
+
+def clusters(points_m: np.ndarray, cfg: Settings) -> list:
+    """@brief 将几何聚类结果还原为世界系原始回波。
+    @param points_m 当前帧前景（米）。
+    @param cfg 已校验的联通尺度。
+    @return 每个有效簇的坐标副本，含弱簇。
+    """
+    return [points_m[group] for group in cluster_indices(points_m, cfg)]

@@ -1,0 +1,23 @@
+# 训练期可用的最小历史帧数，冷启动先积累有效扫描。
+warmup_frames: 10
+# 非曲面稀疏观测的测量噪声倍率从 3 线性降至 1。
+sparse_noise_scale: 3.0
+dense_points: 60
+far_score: 0.55
+age_penalty_m_s: 0.45
+# 高分回波起跟。弱分数只在现有轨迹预测邻域内补点。
+foreground_score: 0.65
+local_score: 0.30
+reference_m: 3.0
+min_birth: 3
+# 仅对已有一致观测且前方遮挡充分的目标延长保号。
+occluded_s: 3.0
+blocked_share: 0.5
+velocity_decay_s: 0.55
+# 搜索半径和关联门限随缺测时长扩张，稀疏观测限定续跟期限。
+growth_m_s: 0.45
+drift_m_s: 2.0
+travel_weight: 0.3
+sparse_limit_m: 0.6
+max_weak_s: 0.4
+max_search_m: 0.95

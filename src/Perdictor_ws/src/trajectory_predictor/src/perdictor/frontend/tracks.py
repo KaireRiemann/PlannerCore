@@ -25,7 +25,7 @@ class Filter:
         self.coherent = False
         self.state = np.concatenate([item.center_m, np.zeros(XYZ)])
         self.cov = np.eye(STATE_SIZE)
-        self.cov[POSITION, POSITION] *= cfg.center_std_m ** 2
+        self.cov[POSITION, POSITION] *= (cfg.center_std_m * item.noise_scale) ** 2
         self.cov[VELOCITY, VELOCITY] *= INITIAL_VELOCITY_STD_M_S ** 2
         self.stamp_ns = stamp_ns
         self.history = deque(maxlen=cfg.history_frames - 1)
@@ -91,7 +91,7 @@ class Filter:
         predicted = transition @ self.cov @ transition.T + process
 
         # 仅位置可观测。Joseph 形式减少连续多次更新的数值不对称。
-        uncertainty = max(1., cfg.birth_points / len(item.points_m))
+        uncertainty = max(item.noise_scale, cfg.birth_points / len(item.points_m))
         noise = np.eye(XYZ) * (uncertainty * cfg.center_std_m) ** 2
         if not item.sphere:
             noise[Z, Z] = (uncertainty * cfg.vertical_std_m) ** 2
@@ -142,6 +142,15 @@ class Tracks:
         costs = np.linalg.norm(projected[:, None, :] - positions[None, :, :], axis=-1)
         distance = np.linalg.norm(old[:, None, :] - positions[None, :, :], axis=-1)
         valid = (distance <= allowance[:, None]) & (costs <= allowance[:, None])
+        return self.solve(ids, costs, valid)
+
+    def solve(self, ids: list, costs: np.ndarray, valid: np.ndarray) -> dict:
+        """@brief 优先最大化可行关联数，同数时最小化代价，矩阵两维须非空。
+        @param ids 按行排列的已有轨迹编号。
+        @param costs 行轨迹列观测，非负距离代价（米）。
+        @param valid 同形可达掩码。
+        @return 观测列号到轨迹 ID 的一对一映射。
+        """
         penalty = (min(costs.shape) + 1) * (costs.max() + self.cfg.cell_m)
         rows, cols = linear_sum_assignment(np.where(valid, costs, penalty))
         return {col: ids[row] for row, col in zip(rows, cols) if valid[row, col]}
@@ -156,6 +165,15 @@ class Tracks:
                        if (stamp_ns - track.stamp_ns) / NS_PER_S <= self.cfg.max_gap_s}
         strong = [item for item in items if len(item.points_m) >= self.cfg.birth_points]
         weak = [item for item in items if len(item.points_m) < self.cfg.birth_points]
+        return self.assign(stamp_ns, strong, weak)
+
+    def assign(self, stamp_ns: int, strong: List[Detection], weak: List[Detection]) -> Positions:
+        """@brief 对完成生存期和证据分级的候选执行两轮互斥分配。
+        @param stamp_ns 本次采样时刻（纳秒），调用方已剔除过期轨迹。
+        @param strong 允许初始化新轨迹的观测。
+        @param weak 仅能更新已有轨迹的观测。
+        @return 同一时刻有实测支撑的轨迹中心副本，单位米。
+        """
         primary = self.associate(list(self.active), strong, stamp_ns)
         remaining = sorted(set(self.active) - set(primary.values()))
         secondary = self.associate(remaining, weak, stamp_ns)
