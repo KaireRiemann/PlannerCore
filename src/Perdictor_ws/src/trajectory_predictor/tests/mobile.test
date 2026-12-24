@@ -1,0 +1,11 @@
+<launch>
+    <arg name="python" default="/usr/bin/python3"/>
+    <arg name="device" default="cpu"/>
+    <include file="$(find trajectory_predictor)/launch/mobile.launch">
+        <arg name="sensor_frame" value="lidar"/>
+        <arg name="cloud" value="/test/local"/>
+        <arg name="python" value="$(arg python)"/>
+        <arg name="device" value="$(arg device)"/>
+    </include>
+    <test pkg="trajectory_predictor" test-name="predictor_mobile" type="mobile_check.py" time-limit="60"/>
+</launch>

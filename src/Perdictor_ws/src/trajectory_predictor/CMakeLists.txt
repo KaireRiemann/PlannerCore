@@ -12,6 +12,7 @@ if(CATKIN_ENABLE_TESTING)
     find_package(rostest REQUIRED)
     add_rostest(tests/mapping.test)
     add_rostest(tests/targets.test)
+    add_rostest(tests/mobile.test)
     add_test(NAME predictor_unit COMMAND ${CATKIN_ENV} ${PYTHON_EXECUTABLE}
         -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 endif()

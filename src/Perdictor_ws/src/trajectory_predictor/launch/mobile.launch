@@ -1,0 +1,26 @@
+<launch>
+    <arg name="device" default="cpu"/>
+    <arg name="python" default="/usr/bin/python3"/>
+    <arg name="frame" default="world"/>
+    <arg name="sensor_frame" default=""/>
+    <arg name="cloud" default="/cloud_registered"/>
+    <arg name="odom" default="/Odometry"/>
+    <arg name="mode" default="adaptive"/>
+    <include file="$(find trajectory_predictor)/launch/cloud.launch">
+        <arg name="mobile" value="true"/>
+        <arg name="device" value="$(arg device)"/>
+        <arg name="python" value="$(arg python)"/>
+        <arg name="frame" value="$(arg frame)"/>
+        <arg name="sensor_frame" value="$(arg sensor_frame)"/>
+        <arg name="cloud" value="$(arg cloud)"/>
+        <arg name="odom" value="$(arg odom)"/>
+    </include>
+    <include file="$(find trajectory_predictor)/launch/predictor.launch">
+        <arg name="input" value="targets"/>
+        <arg name="targets" value="/cloud_tracker/targets"/>
+        <arg name="frame" value="$(arg frame)"/>
+        <arg name="mode" value="$(arg mode)"/>
+        <arg name="device" value="$(arg device)"/>
+        <arg name="python" value="$(arg python)"/>
+    </include>
+</launch>

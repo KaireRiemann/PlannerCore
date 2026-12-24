@@ -2,6 +2,7 @@
     <arg name="device" default="cpu"/>
     <arg name="python" default="/usr/bin/python3"/>
     <arg name="frame" default="world"/>
+    <arg name="sensor_frame" default=""/>
     <arg name="cloud" default="/cloud_registered"/>
     <arg name="odom" default="/Odometry"/>
     <arg name="targets" default="/cloud_tracker/targets"/>
@@ -19,6 +20,7 @@
         <param if="$(arg mobile)" name="visibility/use_consistency" value="$(arg consistency)" type="bool"/>
         <param name="device" value="$(arg device)"/>
         <param name="frame" value="$(arg frame)"/>
+        <param name="sensor_frame" value="$(arg sensor_frame)" type="str"/>
         <remap from="~cloud" to="$(arg cloud)"/>
         <remap from="~odom" to="$(arg odom)"/>
         <remap from="~targets" to="$(arg targets)"/>
