@@ -18,6 +18,7 @@ from std_msgs.msg import Header
 from trajectory_predictor.msg import PredictionArray, Target, TargetArray
 from visualization_msgs.msg import MarkerArray
 
+from perdictor.io.readiness import tracker_linked
 from perdictor.io.scene import flight_scans, markers, scans
 from perdictor.simulation.flight import FOREST_CYCLE, View, airborne, beside_route
 from perdictor.simulation.rays import arena, render
@@ -75,7 +76,8 @@ class Simulation:
         # 避免节点尚未加载权重时首帧丢失。
         deadline = time.monotonic() + TIMEOUT_S
         links = [self.cloud, self.odom, self.truth, *self.subscribers]
-        while not all(link.get_num_connections() for link in links):
+        check_tracker = self.settings["frontend"] == "cloud"
+        while not all(link.get_num_connections() for link in links) or (check_tracker and not tracker_linked()):
             if time.monotonic() > deadline:
                 raise TimeoutError("Missing ROS scene connection")
             rospy.sleep(SENSOR_STEP_S)

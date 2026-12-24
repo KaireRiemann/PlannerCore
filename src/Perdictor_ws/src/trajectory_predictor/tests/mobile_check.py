@@ -15,6 +15,7 @@ from sensor_msgs.point_cloud2 import create_cloud_xyz32
 from std_msgs.msg import Header
 from trajectory_predictor.msg import PredictionArray
 
+from perdictor.io.readiness import tracker_linked
 from perdictor.simulation.flight import airborne
 from perdictor.simulation.rays import arena, render
 from perdictor.simulation.scene import SENSOR_STEP_S, WARMUP, generate
@@ -33,7 +34,7 @@ class Mobile(unittest.TestCase):
         pose = rospy.Publisher("/Odometry", Odometry, queue_size=1)
         cloud = rospy.Publisher("/test/local", PointCloud2, queue_size=1)
         deadline = time.monotonic() + TIMEOUT_S
-        while not all(link.get_num_connections() for link in (output, pose, cloud)):
+        while not all(link.get_num_connections() for link in (output, pose, cloud)) or not tracker_linked():
             self.assertLess(time.monotonic(), deadline)
             rospy.sleep(SENSOR_STEP_S)
 
