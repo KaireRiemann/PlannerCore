@@ -61,14 +61,20 @@ AngularIndex scan(double y_m, std::optional<double> depth_m = {}, unsigned mask 
 }
 
 /** @brief 对目标面执行一次评估。
- * @param[in,out] evaluator 跨批次视点记忆。
+ * @param evaluator 只读测量与聚合策略。
+ * @param[in,out] track 该面独立的跨帧记忆。
  * @param after 观测后快照。
  * @param rays 同批次的方向索引。
  * @return 指定面的任务状态，面缺失时失败。
  */
-Rating rate(Evaluator &evaluator, const Snapshot &after, const AngularIndex &rays) {
-    for (auto result : evaluator.evaluate(corridor(), after, rays)) {
+Rating rate(const Evaluator &evaluator, Track &track, const Snapshot &after, const AngularIndex &rays) {
+    for (auto result : evaluator.measure(corridor(), after, rays)) {
         if (result.face.cell == target.cell && result.face.direction == target.direction) {
+            if (result.status == Status::Active) {
+                evaluator.accumulate(result, track,
+                                     Surface{target.cell, target.direction, width_m}.center(),
+                                     rays.origin());
+            }
             require(result.isValid(), "invalid rating");
             return result;
         }
@@ -125,23 +131,24 @@ int main() {
     checkMixedPaths();
     const auto clear = corridor();
     Evaluator evaluator({});
+    Track track;
     for (int frame = 0; frame < 20; ++frame) {
-        require(rate(evaluator, clear, scan(0)).views == 1, "duplicate view");
+        require(rate(evaluator, track, clear, scan(0)).views == 1, "duplicate view");
     }
-    require(rate(evaluator, clear, scan(1.5)).status == Status::Active, "premature sleep");
-    require(rate(evaluator, clear, scan(-1.5)).status == Status::Dormant, "no sleep");
-    require(rate(evaluator, corridor(0, true), scan(0)).status != Status::Dormant, "weak hit");
-    require(rate(evaluator, clear, scan(0, 1.)).status == Status::ChangeView, "occlusion");
-    require(rate(evaluator, clear, scan(0, 4.)).views == 0, "true range");
+    require(rate(evaluator, track, clear, scan(1.5)).status == Status::Active, "premature sleep");
+    require(rate(evaluator, track, clear, scan(-1.5)).status == Status::Dormant, "no sleep");
+    require(rate(evaluator, track, corridor(0, true), scan(0)).status != Status::Dormant, "weak hit");
+    require(rate(evaluator, track, clear, scan(0, 1.)).status == Status::ChangeView, "occlusion");
+    require(rate(evaluator, track, clear, scan(0, 4.)).views == 0, "true range");
     for (double lateral : {0., 1.5, -1.5}) {
-        require(rate(evaluator, clear, scan(lateral, {}, 1)).views == 0, "grazing");
+        require(rate(evaluator, track, clear, scan(lateral, {}, 1)).views == 0, "grazing");
     }
     // 任务边界限制只影响候选，历史与几何仍保留。
     Policy policy;
     policy.domain = Box{{-16, -12, 0}, {0, 13, 1}};
     Evaluator bounded(policy);
-    require(rate(bounded, clear, scan(0)).status == Status::Outside, "outside task");
-    const auto progress = rate(evaluator, corridor(2), scan(0, 4.));
+    require(rate(bounded, track, clear, scan(0)).status == Status::Outside, "outside task");
+    const auto progress = rate(evaluator, track, corridor(2), scan(0, 4.));
     require(progress.status == Status::Resolved && progress.gain == 0.5, "gain");
     std::cout << "beam geometry, viewpoint diversity, coverage, gain and wake passed\n";
     return 0;

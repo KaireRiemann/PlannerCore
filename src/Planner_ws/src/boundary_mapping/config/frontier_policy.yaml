@@ -6,6 +6,8 @@ view_coverage: 1.0
 multi_coverage: 0.75
 max_low_gain: 0.05
 gain_depth_cells: 4
+# 仅限制常驻观测面数量，未驻留的页按需从同一个历史库读取。
+frontier_cache_faces: 32768
 # 可选任务范围，粗层世界栅格半开区间
 # task_min_cell: [-80, -80, 0]
 # task_max_cell: [80, 80, 32]

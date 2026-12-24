@@ -11,6 +11,7 @@ if(MAPPING_ROS)
   catkin_package(INCLUDE_DIRS include LIBRARIES boundary_ros boundary_core DEPENDS EIGEN3)
 endif()
 add_library(boundary_core SHARED
+  mapping/map_manager/frontier_session.cpp
   mapping/map_manager/map_view.cpp
   mapping/geometry/collision.cpp
   mapping/corridor/box_corridor.cpp
@@ -72,7 +73,8 @@ add_executable(refill_check tests/refill_check.cpp)
 add_executable(beam_check tests/beam_check.cpp)
 add_executable(map_view_check tests/map_view_check.cpp)
 add_executable(view_store_check tests/view_store_check.cpp)
-foreach(test_name view_store_check map_view_check beam_check history_check mapper_check observation_check hierarchical_check ray_updates_check refill_check)
+add_executable(frontier_session_check tests/frontier_session_check.cpp)
+foreach(test_name frontier_session_check view_store_check map_view_check beam_check history_check mapper_check observation_check hierarchical_check ray_updates_check refill_check)
   target_include_directories(${test_name} PRIVATE mapping)
   target_link_libraries(${test_name} PRIVATE boundary_core SQLite::SQLite3)
   add_test(NAME ${test_name} COMMAND ${test_name})

@@ -5,7 +5,6 @@ namespace mapping::beams {
 namespace {
 constexpr int X = 0, Y = 1, Z = 2;
 constexpr int directions = 6;
-constexpr unsigned max_views = 8;
 
 /** @brief 将 Eigen 世界坐标转换为现有 DDA 的点类型。
  * @param value 三维米制量或单位方向。
@@ -103,12 +102,12 @@ bool Snapshot::obstructed(const Vec &origin_m, const Vec &unit, double distance_
 bool Policy::isValid() const {
     return blind_m >= 0 && range_m > blind_m && std::isfinite(range_m) && angle_deg > 0 &&
            angle_deg < 180 && baseline_m > 0 && std::isfinite(baseline_m) && required_views >= 2 &&
-           required_views <= max_views && per_view_coverage > 0 && per_view_coverage <= 1 &&
+           required_views <= view_slots && per_view_coverage > 0 && per_view_coverage <= 1 &&
            min_coverage > 0 && min_coverage <= 1 && max_gain >= 0 && max_gain < 1 && depth_cells > 0 &&
            depth_cells <= N && capacity > 0 && (!domain || valid(*domain));
 }
 bool Rating::isValid() const {
-    return face.direction >= 0 && face.direction < directions && views <= max_views &&
+    return face.direction >= 0 && face.direction < directions && views <= view_slots &&
            multi_coverage >= 0 && multi_coverage <= 1 && gain >= 0 && gain <= 1 && evidence.isValid();
 }
 Evaluator::Evaluator(Policy policy) : policy_(policy) {
@@ -117,57 +116,60 @@ Evaluator::Evaluator(Policy policy) : policy_(policy) {
     }
 }
 
-void Evaluator::accumulate(Rating &rating, const Vec &center_m, const Vec &origin_m) {
+bool Evaluator::addView(Track &track, unsigned mask, const Vec &center_m, const Vec &origin_m) const {
+    const Vec direction = (center_m - origin_m).normalized();
+    const double limit = std::cos(policy_.angle_deg * radians);
+
+    // 近似相同视点只合并掩码。重复照射不触发写盘。
+    bool independent = true;
+    for (auto &view : track.views) {
+        const Vec baseline = origin_m - view.origin_m;
+        const double transverse = baseline.cross(direction).norm();
+        const double alignment = (center_m - view.origin_m).normalized().dot(direction);
+        if (alignment > limit || transverse < policy_.baseline_m) {
+            independent = false;
+        }
+        if (baseline.norm() < policy_.baseline_m / 2 && alignment > limit) {
+            const unsigned previous = view.mask;
+            view.mask |= mask;
+            return previous != view.mask;
+        }
+    }
+    if (!independent) {
+        return false;
+    }
+    if (track.views.size() < view_slots) {
+        track.views.push_back({origin_m, mask});
+        return true;
+    }
+
+    // 满槽时只用更完整的独立观测替换，不能拼接两处视点的掩码。
+    auto weakest = std::min_element(
+        track.views.begin(), track.views.end(), [](const View &left, const View &right) {
+            return __builtin_popcount(left.mask) < __builtin_popcount(right.mask);
+        });
+    if (__builtin_popcount(weakest->mask) >= __builtin_popcount(mask)) {
+        return false;
+    }
+    *weakest = {origin_m, mask};
+    return true;
+}
+
+bool Evaluator::accumulate(Rating &rating, Track &track, const Vec &center_m,
+                           const Vec &origin_m) const {
+    // 真实进展与风险撤销休眠。空证据不会重置已从磁盘恢复的记录。
     const auto &observation = rating.evidence;
-    // 有效距离、新增空间、遮挡或拒绝样本阻止低收益累计，真实证据优先唤醒。
     if (observation.echo_mask || observation.blocked_mask || observation.rejected_mask ||
         rating.gain > policy_.max_gain) {
-        memory_.erase(rating.face);
+        const bool existed = !track.views.empty();
+        track = {};
         if (observation.blocked_mask || observation.rejected_mask) {
             rating.status = Status::ChangeView;
         }
-        return;
+        return existed;
     }
-
-    auto iter = memory_.find(rating.face);
-    if (iter == memory_.end()) {
-        if (!observation.empty_mask || memory_.size() >= policy_.capacity) {
-            return;
-        }
-        iter = memory_.try_emplace(rating.face).first;
-    }
-    auto &track = iter->second;
-    if (observation.empty_mask) {
-        track.last_seen = step_;
-        const Vec direction = (center_m - origin_m).normalized();
-        const double limit = std::cos(policy_.angle_deg * radians);
-        // 近似相同视点合并。视角或基线不足的其他视点不能独立计票。
-        bool independent = true;
-        for (auto &view : track.views) {
-            const Vec baseline = origin_m - view.origin_m;
-            const double transverse = baseline.cross(direction).norm();
-            const double alignment = (center_m - view.origin_m).normalized().dot(direction);
-            if (alignment > limit || transverse < policy_.baseline_m) {
-                independent = false;
-            }
-            if (baseline.norm() < policy_.baseline_m / 2 && alignment > limit) {
-                view.mask |= observation.empty_mask;
-                break;
-            }
-        }
-        // 视点槽满时仅以更完整的视点替换最稀疏记录，整槽覆盖以免继承旧位。
-        if (independent && track.views.size() < max_views) {
-            track.views.push_back({origin_m, observation.empty_mask});
-        } else if (independent) {
-            auto weakest = std::min_element(
-                track.views.begin(), track.views.end(), [](const View &left, const View &right) {
-                    return __builtin_popcount(left.mask) < __builtin_popcount(right.mask);
-                });
-            if (__builtin_popcount(weakest->mask) < __builtin_popcount(observation.empty_mask)) {
-                *weakest = {origin_m, observation.empty_mask};
-            }
-        }
-    }
+    const bool updated =
+        observation.empty_mask && addView(track, observation.empty_mask, center_m, origin_m);
 
     // 每个子面独立计数，禁止不同视点各扫一角后误判整面已充分尝试。
     std::array<unsigned, subfaces> support{};
@@ -187,14 +189,16 @@ void Evaluator::accumulate(Rating &rating, const Vec &center_m, const Vec &origi
     if (dormant) {
         rating.status = Status::Dormant;
     }
+    const bool changed = updated || dormant != track.dormant;
+    track.dormant = dormant;
+    return changed;
 }
 
-std::vector<Rating> Evaluator::evaluate(const Snapshot &before, const Snapshot &after,
-                                        const AngularIndex &scan) {
+std::vector<Rating> Evaluator::measure(const Snapshot &before, const Snapshot &after,
+                                       const AngularIndex &scan) const {
     if (before.resolution() != after.resolution()) {
         throw std::invalid_argument("grid changed");
     }
-    ++step_;
     std::vector<Rating> results;
     results.reserve(after.faces().size());
     const auto blocked = [&](const Vec &origin, const Vec &direction, double distance) {
@@ -227,7 +231,6 @@ std::vector<Rating> Evaluator::evaluate(const Snapshot &before, const Snapshot &
         }
         if (*current != State::Free || *neighbor != State::Unknown) {
             rating.status = Status::Resolved;
-            memory_.erase(face);
         } else if (policy_.domain &&
                    (!inside(*policy_.domain, face.cell) || !inside(*policy_.domain, face.target()))) {
             rating.status = Status::Outside;
@@ -237,12 +240,11 @@ std::vector<Rating> Evaluator::evaluate(const Snapshot &before, const Snapshot &
             if (after.hasRisk(face)) {
                 rating.evidence.rejected_mask = full_mask;
             }
-            accumulate(rating, surface.center(), scan.origin());
         }
         results.push_back(rating);
     }
 
-    // 新面默认活跃，暂不继承相邻旧面的观测覆盖。
+    // 新生成面不继承相邻面的记录。滑入旧面也要先检查本次遮挡和命中。
     for (const auto &face : after.faces()) {
         if (std::binary_search(before.faces().begin(), before.faces().end(), face)) {
             continue;
@@ -252,24 +254,14 @@ std::vector<Rating> Evaluator::evaluate(const Snapshot &before, const Snapshot &
         if (policy_.domain &&
             (!inside(*policy_.domain, face.cell) || !inside(*policy_.domain, face.target()))) {
             fresh.status = Status::Outside;
-        }
-        results.push_back(fresh);
-    }
-    // 缓存满时优先淘汰最久未出现的四分之一。淘汰只会恢复候选。
-    if (memory_.size() >= policy_.capacity) {
-        std::vector<uint64_t> ages;
-        for (const auto &entry : memory_) {
-            ages.push_back(entry.second.last_seen);
-        }
-        const auto pivot = ages.begin() + ages.size() / 4;
-        std::nth_element(ages.begin(), pivot, ages.end());
-        for (auto iter = memory_.begin(); iter != memory_.end();) {
-            if (iter->second.last_seen <= *pivot && iter->second.last_seen != step_) {
-                iter = memory_.erase(iter);
-            } else {
-                ++iter;
+        } else if (!before.at(face.cell) || !before.at(face.target())) {
+            const Surface surface{face.cell, face.direction, after.resolution()};
+            fresh.evidence = scan.query(surface, policy_.blind_m, policy_.range_m, blocked);
+            if (after.hasRisk(face)) {
+                fresh.evidence.rejected_mask = full_mask;
             }
         }
+        results.push_back(fresh);
     }
     return results;
 }

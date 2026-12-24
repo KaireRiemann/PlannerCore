@@ -373,7 +373,7 @@ public:
         map_id_ = id;
         map = std::make_unique<Mapper>(cfg, path, id + "/" + frame);
         if (priv.param("beam_observation", false)) {
-            monitor = std::make_unique<BeamMonitor>(priv, cfg, extrinsic);
+            monitor = std::make_unique<BeamMonitor>(priv, cfg, extrinsic, map->viewStore());
         }
         sync.registerCallback(
             boost::bind(&Impl::update, this, boost::placeholders::_1, boost::placeholders::_2));

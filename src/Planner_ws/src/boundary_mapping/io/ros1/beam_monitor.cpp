@@ -1,5 +1,5 @@
 #include "beam_monitor.hpp"
-#include "frontier_manager/evaluation/assessment.hpp"
+#include "map_manager/frontier_session.hpp"
 #include <livox_ros_driver2/BeamFrame.h>
 #include <sensor_msgs/point_cloud2_iterator.h>
 #include <condition_variable>
@@ -18,6 +18,7 @@ constexpr size_t max_samples = 400000;
 struct Version {
     std_msgs::Header header;
     Pose pose;
+    uint64_t revision = 0;
     Box window{};
     std::vector<Span> known;
     std::vector<Index> risks;
@@ -46,6 +47,11 @@ Policy readPolicy(ros::NodeHandle &priv, const Config &config) {
     priv.param("multi_coverage", policy.min_coverage, policy.min_coverage);
     priv.param("max_low_gain", policy.max_gain, policy.max_gain);
     priv.param("gain_depth_cells", policy.depth_cells, policy.depth_cells);
+    const int budget = priv.param("frontier_cache_faces", int(policy.capacity));
+    if (budget <= 0) {
+        throw std::invalid_argument("frontier_cache_faces must be positive");
+    }
+    policy.capacity = size_t(budget);
     std::vector<int> lower, upper;
     if (priv.hasParam("task_min_cell") || priv.hasParam("task_max_cell")) {
         constexpr size_t axes = 3;
@@ -174,7 +180,9 @@ void publishRatings(ros::Publisher &publisher, const std_msgs::Header &header,
 struct BeamMonitor::Worker {
     Eigen::Isometry3d mount = Eigen::Isometry3d::Identity();
     double resolution;
-    Evaluator evaluator;
+    const Evaluator evaluator;
+    FrontierSession session;
+    ros::WallTimer completion_timer;
     bool allow_host_time;
     std::string frame_id;
     std::optional<uint32_t> sensor;
@@ -186,12 +194,32 @@ struct BeamMonitor::Worker {
     std::deque<Version> versions;
     std::deque<Frame::ConstPtr> pending;
     std::thread worker;
-    // 下列对象只在工作线程中访问。
+    // 位姿与待匹配采样仅工作线程访问。已完成批次经互斥队列交给建图线程。
     std::deque<Pose> poses;
     std::deque<Frame::ConstPtr> frames;
+    struct Completed {
+        std_msgs::Header header;
+        uint64_t revision = 0;
+        Vec origin_m = Vec::Zero();
+        std::vector<Rating> rows;
+        /** @brief 验证完成队列中的批次身份和世界系原点。
+         * @return 具有有效采样时间与原点时为真，允许没有几何面。
+         */
+        bool isValid() const {
+            return !header.stamp.isZero() && !header.frame_id.empty() && origin_m.allFinite();
+        }
+    };
+    std::deque<Completed> finished;
     struct Scene {
         std_msgs::Header header;
         Snapshot map;
+        uint64_t revision = 0;
+        /** @brief 检查几何采样时刻和分辨率。
+         * @return 可用于时间匹配时为真。
+         */
+        bool isValid() const {
+            return !header.stamp.isZero() && map.resolution() > 0;
+        }
     };
     std::deque<Scene> scenes;
     uint64_t last_ns = 0;
@@ -200,9 +228,12 @@ struct BeamMonitor::Worker {
      * @param priv 私有句柄。
      * @param config 当前地图设置。
      * @param translation_m 雷达在机体系的位置（米）。
+     * @param store 建图线程的观测存储，借用至工作线程退出后。
+     * @param policy 已校验的多视点策略。
      */
-    Worker(ros::NodeHandle &priv, const Config &config, Point translation_m)
-        : resolution(config.resolution), evaluator(readPolicy(priv, config)),
+    Worker(ros::NodeHandle &priv, const Config &config, Point translation_m, ViewStore &store,
+           const Policy &policy)
+        : resolution(config.resolution), evaluator(policy), session(store, policy, resolution),
           allow_host_time(priv.param("allow_host_beam_time", false)),
           frame_id(priv.param<std::string>("beam_frame", "livox_frame")) {
         std::vector<double> values;
@@ -224,10 +255,15 @@ struct BeamMonitor::Worker {
         report = priv.advertise<Cloud>("frontier_assessment", 1);
         subscriber = priv.subscribe<Frame>(
             "beams", queue_depth, [this](const Frame::ConstPtr &frame) { enqueue(pending, frame); });
+        // 正常飞行由每帧回调和定时器共同保证提交，悬停或停止时也不依赖新点云。
+        constexpr double completion_period_s = 0.01;
+        completion_timer = priv.createWallTimer(ros::WallDuration(completion_period_s),
+                                                [this](const ros::WallTimerEvent &) { drain(); });
         worker = std::thread([this] { run(); });
     }
-    /** @brief 停止接收，等待只读评价退出。 */
+    /** @brief 停止接收，等待只读评价退出并在建图线程提交剩余结果。 */
     ~Worker() {
+        completion_timer.stop();
         subscriber.shutdown();
         {
             std::lock_guard<std::mutex> lock(mutex);
@@ -235,7 +271,30 @@ struct BeamMonitor::Worker {
         }
         wake.notify_one();
         worker.join();
+        drain();
     }
+
+    /** @brief 仅由建图回调线程顺序提交后台测量，写入失败不发布未提交状态。 */
+    void drain() {
+        std::deque<Completed> batches;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            batches.swap(finished);
+        }
+
+        // 不持有队列锁访问 SQLite。异步晚到的过期面由会话逐面剔除。
+        for (auto &batch : batches) {
+            try {
+                session.apply(batch.rows, batch.origin_m, batch.revision);
+                publishRatings(active, batch.header, batch.rows, resolution, Status::Active);
+                publishRatings(dormant, batch.header, batch.rows, resolution, Status::Dormant);
+                publishRatings(report, batch.header, batch.rows, resolution, std::nullopt);
+            } catch (const std::exception &error) {
+                ROS_ERROR_STREAM("Frontier write failed: " << error.what());
+            }
+        }
+    }
+
     /** @brief 只在队列临界区移动消息，不等待几何计算。
      * @param[in,out] queue 主线程与工作线程共享的输入队列。
      * @param sample 交给队列的快照或消息。
@@ -256,17 +315,23 @@ struct BeamMonitor::Worker {
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 wake.wait(lock, [this] { return stop || !pending.empty() || !versions.empty(); });
-                if (stop) {
+                if (stop && versions.empty() && pending.empty()) {
                     return;
                 }
                 maps.swap(versions);
                 raw.swap(pending);
             }
+            // 先按扫描顺序更新轨迹与地图，再消费能覆盖完整时段的球坐标批次。
             try {
                 for (const auto &version : maps) {
+                    Scene scene{version.header,
+                                Snapshot(version.window, resolution, version.known, version.risks),
+                                version.revision};
+                    if (!scene.isValid()) {
+                        continue;
+                    }
                     poses.push_back(version.pose);
-                    scenes.push_back({version.header, Snapshot(version.window, resolution,
-                                                               version.known, version.risks)});
+                    scenes.push_back(std::move(scene));
                     if (scenes.size() > queue_depth) {
                         scenes.pop_front();
                         poses.pop_front();
@@ -312,6 +377,7 @@ struct BeamMonitor::Worker {
             match->stamp_ns - std::prev(match)->stamp_ns > max_pose_interval_ns) {
             return true;
         }
+        // 按每束的真实时刻变换射线，缺少插值支撑时拒绝。
         auto rays = registerScan(frame, poses, mount);
         if (!rays) {
             return true;
@@ -320,18 +386,22 @@ struct BeamMonitor::Worker {
         const auto &after = scenes[index];
         const Vec origin = match->position_m + match->rotation * mount.translation();
         const AngularIndex angular(std::move(*rays), origin);
-        const auto ratings = evaluator.evaluate(scenes[index - 1].map, after.map, angular);
+        // 后台只传递不可变来源的测量，尚未消费的结果不拥有数据库写权限。
+        Completed batch{after.header, after.revision, origin,
+                        evaluator.measure(scenes[index - 1].map, after.map, angular)};
+        if (!batch.isValid()) {
+            return true;
+        }
+        enqueue(finished, std::move(batch));
         sensor = frame.sensor_id;
         last_ns = match->stamp_ns;
-        publishRatings(active, after.header, ratings, resolution, Status::Active);
-        publishRatings(dormant, after.header, ratings, resolution, Status::Dormant);
-        publishRatings(report, after.header, ratings, resolution, std::nullopt);
         return true;
     }
 };
 
-BeamMonitor::BeamMonitor(ros::NodeHandle &priv, const Config &config, Point translation_m)
-    : worker_(std::make_unique<Worker>(priv, config, translation_m)) {
+BeamMonitor::BeamMonitor(ros::NodeHandle &priv, const Config &config, Point translation_m,
+                         ViewStore &store)
+    : worker_(std::make_unique<Worker>(priv, config, translation_m, store, readPolicy(priv, config))) {
 }
 BeamMonitor::~BeamMonitor() = default;
 void BeamMonitor::submit(const Mapper &map, const Odom &odom) {
@@ -341,7 +411,10 @@ void BeamMonitor::submit(const Mapper &map, const Odom &odom) {
     version.header = odom.header;
     version.pose = {odom.header.stamp.toNSec(), Vec(position.x, position.y, position.z),
                     Eigen::Quaterniond(orientation.w, orientation.x, orientation.y, orientation.z)};
+    // 在已提交的几何版本上清退滑出页，再合并已完成的测量。
     version.window = map.window();
+    version.revision = worker_->session.move(version.window);
+    worker_->drain();
     if (!version.isValid()) {
         return;
     }

@@ -1,7 +1,7 @@
 #pragma once
 #include "observation_manager/angular/coverage.hpp"
 #include "local_probability_map/grid_walk.hpp"
-#include <map>
+#include "global_history_map/view_codec.hpp"
 
 namespace mapping::beams {
 // 只保留局部只读快照。占据分类和本帧风险位分开，不向地图反向写入。
@@ -119,33 +119,32 @@ class Evaluator {
      * @param policy 视角、距离、面积与信息增益约束。
      */
     explicit Evaluator(Policy policy);
-    /** @brief 对前一版本冻结的前沿进行评估，只有真实历史分类变化产生收益。
-     * @param before 当前观测之前的快照。
-     * @param after 当前更新后的快照。
-     * @param scan 时间和质量已验证的本批射线。
-     * @return 当前前沿及本批消除面的独立结果，窗外换入格不记收益。
+    /** @brief 只测量本帧证据，允许后台线程并行读取，绝不访问跨帧记忆。
+     * @param before 观测前快照。
+     * @param after 同一观测后的快照。
+     * @param scan 已完成时间和外参校正的世界系射线。
+     * @return 含消失面和新入窗面的测量，待单写线程合并历史。
      */
-    std::vector<Rating> evaluate(const Snapshot &before, const Snapshot &after,
-                                 const AngularIndex &scan);
+    std::vector<Rating> measure(const Snapshot &before, const Snapshot &after,
+                                const AngularIndex &scan) const;
+    /** @brief 在单个有向面上推进视点状态，不访问存储。
+     * @param[in,out] rating 本批次测量，输出合并后的覆盖和状态。
+     * @param[in,out] track 该面此前的有效视点，清空表示撤销记录。
+     * @param center_m 世界系面中心（米）。
+     * @param origin_m 观测时世界系代表雷达位置（米）。
+     * @return 仅视点、掩码或休眠位变化时为真。
+     */
+    bool accumulate(Rating &rating, Track &track, const Vec &center_m, const Vec &origin_m) const;
 
   private:
-    struct View {
-        Vec origin_m = Vec::Zero();
-        unsigned mask = 0;
-    };
-    struct Track {
-        std::vector<View> views;
-        uint64_t last_seen = 0;
-    };
     Policy policy_;
-    std::map<Key, Track> memory_;
-    uint64_t step_ = 0;
-
-    /** @brief 累计独立视点，重复位置只合并子面掩码。
-     * @param[in,out] rating 当前有向面的风险与回波证据，写入任务状态。
-     * @param center_m 面中心（世界系米）。
-     * @param origin_m 当前代表雷达位置（世界系米）。
+    /** @brief 合并临近视点或计入有独立视差的新样本。
+     * @param[in,out] track 当前面的观测记忆。
+     * @param mask 本帧非空四位覆盖码。
+     * @param center_m 世界系面中心（米）。
+     * @param origin_m 世界系雷达位置（米）。
+     * @return 视点集合或子面位图改变时为真。
      */
-    void accumulate(Rating &rating, const Vec &center_m, const Vec &origin_m);
+    bool addView(Track &track, unsigned mask, const Vec &center_m, const Vec &origin_m) const;
 };
 } // namespace mapping::beams

@@ -31,6 +31,12 @@ public:
     State historical(Index g) const { return db.at(g); }
     std::vector<Index> frontierCells(Box box) const;
     bool attempted(Face face,int64_t retry_at) { return db.attempted(face,retry_at); }
+    /** @brief 提供观测专用写入口，不开放几何修改。
+     * @return 借用至 Mapper 析构，限建图单写线程。
+     */
+    ViewStore &viewStore() {
+        return db.viewStore();
+    }
     const History& historyMap() const { return db; }
     const Config& config() const { return cfg; }
 };
