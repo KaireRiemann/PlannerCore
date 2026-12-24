@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 
 from perdictor.core.model import HORIZON, XYZ
-from perdictor.simulation.evaluation import assess, match, summary
+from perdictor.simulation.evaluation import assess, match, summary, visible_match
 from perdictor.simulation.scene import LENGTH
 
 
@@ -39,3 +39,10 @@ class EvaluationTests(unittest.TestCase):
         self.assertNotIn("ade_m", summary([missing]))
         measured["id"] += 1
         self.assertTrue(assess(body, self.row, measured, previous, {}).switched)
+
+    def test_echo_gate(self):
+        """@brief 纯几何近邻不能令零回波目标获得匹配。"""
+        self.row["mapping"] = dict(observed=[dict(id=7, center=self.origin + .8)])
+        self.assertFalse(visible_match(self.objects, self.row))
+        self.row["echoes"]["2"] = 1
+        self.assertEqual(set(visible_match(self.objects, self.row)), {2})

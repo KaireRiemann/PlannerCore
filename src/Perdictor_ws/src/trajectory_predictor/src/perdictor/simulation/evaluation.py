@@ -56,6 +56,18 @@ def match(objects: list, frame: int, candidates: list) -> dict:
     return {objects[row]["id"]: candidates[col] for row, col in zip(rows, columns) if valid[row, col]}
 
 
+def visible_match(objects: list, row: dict) -> dict:
+    """@brief 仅在有截获回波的真值集合上做一对一分配，避免近邻树木产生伪命中。
+    @param objects 场次全部目标，世界系米。
+    @param row 反序列化的当帧记录，计数字典使用字符串键。
+    @return 有回波真值 ID 与观测之间的匹配，空集时返回空字典。
+    """
+    visible = [body for body in objects if row["echoes"][str(body["id"])] > 0]
+    if not visible:
+        return {}
+    return match(visible, row["frame"], row["mapping"]["observed"])
+
+
 def assess(body: dict, row: dict, item: Optional[dict], previous: dict, estimates: dict) -> Sample:
     """@brief 记录一次真正的检测机会，丢失时不以零误差代替。
     @param body 单个真值对象。
@@ -85,10 +97,11 @@ def assess(body: dict, row: dict, item: Optional[dict], previous: dict, estimate
     return Sample(body["shape"], body["motion"], identity, echoes, changed, False, item["count"], error_m)
 
 
-def collect(run: dict, branch: str) -> list:
+def collect(run: dict, branch: str, require_echo: bool = False) -> list:
     """@brief 分场次重置身份历史，仅评价有完整未来真值的时刻。
     @param run 同一场景的时间序列。
     @param branch oracle 按外部真值 ID，mapping 按门限匹配。
+    @param require_echo 为真时实测匹配要求该目标当帧有回波，零回波仍计入漏检分母。
     @return 所有检测机会，包含零回波和丢失。
     """
     objects = run["objects"]
@@ -107,6 +120,8 @@ def collect(run: dict, branch: str) -> list:
             assigned = {item["id"]: item for item in observed}
             if set(assigned) != {body["id"] for body in objects}:
                 raise ValueError("Incomplete reference response")
+        elif require_echo:
+            assigned = visible_match(objects, row)
         else:
             assigned = match(objects, row["frame"], observed)
         for body in objects:
@@ -142,13 +157,14 @@ def summary(samples: list) -> dict:
     return result
 
 
-def evaluate(runs: list, branch: str) -> dict:
+def evaluate(runs: list, branch: str, require_echo: bool = False) -> dict:
     """@brief 对一条预测链路做全量、分组和可用历史长度对照。
     @param runs 同环境的独立场次。
     @param branch oracle 或 mapping。
+    @param require_echo 为真时实测匹配要求该目标当帧有回波，零回波仍计入漏检分母。
     @return 总数、未分配候选数、运动和形状等分层统计。
     """
-    samples = [sample for run in runs for sample in collect(run, branch)]
+    samples = [sample for run in runs for sample in collect(run, branch, require_echo)]
     records = [row[branch] for run in runs for row in run["frames"] if 0 <= row["frame"] < EVALUATION_FRAMES]
     result = summary(samples)
     result["extra"] = sum(len(record["observed"]) for record in records) - result["matched"]

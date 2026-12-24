@@ -13,7 +13,7 @@ from scene_view import (
 )
 from perdictor.core.model import SENSOR_STEP_S
 from perdictor.io.scene import scans
-from perdictor.simulation.evaluation import match
+from perdictor.simulation.evaluation import match, visible_match
 from perdictor.simulation.rays import arena, render
 from perdictor.simulation.scene import EVALUATION_FRAMES, ORIGIN_M, WARMUP, X, Y, Z, Obstacle
 
@@ -48,18 +48,26 @@ def bodies(run: dict) -> list:
                      np.asarray(obj["centers"])) for obj in run["objects"]]
 
 
-def draw(axis, run: dict, frame: int, cloud: np.ndarray, color: str):
+def draw(axis, run: dict, frame: int, cloud: np.ndarray, color: str, flight: bool = False):
     """@brief 展示所有已发布轨迹和外推，右上角独立统计当前帧的几何匹配。
     @param[in,out] axis 复用的俯视画布。
     @param run 本侧 ROS 运行记录。
     @param frame 当前场次帧号。
     @param cloud 显示高度带中的世界系点（米）。
     @param color 该链路预测线颜色。
+    @param flight 飞行回放显示航线并要求目标有回波才能匹配。
     """
     for artist in [*axis.lines, *axis.collections, *axis.patches, *axis.texts]:
         artist.remove()
     axis.scatter(cloud[:, X], cloud[:, Y], s=2, color="#95a9bd", alpha=.55, zorder=1)
-    axis.scatter(ORIGIN_M[X], ORIGIN_M[Y], marker=">", color=INK, s=90, zorder=5)
+    row = run["frames"][frame + WARMUP]
+    if flight:
+        route = np.asarray([sample["origin_m"] for sample in run["frames"][:frame + WARMUP + 1]])
+        axis.plot(route[:, X], route[:, Y], color=RED, lw=1.8)
+        heading = (3, 0, np.degrees(row["yaw_rad"]) - 90.)
+        axis.scatter(*row["origin_m"][:Z], marker=heading, color=RED, s=150, zorder=7)
+    else:
+        axis.scatter(ORIGIN_M[X], ORIGIN_M[Y], marker=">", color=INK, s=90, zorder=5)
     solids(axis, bodies(run), frame)
 
     # 只画实际结果，未匹配的预测同样显示，避免用真值掩盖误检。
@@ -69,11 +77,14 @@ def draw(axis, run: dict, frame: int, cloud: np.ndarray, color: str):
         axis.plot(path[:, X], path[:, Y], color=color, lw=3, zorder=4)
         axis.scatter(*path[0, :Z], color=color, s=45, zorder=7)
         axis.scatter(*path[-1, :Z], edgecolor=color, facecolor="white", s=42, zorder=7)
-        axis.annotate(f"#{item['id']}", path[0, :Z], xytext=(5, 7), textcoords="offset points",
-                      weight="bold", color=color, zorder=8)
+        label = f"#{item['id']}"
+        if flight:
+            label += " " + item["method"]
+        axis.annotate(label, path[0, :Z], xytext=(5, 7), textcoords="offset points",
+                      weight="bold", color=color, zorder=8, fontsize=9, clip_on=True)
     for estimate in record["coasts"]:
         axis.scatter(*estimate["center"][:Z], color=RED, marker="X", s=80, zorder=7)
-    pairs = match(run["objects"], frame, record["observed"])
+    pairs = visible_match(run["objects"], row) if flight else match(run["objects"], frame, record["observed"])
     axis.text(.975, .955, f"当前匹配  {len(pairs)} / {len(run['objects'])}", color=color,
               transform=axis.transAxes, ha="right", va="center", weight="bold",
               bbox=dict(facecolor="white", edgecolor="none", alpha=.9))
