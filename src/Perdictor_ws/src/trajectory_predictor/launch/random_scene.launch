@@ -6,6 +6,8 @@
     <arg name="mode" default="adaptive"/>
     <arg name="frontend" default="mapping"/>
     <arg name="flight" default="false"/>
+    <arg name="mobile" default="$(arg flight)"/>
+    <arg name="consistency" default="true"/>
     <arg name="empty" default="false"/>
     <arg name="geometry" default="true"/>
     <arg name="fusion" default="true"/>
@@ -20,6 +22,8 @@
         <arg name="odom" value="/scene/odom"/>
         <arg name="device" value="$(arg device)"/>
         <arg name="python" value="$(arg python)"/>
+        <arg name="mobile" value="$(arg mobile)"/>
+        <arg name="consistency" value="$(arg consistency)"/>
         <arg name="geometry" value="$(arg geometry)"/>
         <arg name="fusion" value="$(arg fusion)"/>
     </include>
@@ -50,6 +54,8 @@
           args="-d $(find trajectory_predictor)/config/random.rviz"/>
     <node pkg="trajectory_predictor" type="random_scene.py" name="scene" required="true" output="screen">
         <param name="frontend" value="$(arg frontend)"/>
+        <param name="mobile" value="$(arg mobile)" type="bool"/>
+        <param name="consistency" value="$(arg consistency)" type="bool"/>
         <param name="geometry" value="$(arg geometry)" type="bool"/>
         <param name="fusion" value="$(arg fusion)" type="bool"/>
         <param name="flight" value="$(arg flight)" type="bool"/>

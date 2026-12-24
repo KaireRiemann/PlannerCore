@@ -14,6 +14,7 @@ from trajectory_predictor.msg import Target, TargetArray
 from perdictor.frontend.detector import Detector
 from perdictor.frontend.types import Settings
 from perdictor.io.ros import decode_cloud
+from perdictor.frontend.visibility import Visibility
 
 QUEUE_DEPTH = 4
 LOG_INTERVAL_S = 2.
@@ -24,14 +25,18 @@ class CloudTracker:
         """@brief 单进程同步世界系点云及同刻雷达位置，设备或配置异常时终止启动。"""
         cfg = Settings(**rospy.get_param("~config"))
         self.frame = rospy.get_param("~frame")
-        self.detector = Detector(cfg, rospy.get_param("~device"))
+        visibility = Visibility(**rospy.get_param("~visibility")) if rospy.get_param("~mobile", False) else None
+        self.detector = Detector(cfg, rospy.get_param("~device"), visibility)
         self.lock = Lock()
         self.publisher = rospy.Publisher("~targets", TargetArray, queue_size=1)
         self.cloud = message_filters.Subscriber("~cloud", PointCloud2, queue_size=QUEUE_DEPTH)
         self.pose = message_filters.Subscriber("~odom", Odometry, queue_size=QUEUE_DEPTH)
         self.sync = message_filters.TimeSynchronizer([self.cloud, self.pose], QUEUE_DEPTH)
         self.sync.registerCallback(self.consume)
-        rospy.loginfo("Cloud tracker requires %d initial static scans in %s", cfg.background_frames, self.frame)
+        if visibility:
+            rospy.loginfo("Mobile cloud tracker in %s, depth history %d", self.frame, visibility.frames)
+        else:
+            rospy.loginfo("Cloud tracker requires %d initial static scans in %s", cfg.background_frames, self.frame)
 
     def consume(self, cloud: PointCloud2, pose: Odometry):
         """@brief 仅处理同戳世界系配对，校准和无匹配时仍发送空观测，异常帧拒绝发布。

@@ -5,6 +5,8 @@
     <arg name="cloud" default="/cloud_registered"/>
     <arg name="odom" default="/Odometry"/>
     <arg name="targets" default="/cloud_tracker/targets"/>
+    <arg name="mobile" default="false"/>
+    <arg name="consistency" default="true"/>
     <arg name="geometry" default="true"/>
     <arg name="fusion" default="true"/>
     <node pkg="trajectory_predictor" name="cloud_tracker" type="cloud_tracker.py"
@@ -12,6 +14,9 @@
         <rosparam command="load" ns="config" file="$(find trajectory_predictor)/config/cloud.yaml"/>
         <param name="config/use_geometry" value="$(arg geometry)" type="bool"/>
         <param name="config/use_fusion" value="$(arg fusion)" type="bool"/>
+        <param name="mobile" value="$(arg mobile)" type="bool"/>
+        <rosparam if="$(arg mobile)" command="load" ns="visibility" file="$(find trajectory_predictor)/config/visibility.yaml"/>
+        <param if="$(arg mobile)" name="visibility/use_consistency" value="$(arg consistency)" type="bool"/>
         <param name="device" value="$(arg device)"/>
         <param name="frame" value="$(arg frame)"/>
         <remap from="~cloud" to="$(arg cloud)"/>

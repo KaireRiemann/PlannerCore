@@ -21,6 +21,8 @@ class Filter:
         @param cfg 滤波与点云历史配置。
         """
         self.cfg = cfg
+        self.support = len(item.points_m)
+        self.coherent = False
         self.state = np.concatenate([item.center_m, np.zeros(XYZ)])
         self.cov = np.eye(STATE_SIZE)
         self.cov[POSITION, POSITION] *= cfg.center_std_m ** 2
@@ -96,6 +98,14 @@ class Filter:
         innovation = predicted[POSITION, POSITION] + noise
         gain = np.linalg.solve(innovation, predicted[POSITION, :]).T
         difference = self.align(item, stamp_ns) - self.project(stamp_ns)
+
+        # 已匹配的两帧须与短期运动预测相容，单帧稀疏噪声不积累为强证据。
+        if np.linalg.norm(difference) <= cfg.link_m:
+            self.support += len(item.points_m)
+            self.coherent = True
+        elif not self.coherent:
+            self.support = len(item.points_m)
+
         self.state = transition @ self.state + gain @ difference
         self.state[VELOCITY] /= max(1., np.linalg.norm(self.state[VELOCITY]) / cfg.speed_limit_m_s)
         residual = np.eye(STATE_SIZE)

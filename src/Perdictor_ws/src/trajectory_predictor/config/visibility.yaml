@@ -1,0 +1,15 @@
+# 最近 3 秒最多 30 张全景深度图，横纵等角分辨率。
+frames: 30
+horizon_s: 3.0
+columns: 520
+margin_m: 0.35
+votes: 3
+# 随雷达滚动的短期背景端点。处理半径沿用 cloud.yaml 的 extent_m。
+cell_m: 0.06
+# 光心短暂远离后仍保留边缘历史的额外半宽。
+padding_m: 2.0
+# 运动先验补点半径、关联累计支持数、每帧最低回波和新目标局部占比。
+grow_m: 0.55
+support: 7
+min_returns: 2
+min_share: 0.25
