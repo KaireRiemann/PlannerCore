@@ -45,12 +45,11 @@ class Visibility:
                 and self.frames * self.columns ** 2 // 2 <= MAX_PIXELS)
 
 
-class DepthHistory:
-    def __init__(self, cfg: Visibility, device: str, radius_m: float):
+class DepthRing:
+    def __init__(self, cfg: Visibility, device: str):
         """@brief 分配单写者球面深度环，历史帧之间不共享像素。
         @param cfg 有效的时空采样参数。
         @param device 执行归约和重投影的设备，cpu 或 cuda。
-        @param radius_m 光心附近检测半径（米）。
         """
         if not cfg.isValid():
             raise ValueError("Invalid visibility window")
@@ -60,14 +59,11 @@ class DepthHistory:
         self.depth = torch.empty((cfg.frames, self.rows * cfg.columns), device=device)
         self.origins = torch.empty((cfg.frames, XYZ), device=device)
         self.times = torch.empty(cfg.frames, dtype=torch.long, device=device)
-        self.radius_m = radius_m
-        self.endpoints = Endpoints(radius_m + cfg.padding_m, cfg.cell_m, device)
         self.count = 0
 
     def clear(self):
         """@brief 使所有已写槽失效，下一帧无先验，允许重用显存。"""
         self.count = 0
-        self.endpoints.clear()
 
     def pixels(self, offsets: torch.Tensor) -> torch.Tensor:
         """@brief 将世界轴对齐的方向投影到等角格，方位角周期延拓，极点夹紧。
@@ -99,6 +95,23 @@ class DepthHistory:
         self.origins[slot].copy_(origin)
         self.times[slot] = stamp_ns
         self.count += 1
+
+
+class DepthHistory(DepthRing):
+    def __init__(self, cfg: Visibility, device: str, radius_m: float):
+        """@brief 为规则前端额外分配背景端点缓存。
+        @param cfg 已校验的时空配置。
+        @param device 执行设备。
+        @param radius_m 光心附近检测半径（米）。
+        """
+        super().__init__(cfg, device)
+        self.radius_m = radius_m
+        self.endpoints = Endpoints(radius_m + cfg.padding_m, cfg.cell_m, device)
+
+    def clear(self):
+        """@brief 同步失效所有历史深度及滚动端点，不保留跨场景状态。"""
+        super().clear()
+        self.endpoints.clear()
 
     def votes(self, stamp_ns: int, current: torch.Tensor) -> torch.Tensor:
         """@brief 重投影当前点，历史无回波、被遮挡和过期帧均不能作为前景证据。

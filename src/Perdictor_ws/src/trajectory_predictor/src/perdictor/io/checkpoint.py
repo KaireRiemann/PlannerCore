@@ -35,3 +35,20 @@ def load_model(path: Path, mode: str, step_s: float) -> Forecast:
     if not all(torch.isfinite(value).all() for value in model.parameters()):
         raise ValueError("Invalid network parameters")
     return model.eval()
+
+
+def load_patch(path: Path):
+    """@brief 从本地读取匹配格式的逐点分类器，供独立设备部署。
+    @param path 可信的 PyTorch 参数文件。
+    @return CPU 上的推理模块，版本、权重布局或数值异常时拒绝启动。
+    """
+    from perdictor.frontend.temporal import PatchNet, VERSION as PATCH_VERSION
+
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if state.get("version") != PATCH_VERSION:
+        raise ValueError("Patch classifier version mismatch")
+    model = PatchNet()
+    model.load_state_dict(state["model"])
+    if not all(torch.isfinite(value).all() for value in model.parameters()):
+        raise ValueError("Invalid patch classifier weights")
+    return model.eval()
