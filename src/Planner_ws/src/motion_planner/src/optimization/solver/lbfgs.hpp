@@ -1,0 +1,235 @@
+#pragma once
+
+#include "optimization/parameterization/coordinates.hpp"
+#include <chrono>
+#include <deque>
+#include <optional>
+
+namespace motion_planner::optimization {
+
+using Timer = std::chrono::steady_clock;
+enum class Stop { Gradient, Relative, Iterations, Evaluations, Deadline, LineSearch, Invalid };
+
+struct Budget {
+    int iterations = 200;
+    int evaluations = 600;
+    int history = 16;
+    int backtracks = 32;
+    double gradient_tolerance = 1e-6;
+    double relative_tolerance = 1e-10;
+    std::optional<Timer::time_point> deadline;
+
+    /** @brief 检查内存、线搜索及迭代预算。
+     * @return 所有计数正且两种容差非负有限时为真。
+     */
+    bool isValid() const {
+        return iterations > 0 && evaluations > 0 && history > 0 && backtracks > 0
+            && std::isfinite(gradient_tolerance) && gradient_tolerance >= 0.0
+            && std::isfinite(relative_tolerance) && relative_tolerance >= 0.0;
+    }
+};
+
+struct Solution {
+    Decision decision;
+    Decision gradient;
+    double cost = 0.0;
+    Stop stop = Stop::Invalid;
+    int iterations = 0;
+    int evaluations = 0;
+
+    /** @brief 判定是否持有一次完整接受的求值，超时也可保留供离线分析。
+     * @return 有限且与坐标同维时为真，不代表收敛或可执行。
+     */
+    bool isValid() const {
+        return stop != Stop::Invalid && decision.size() > 0 && gradient.size() == decision.size()
+            && decision.allFinite() && gradient.allFinite() && std::isfinite(cost);
+    }
+};
+
+namespace detail {
+
+struct Update {
+    Decision step;
+    Decision difference;
+    double curvature = 0.0;
+    double alpha = 0.0;
+
+    /** @brief 拒绝负曲率和数值上近正交的更新。
+     * @return 能可靠用于逆 Hessian 递推时为真。
+     */
+    bool isValid() const {
+        constexpr double relative_floor = 1e-12;
+        return std::isfinite(curvature) && curvature > relative_floor * step.norm() * difference.norm();
+    }
+};
+
+/** @brief 用有限记忆双循环计算下降方向。
+ * @param gradient 当前无量纲梯度。
+ * @param[in,out] history 按时间升序记录的校正对，借用 alpha 作临时量。
+ * @return 负预条件梯度，失去下降性时清空历史并退回最速下降。
+ */
+inline Decision direction(const Decision &gradient, std::deque<Update> &history) {
+    Decision result = gradient;
+    if (history.empty()) {
+        return -result;
+    }
+    for (auto iter = history.rbegin(); iter != history.rend(); ++iter) {
+        iter->alpha = iter->step.dot(result) / iter->curvature;
+        result -= iter->alpha * iter->difference;
+    }
+
+    // 以最新割线确定标量初始逆 Hessian，再按正序恢复各步校正。
+    result *= history.back().curvature / history.back().difference.squaredNorm();
+    for (const auto &update : history) {
+        const double beta = update.difference.dot(result) / update.curvature;
+        result += (update.alpha - beta) * update.step;
+    }
+    if (!result.allFinite() || !(result.dot(gradient) > 0.0)) {
+        history.clear();
+        return -gradient;
+    }
+    return -result;
+}
+
+/** @brief 检查单调时钟截止时间。
+ * @param budget 此次求解独立预算。
+ * @return 已到或超过截止点时为真。
+ */
+inline bool expired(const Budget &budget) {
+    return budget.deadline && Timer::now() >= *budget.deadline;
+}
+
+/** @brief 在统一坐标下试探一个物理解并将物理梯度拉回。
+ * @param coordinates 固定参考坐标。
+ * @param[in,out] evaluate 物理求值器，写入同维梯度。
+ * @param[in,out] trial 已设决策的试探记录。
+ * @return 映射及求值有效时为真，数值异常视为拒绝该步。
+ */
+template<typename Evaluate>
+bool probe(const Coordinates &coordinates, Evaluate &evaluate, Solution &trial) {
+    Decision physical;
+    Decision diagonal;
+    if (!coordinates.decode(trial.decision, physical, diagonal)) {
+        return false;
+    }
+    try {
+        trial.cost = evaluate(physical, trial.gradient);
+    } catch (const std::domain_error &) {
+        return false;
+    } catch (const std::runtime_error &) {
+        return false;
+    }
+    if (trial.gradient.size() != diagonal.size()) {
+        throw std::logic_error("inconsistent objective gradient");
+    }
+    trial.gradient.array() *= diagonal.array();
+    return trial.gradient.allFinite() && std::isfinite(trial.cost);
+}
+
+/** @brief 执行 Armijo 回溯，失败时不覆盖上一个已接受的决策。
+ * @param coordinates 冻结的变量尺度。
+ * @param budget 截止时间和计数上限。
+ * @param direction 当前下降方向。
+ * @param initial 是否以归一化步长开始。
+ * @param[in,out] evaluate 物理目标及梯度。
+ * @param[in,out] current 累加试探计数并报告退出原因。
+ * @param[out] trial 成功才可用的试探结果。
+ * @return 满足充分下降且仍在时间预算内时为真。
+ */
+template<typename Evaluate>
+bool search(const Coordinates &coordinates, const Budget &budget, const Decision &direction, bool initial,
+            Evaluate &evaluate, Solution &current, Solution &trial) {
+    constexpr double armijo = 1e-4;
+    constexpr double shrink = 0.5;
+    const double slope = current.gradient.dot(direction);
+    double step = initial ? 1.0 / std::max(1.0, direction.norm()) : 1.0;
+    for (int attempt = 0; attempt < budget.backtracks; ++attempt) {
+        if (current.evaluations >= budget.evaluations || expired(budget)) {
+            current.stop = expired(budget) ? Stop::Deadline : Stop::Evaluations;
+            return false;
+        }
+        trial.decision = current.decision + step * direction;
+        ++current.evaluations;
+        const bool valid = probe(coordinates, evaluate, trial);
+        if (expired(budget)) {
+            current.stop = Stop::Deadline;
+            return false;
+        }
+        if (valid && trial.cost <= current.cost + armijo * step * slope && trial.cost < current.cost) {
+            return true;
+        }
+        step *= shrink;
+    }
+    current.stop = Stop::LineSearch;
+    return false;
+}
+
+}  // namespace detail
+
+/** @brief 同时优化内点和时长，每个请求重新建立有限记忆。
+ * @param coordinates 参考种子与尺度。
+ * @param initial 无量纲初值，可来自旧物理候选。
+ * @param budget 单调时间及迭代预算。
+ * @param[in,out] evaluate 物理变量目标函数，按时长、逐点 xyz 返回物理梯度。
+ * @return 独立拥有最后接受的解和明确退出原因，初值无效时不返回可用候选。
+ */
+template<typename Evaluate>
+Solution minimize(const Coordinates &coordinates, const Decision &initial, const Budget &budget,
+                  Evaluate &&evaluate) {
+    Solution current;
+    if (!budget.isValid()) {
+        return current;
+    }
+    if (detail::expired(budget)) {
+        current.stop = Stop::Deadline;
+        return current;
+    }
+    current.decision = initial;
+    current.evaluations = 1;
+    if (!detail::probe(coordinates, evaluate, current)) {
+        return current;
+    }
+
+    // 每次接受后才写入历史，预算退出保留与梯度一致的最后有效点。
+    std::deque<detail::Update> history;
+    Solution trial;
+    current.stop = Stop::Iterations;
+    while (current.iterations < budget.iterations) {
+        if (detail::expired(budget)) {
+            current.stop = Stop::Deadline;
+            break;
+        }
+        if (current.gradient.lpNorm<Eigen::Infinity>() <= budget.gradient_tolerance) {
+            current.stop = Stop::Gradient;
+            break;
+        }
+        const Decision direction = detail::direction(current.gradient, history);
+        if (!detail::search(coordinates, budget, direction, history.empty(), evaluate, current, trial)) {
+            break;
+        }
+
+        // 跳过非正曲率，避免非凸目标下破坏预条件矩阵的正定性。
+        detail::Update update;
+        update.step = trial.decision - current.decision;
+        update.difference = trial.gradient - current.gradient;
+        update.curvature = update.step.dot(update.difference);
+        if (update.isValid()) {
+            history.push_back(std::move(update));
+            if (static_cast<int>(history.size()) > budget.history) {
+                history.pop_front();
+            }
+        }
+        const double reduction = (current.cost - trial.cost) / std::max(1.0, std::abs(current.cost));
+        current.decision.swap(trial.decision);
+        current.gradient.swap(trial.gradient);
+        current.cost = trial.cost;
+        ++current.iterations;
+        if (reduction <= budget.relative_tolerance) {
+            current.stop = Stop::Relative;
+            break;
+        }
+    }
+    return current;
+}
+
+}  // namespace motion_planner::optimization
