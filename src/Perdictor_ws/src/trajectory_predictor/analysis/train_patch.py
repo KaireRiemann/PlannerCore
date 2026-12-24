@@ -19,7 +19,10 @@ VALID_SEED = 41608
 ROOM_RUNS = 6
 NEGATIVE_FRACTION = .10
 NOISE_STD_M = .012
-TRAIN_CYCLES = 2
+TRAIN_CYCLES = 3
+POSE_STD_M = .04
+YAW_STD_RAD = np.deg2rad(.6)
+AUGMENT_PERIOD = 4
 VALID_RUNS = 4
 EPOCHS = 22
 BATCH = 4096
@@ -55,6 +58,22 @@ def background(index: int, forest: list) -> View:
     return View(view.origin_m, view.yaw_rad, arena(index, view.origin_m, view.yaw_rad))
 
 
+def jitter(view: View, scan_m: np.ndarray, scale: float, rng: np.random.Generator) -> View:
+    """@brief 为整帧点云和光心施加一致的配准扰动，保留原始激光束标签。
+    @param view 当前仿真雷达的真值位姿。
+    @param scan_m 有目标的世界系回波（米）。
+    @param scale 平移和偏航噪声标准差的比例。
+    @param[in,out] rng 独立训练随机流。
+    @return 带每帧里程计误差的世界系回波与光心。
+    """
+    yaw = rng.normal(scale=scale * YAW_STD_RAD)
+    cosine, sine = np.cos(yaw), np.sin(yaw)
+    rotation = np.array([[cosine, -sine, 0.], [sine, cosine, 0.], [0., 0., 1.]])
+    origin = view.origin_m + rng.normal(scale=scale * POSE_STD_M, size=view.origin_m.shape)
+    points = (scan_m - view.origin_m) @ rotation.T + origin
+    return View(origin, view.yaw_rad + yaw, points)
+
+
 def samples(seed: int, forest: list, episodes: int):
     """@brief 从独立随机运动生成监督，预热只提供历史，不向分类器暴露真值。
     @param seed 训练或验证种子。
@@ -72,13 +91,16 @@ def samples(seed: int, forest: list, episodes: int):
         if forest:
             objects = beside_route(objects)
         noise_m = generator.uniform(0., NOISE_STD_M) if episode % 2 else 0.
+        scale = (episode % AUGMENT_PERIOD) / (AUGMENT_PERIOD - 1)
         for index in range(WARMUP + LENGTH):
             view = background(index, forest)
             frame = index - WARMUP
             scan = render(view.points_m, objects if frame >= 0 else [], frame, view.origin_m)
             hits = np.linalg.norm(scan.points_m - view.points_m, axis=1) > np.finfo(np.float32).eps
             points = scan.points_m + generator.normal(scale=noise_m, size=scan.points_m.shape)
-            encoded = encode_patch(history, (index + 1) * STEP_NS, points.astype("f"), view.origin_m)
+            perturbed = jitter(view, points, scale, generator)
+            encoded = encode_patch(history, (index + 1) * STEP_NS,
+                                   perturbed.points_m.astype("f"), perturbed.origin_m)
             if frame < 0:
                 continue
 
