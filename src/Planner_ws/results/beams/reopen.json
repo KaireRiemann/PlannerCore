@@ -1,0 +1,26 @@
+{
+  "outside": {
+    "dormant": 0,
+    "faces": 0
+  },
+  "qualified_views_per_face": {
+    "0": 680,
+    "1": 419,
+    "2": 307,
+    "3": 114
+  },
+  "restart": {
+    "dormant": 114,
+    "faces": 1520
+  },
+  "revisit": {
+    "dormant": 114,
+    "faces": 1520
+  },
+  "storage": {
+    "payload_bytes": 4150,
+    "view_blocks": 4,
+    "with_views_bytes": 45056,
+    "without_views_bytes": 28672
+  }
+}

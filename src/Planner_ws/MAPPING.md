@@ -1,5 +1,7 @@
 # Planner_ws · ROS1 概率建图与探索历史
 
+[全局分块前沿持久化与跨进程恢复](FRONTIER_HISTORY.md) · [重启与回访结果](results/beams/reopen.json) · [存储规模实测](results/beams/scale_after.csv)
+
 [球坐标分流、多视点前沿与无回波实验](BEAM_FRONTIER.md) · [三视点效果图](results/beams/summary.png) · [直接启动](src/boundary_mapping/launch/beam_demo.launch)
 
 [动态障碍物处理分析与横穿实验](DYNAMIC_OBSTACLES.md) · [逐帧对照数据](results/dynamic/crossing.csv)
