@@ -11,6 +11,8 @@ from flight_metrics import OUTPUT
 from scene_metrics import ENVIRONMENTS, load
 from perdictor.frontend.detector import Detector, ViewChanged
 from perdictor.frontend.types import Settings
+from perdictor.frontend.recovery import Recovery, RecoveryDetector
+from perdictor.io.checkpoint import load_patch
 from perdictor.frontend.visibility import Visibility
 from perdictor.simulation.evaluation import visible_match
 from perdictor.simulation.flight import FOREST_CYCLE
@@ -78,15 +80,20 @@ def replay(run: dict, scans: list, noise: bool) -> list:
     return frames
 
 
-def check(objects: list, frames: list, device: str, fixed: bool) -> dict:
+def check(objects: list, frames: list, device: str, fixed: bool, learned: bool = False) -> dict:
     """@brief 仅计单线程检测器调用，包含主机返回，不计 ROS 和预测。
     @param objects 当前场次三维真值。
     @param frames 有序测量列表。
     @param device cpu 或 cuda。
     @param fixed 是否运行原始固定视点负对照。
+    @param learned 是否使用时序点簇分类和遮挡恢复。
     @return 拒绝帧数、匹配计数、额外候选和耗时分位数（毫秒）。
     """
-    tracker = Detector(Settings(), device, None if fixed else Visibility())
+    if learned:
+        model = load_patch(OUTPUT.parents[1] / "weights/temporal_patch.pt")
+        tracker = RecoveryDetector(Settings(), Visibility(), Recovery(), model, device)
+    else:
+        tracker = Detector(Settings(), device, None if fixed else Visibility())
     matched = extra = rejected = 0
     elapsed_ms = []
     for row in frames:
@@ -110,9 +117,10 @@ def check(objects: list, frames: list, device: str, fixed: bool) -> dict:
     return dict(rejected=rejected, matched=matched, extra=extra, ms=timing)
 
 
-def measure(background):
+def measure(background, recovery: bool):
     """@brief 固定首场单独串行测量，重复使用同一批雷达数据。
     @param background 系统解释器提取的背景归档路径。
+    @param recovery 为真时同时复测部署的重捕获前端。
     """
     torch.set_num_threads(1)
     report = {}
@@ -128,15 +136,21 @@ def measure(background):
                            cpu=check(objects, clean, "cpu", False),
                            cuda=check(objects, clean, "cuda", False),
                            jitter=check(objects, noisy, "cuda", False))
-    (OUTPUT / "stress.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+        if recovery:
+            report[env].update(full_cpu=check(objects, clean, "cpu", False, True),
+                               full_cuda=check(objects, clean, "cuda", False, True),
+                               full_jitter=check(objects, noisy, "cuda", False, True))
+    folder = OUTPUT.parent / "recovery" if recovery else OUTPUT
+    (folder / "stress.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("background")
     parser.add_argument("--prepare", action="store_true")
+    parser.add_argument("--recovery", action="store_true")
     args = parser.parse_args()
     if args.prepare:
         prepare(args.background)
     else:
-        measure(args.background)
+        measure(args.background, args.recovery)
