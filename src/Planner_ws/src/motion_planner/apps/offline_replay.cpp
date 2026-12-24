@@ -1,0 +1,96 @@
+#include "config/offline.hpp"
+#include "io/offline/forest.hpp"
+#include "optimization/geometry/verify.hpp"
+#include "optimization/solver/offline.hpp"
+#include <iomanip>
+#include <iostream>
+
+namespace motion_planner::optimization {
+
+/** @brief 解析命令行显式给出的评价模式。
+ * @param name 稠密、固定叶或分层凸包模式名。
+ * @return 对应枚举，非法名称抛参数异常。
+ */
+Mode parseMode(const std::string &name) {
+    if (name == "dense") {
+        return Mode::Dense;
+    }
+    if (name == "full") {
+        return Mode::FullHull;
+    }
+    if (name == "tree") {
+        return Mode::Hierarchical;
+    }
+    throw std::invalid_argument("expected dense, full or tree");
+}
+
+/** @brief 回放固定离线请求，标准输出仅包含通过物理复核的归一化升幂系数。
+ * @param path 森林轨迹格式文件。
+ * @param mode 求解目标模式。
+ * @return 通过离线检查为零，未通过为非零，不提供真实地图或执行许可。
+ */
+int replay(const std::string &path, Mode mode) {
+    constexpr int degree = BACKEND_DEGREE;
+    constexpr int verification_depth = 10;
+    constexpr double lower_s = 0.01;
+    constexpr double scale_m = 1.0;
+    auto policy = replayPolicy<degree>();
+    policy.mode = mode;
+    const auto hard = readForest<degree>(path, policy);
+    const auto request = reserveForReplay(hard);
+    Backend<degree> backend(request, lower_s, scale_m);
+    const auto result = backend.solve(request.guide, Budget{});
+    const auto candidate = backend.recover(result);
+    if (!candidate) {
+        throw std::runtime_error("no valid iterate");
+    }
+
+    // 拒绝使用最后一次试探缓存，只重新评价求解器已接受的点。
+    Objective<degree> objective(request);
+    Problem<degree>::Curve::Gradient gradient;
+    const auto cost = objective.evaluate(*candidate, gradient);
+    const auto &blocks = objective.curve().normalizedCoefficients();
+    const auto check = verify(hard, blocks, candidate->durations_s, verification_depth);
+    std::cerr << "iterations=" << result.iterations << " evaluations=" << result.evaluations
+              << " stop=" << static_cast<int>(result.stop) << " cost=" << cost.total()
+              << " energy_term=" << cost.energy << " time_term=" << cost.time
+              << " native_skips=" << cost.native_skips << " subtree_skips=" << cost.subtree_skips
+              << " tested_leaves=" << cost.tested_leaves << " active=" << cost.active << '\n';
+    if (check != Check::Clear) {
+        std::cerr << (check == Check::Violated ? "violated" : "unresolved") << '\n';
+        return 2;
+    }
+
+    // 单位为米，u 是归一化局部相位，时长单列保留秒数。
+    std::cout << std::setprecision(17) << "piece,duration_s,power,x_m,y_m,z_m\n";
+    for (Index piece = 0; piece < candidate->durations_s.size(); ++piece) {
+        for (int power = 0; power <= degree; ++power) {
+            const auto row = blocks[piece].row(power);
+            std::cout << piece << ',' << candidate->durations_s(piece) << ',' << power << ','
+                      << row.x() << ',' << row.y() << ',' << row.z() << '\n';
+        }
+    }
+    return std::cout ? 0 : 1;
+}
+
+}  // namespace motion_planner::optimization
+
+/** @brief 启动单线程离线回放，无 ROS 和外部优化器依赖。
+ * @param argc 参数数量，含程序名。
+ * @param argv 进程持有的非空命令行，仅读取至调用结束。
+ * @return 输出物理复核通过的候选为零，参数、求解或验证失败返回非零。
+ */
+int main(int argc, char **argv) {
+    using namespace motion_planner::optimization;
+    enum Argument { Executable, File, Evaluation, Count };
+    if (argc != Count) {
+        std::cerr << "usage: " << argv[Executable] << " INPUT dense|full|tree\n";
+        return 1;
+    }
+    try {
+        return replay(argv[File], parseMode(argv[Evaluation]));
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << std::endl;
+        return 1;
+    }
+}

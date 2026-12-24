@@ -1,6 +1,7 @@
 #pragma once
 
 #include "optimization/solver/offline.hpp"
+#include "config/offline.hpp"
 #include <string>
 
 namespace motion_planner::optimization::comparison {
@@ -11,20 +12,6 @@ using Curve = Request::Curve;
 constexpr double minimum_s = 0.01;
 constexpr double scale_m = 1.0;
 
-/** @brief 设置原版支持的共同 PVAJ 目标，jerk 罚项也启用。
- * @return 重复使用的三维测试限值和代价尺度。
- */
-inline Policy commonPolicy() {
-    Policy policy;
-    policy.speed_m_s = 2.6;
-    policy.acceleration_m_s2 = 6.0;
-    policy.jerk_m_s3 = 25.0;
-    policy.weights.penalty = {2e4, 2e2, 2e1, 2.0};
-    policy.weights.energy = degree == 5 ? 0.02 : 0.001;
-    policy.weights.time = 10.0;
-    return policy;
-}
-
 /** @brief 构造带倾斜窄门的非均匀三维折线，首端有非零速度。
  * @param pieces 正段数。
  * @param amplitude_m 交替横向偏移（米）。
@@ -32,7 +19,7 @@ inline Policy commonPolicy() {
  */
 inline Request zigzag(Index pieces, double amplitude_m) {
     Request problem;
-    problem.policy = commonPolicy();
+    problem.policy = replayPolicy<degree>();
     problem.head.col(Velocity) = Vector(0.3, -0.1, 0.05);
     problem.tail.col(Position) = Vector(double(pieces), 0.0, 0.0);
     problem.guide.durations_s.resize(pieces);
