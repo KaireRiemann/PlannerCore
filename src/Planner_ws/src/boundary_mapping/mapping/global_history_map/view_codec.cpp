@@ -9,6 +9,9 @@ constexpr unsigned version = 1;
 constexpr unsigned byte_bits = 8;
 constexpr unsigned mask_bits = 4;
 constexpr unsigned mask_limit = (1u << mask_bits) - 1;
+constexpr unsigned run_bit = 1u << 6;
+// 两个 uint16_t 描述跨度和长度，三个相同记录起一定节省空间。
+constexpr unsigned minimum_run = 3;
 constexpr unsigned sleep_bit = 1u << 7;
 constexpr unsigned face_limit = N * N * N * face_directions;
 constexpr unsigned id_bytes = sizeof(FaceId);
@@ -47,6 +50,52 @@ void reference(Bytes &data, unsigned view_index, unsigned mask) {
         value >>= reference_bits;
     }
     data.push_back(static_cast<uint8_t>(value));
+}
+
+/** @brief 判断两个面的休眠位、有序视点与覆盖是否完全一致，不近似合并。
+ * @param left 区间首项。
+ * @param right 待追加的项。
+ * @return 所有字段相同时为真。
+ */
+bool identical(const Track &left, const Track &right) {
+    const auto same = [](const View &first, const View &second) {
+        return first.mask == second.mask && first.origin_m == second.origin_m;
+    };
+    return left.dormant == right.dormant && std::equal(left.views.begin(), left.views.end(),
+                                                       right.views.begin(), right.views.end(), same);
+}
+
+/** @brief 编码等间距重复面，非规则区域仍逐面编码。
+ * @param[in,out] records 当前输出记录。
+ * @param[in,out] first 起始迭代器，结束后指向下一未写记录。
+ * @param end 当前块尾后位置。
+ */
+void appendHeader(Bytes &records, ViewPage::const_iterator &first, ViewPage::const_iterator end) {
+    const auto &[id, track] = *first;
+    if (id >= face_limit || !track.isValid()) {
+        throw std::invalid_argument("invalid frontier track");
+    }
+    auto next = std::next(first);
+    const unsigned stride = next == end ? 0 : next->first - id;
+    unsigned length = 1;
+    while (next != end && next->first < face_limit && next->first == id + stride * length &&
+           identical(track, next->second)) {
+        ++length;
+        ++next;
+    }
+
+    // 非连续的块内编号也可形成等差序列，不需要为中间未观测的面占位。
+    append(records, id, id_bytes);
+    const unsigned flags = track.views.size() | (track.dormant ? sleep_bit : 0);
+    if (length < minimum_run) {
+        records.push_back(flags);
+        ++first;
+        return;
+    }
+    records.push_back(flags | run_bit);
+    append(records, length, id_bytes);
+    append(records, stride, id_bytes);
+    first = next;
 }
 
 struct Reader {
@@ -111,12 +160,9 @@ Bytes packViews(const ViewPage &page) {
     if (page.empty()) {
         throw std::invalid_argument("empty frontier page");
     }
-    for (const auto &[id, track] : page) {
-        if (id >= face_limit || !track.isValid()) {
-            throw std::invalid_argument("invalid frontier track");
-        }
-        append(records, id, id_bytes);
-        records.push_back(track.views.size() | (track.dormant ? sleep_bit : 0));
+    for (auto first = page.begin(); first != page.end();) {
+        const auto &track = first->second;
+        appendHeader(records, first, page.end());
         for (const auto &view : track.views) {
             Position position{};
             std::copy_n(view.origin_m.data(), axes, position.begin());
@@ -167,9 +213,19 @@ ViewPage unpackViews(const Bytes &data) {
     while (reader.offset < data.size()) {
         const FaceId id = reader.read(id_bytes);
         const unsigned flags = reader.read(1);
-        const unsigned length = flags & (sleep_bit - 1);
+        const unsigned length = flags & (run_bit - 1);
         if (id >= face_limit || length > view_slots || (!page.empty() && id <= page.rbegin()->first)) {
             throw std::runtime_error("invalid frontier face");
+        }
+        // 先限制末项与正步幅，拒绝畸形记录造成越界或无界展开。
+        unsigned repeats = 1;
+        unsigned stride = 0;
+        if (flags & run_bit) {
+            repeats = reader.read(id_bytes);
+            stride = reader.read(id_bytes);
+            if (repeats < minimum_run || !stride || (repeats - 1) > (face_limit - 1 - id) / stride) {
+                throw std::runtime_error("invalid frontier run");
+            }
         }
         auto &track = page[id];
         track.dormant = flags & sleep_bit;
@@ -179,6 +235,9 @@ ViewPage unpackViews(const Bytes &data) {
         }
         if (!track.isValid()) {
             throw std::runtime_error("invalid frontier coverage");
+        }
+        for (unsigned repeat = 1; repeat < repeats; ++repeat) {
+            page.emplace_hint(page.end(), id + repeat * stride, track);
         }
     }
     if (page.empty()) {

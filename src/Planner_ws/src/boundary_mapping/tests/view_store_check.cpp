@@ -43,7 +43,16 @@ void codec() {
         page.emplace(index, sleeping());
     }
     const auto shared = packViews(page);
-    require(shared.size() < 7 * faces, "lost pose sharing");
+    require(shared.size() < faces && unpackViews(shared).size() == faces, "lost repeat compression");
+
+    // 同一组重复视点中间改变一位，不能让相邻面错误继承。
+    auto split = page;
+    constexpr int middle = faces / 2;
+    split.at(middle).views.front().mask = 1;
+    const auto restored = unpackViews(packViews(split));
+    require(restored.size() == faces && restored.at(middle).views.front().mask == 1 &&
+                restored.at(middle + 1).views.front().mask == complete,
+            "split run");
     for (auto &[id, track] : page) {
         track.views.front().origin_m.x() += id;
     }
