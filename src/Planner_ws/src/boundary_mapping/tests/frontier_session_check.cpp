@@ -116,11 +116,13 @@ void restart(const std::string &path, const Config &config) {
     }
 }
 
-/** @brief 模拟后台结果晚到、同址重建、无关面保留以及极小缓存旁路。 */
-void staleResult() {
+/** @brief 模拟后台结果晚到、同址重建、无关面保留以及极小缓存旁路。
+ * @param budget 允许缓存的面数，分别测试可驻留与整页溢出。
+ */
+void staleResult(size_t budget) {
     History db(":memory:", "generation");
     Policy policy;
-    policy.capacity = 1;
+    policy.capacity = budget;
     FrontierSession session(db.viewStore(), policy, width_m);
     db.commit({{east.cell, State::Free}});
     const Box window{{-N, -N, -N}, {N, N, N}};
@@ -140,9 +142,13 @@ void staleResult() {
     db.commit({{east.target(), State::Occupied}});
     db.commit({{east.target(), State::Unknown}});
     session.move(window);
+    const auto reads = session.stats().reads;
     rows = {original, other};
     session.apply(rows, Vec(-3, 1.5, 0), revision);
     require(rows.size() == 1 && rows.front().views == 2 && session.stats().stale == 1, "stale batch");
+    if (budget >= rows.size() + 1) {
+        require(session.stats().reads == reads, "unnecessary reload after neighbor change");
+    }
     require(!db.viewStore().load(blockOf(east.cell)).count(faceId(east.cell, east.direction)),
             "resurrected retired face");
 }
@@ -161,7 +167,8 @@ int main() {
     require(!std::filesystem::exists(path), "fixture collision");
     traverse(path.string(), config);
     restart(path.string(), config);
-    staleResult();
+    staleResult(1);
+    staleResult(2);
     std::filesystem::remove(path);
     std::cout << "PASS overlap, eviction, re-entry, restart, late measurements and wake\n";
     return 0;

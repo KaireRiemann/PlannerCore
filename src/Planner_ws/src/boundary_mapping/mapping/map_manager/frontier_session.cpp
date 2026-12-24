@@ -46,9 +46,12 @@ uint64_t FrontierSession::move(Box window) {
         throw std::invalid_argument("unaligned frontier window");
     }
 
-    // 历史变更已落盘，重叠区保留没有面失效的页。滑出不生成删除或未知票。
+    // 历史变更已落盘，重叠区仅剔除失效的有向面。滑出不生成删除或未知票。
     for (auto iter = cache_.begin(); iter != cache_.end();) {
-        if (inside(window, origin(iter->first)) && store_.unchanged(current_, iter->first)) {
+        const size_t original = iter->second.size();
+        if (inside(window, origin(iter->first)) &&
+            store_.refresh(current_, iter->first, iter->second)) {
+            stats_.resident_faces -= original - iter->second.size();
             ++iter;
             continue;
         }

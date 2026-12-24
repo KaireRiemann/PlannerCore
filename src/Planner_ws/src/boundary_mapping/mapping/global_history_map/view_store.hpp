@@ -36,10 +36,17 @@ class ViewStore {
     /** @brief 确认采样后同一面没有消失又重建。
      * @param revision 采样时进程内代号。
      * @param block 自由侧块坐标。
-     * @param id 块内面号，空值检查整块。
+     * @param id 块内面号。
      * @return 记录过期或期间发生过指定失效时为假。
      */
-    bool unchanged(uint64_t revision, Block block, std::optional<FaceId> id = {}) const;
+    bool unchanged(uint64_t revision, Block block, FaceId id) const;
+    /** @brief 对重叠窗口的已缓存块仅删除失效面，无需再次访问磁盘。
+     * @param revision 缓存的几何失效代号。
+     * @param block 自由侧世界块。
+     * @param[in,out] page 当前块副本，只在建图单写线程访问。
+     * @return 失效日志完整时为真，过旧时保留输入并返回假，调用者应丢弃整页。
+     */
+    bool refresh(uint64_t revision, Block block, ViewPage &page) const;
     /** @brief 查询运行期间是否需要捕获几何面失效。
      * @return 评估已注册或已有磁盘记录时为真。
      */

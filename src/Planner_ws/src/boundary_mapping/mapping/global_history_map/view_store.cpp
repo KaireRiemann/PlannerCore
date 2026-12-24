@@ -93,7 +93,7 @@ void ViewStore::committed(Retired &&removed) noexcept {
     ++revision_;
 }
 
-bool ViewStore::unchanged(uint64_t revision, Block block, std::optional<FaceId> id) const {
+bool ViewStore::unchanged(uint64_t revision, Block block, FaceId id) const {
     if (revision > revision_ || revision_ - revision > revision_count) {
         return false;
     }
@@ -104,8 +104,27 @@ bool ViewStore::unchanged(uint64_t revision, Block block, std::optional<FaceId> 
             continue;
         }
         const auto &ids = iter->second;
-        if (!id || std::binary_search(ids.begin(), ids.end(), *id)) {
+        if (std::binary_search(ids.begin(), ids.end(), id)) {
             return false;
+        }
+    }
+    return true;
+}
+
+bool ViewStore::refresh(uint64_t revision, Block block, ViewPage &page) const {
+    if (revision > revision_ || revision_ - revision > revision_count) {
+        return false;
+    }
+
+    // 只处理历史提交中实际消失的法向，不能误删同一格的其他方向。
+    for (; revision < revision_; ++revision) {
+        const auto &changes = recent_[revision % revision_count];
+        const auto iter = changes.find(block);
+        if (iter == changes.end()) {
+            continue;
+        }
+        for (FaceId id : iter->second) {
+            page.erase(id);
         }
     }
     return true;
