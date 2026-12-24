@@ -1,0 +1,116 @@
+{
+  "2301": {
+    "zero": 1016,
+    "covered": 979,
+    "unsampled": 37,
+    "previous": {
+      "all": {
+        "total": 153,
+        "tracked": 45,
+        "found": 40,
+        "same": 24
+      },
+      "common": {
+        "total": 43,
+        "tracked": 43,
+        "found": 27,
+        "same": 24
+      },
+      "long": {
+        "total": 26,
+        "tracked": 10,
+        "found": 6,
+        "same": 0
+      },
+      "common_long": {
+        "total": 9,
+        "tracked": 9,
+        "found": 1,
+        "same": 0
+      }
+    },
+    "full": {
+      "all": {
+        "total": 153,
+        "tracked": 76,
+        "found": 85,
+        "same": 48
+      },
+      "common": {
+        "total": 43,
+        "tracked": 43,
+        "found": 27,
+        "same": 26
+      },
+      "long": {
+        "total": 26,
+        "tracked": 12,
+        "found": 12,
+        "same": 2
+      },
+      "common_long": {
+        "total": 9,
+        "tracked": 9,
+        "found": 1,
+        "same": 0
+      }
+    }
+  },
+  "92173": {
+    "zero": 915,
+    "covered": 887,
+    "unsampled": 28,
+    "previous": {
+      "all": {
+        "total": 163,
+        "tracked": 45,
+        "found": 43,
+        "same": 27
+      },
+      "common": {
+        "total": 45,
+        "tracked": 45,
+        "found": 29,
+        "same": 27
+      },
+      "long": {
+        "total": 17,
+        "tracked": 6,
+        "found": 3,
+        "same": 0
+      },
+      "common_long": {
+        "total": 6,
+        "tracked": 6,
+        "found": 0,
+        "same": 0
+      }
+    },
+    "full": {
+      "all": {
+        "total": 163,
+        "tracked": 88,
+        "found": 95,
+        "same": 61
+      },
+      "common": {
+        "total": 45,
+        "tracked": 45,
+        "found": 33,
+        "same": 32
+      },
+      "long": {
+        "total": 17,
+        "tracked": 13,
+        "found": 10,
+        "same": 4
+      },
+      "common_long": {
+        "total": 6,
+        "tracked": 6,
+        "found": 2,
+        "same": 2
+      }
+    }
+  }
+}

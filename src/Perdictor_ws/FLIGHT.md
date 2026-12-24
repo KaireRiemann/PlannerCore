@@ -1,5 +1,7 @@
 # 移动雷达下的动态目标检测与预测
 
+本文记录上一版移动前端。当前 mobile.launch 默认启用[时序分类和遮挡恢复](RECOVERY.md)，复现本页方案请加 `learned:=false`。
+
 [144 秒回放](src/trajectory_predictor/results/flight/flight.mp4) · [完整指标](src/trajectory_predictor/results/flight/benchmark.json) · [设备与扰动](src/trajectory_predictor/results/flight/stress.json) · [四份用于回放的逐帧记录](src/trajectory_predictor/results/flight) · [启动入口](src/trajectory_predictor/launch/mobile.launch)
 
 主种子下，移动前端在开阔场找到了有回波目标的 98.4%，在森林找到了 39.4%。森林中 47.0% 的目标时刻没有回波，另有 32.1% 有回波但未匹配。密林仍有严重漏检，不能把没有输出解释成可以通行。
@@ -91,7 +93,7 @@
 source /opt/ros/noetic/setup.bash
 catkin_make -j4
 source devel/setup.bash
-roslaunch trajectory_predictor mobile.launch device:=cuda python:=/root/yopo_train/bin/python
+roslaunch trajectory_predictor mobile.launch learned:=false device:=cuda python:=/root/yopo_train/bin/python
 ```
 
 本地雷达系输入增加 `cloud:=/points_deskewed sensor_frame:=lidar odom:=/lidar_odometry`，话题与坐标名按实际设置。旧 cloud.launch 保持固定视点默认值。以下命令运行同一仿真和全套 22 组 ROS 对照，绘图使用可读的中文字体文件。
