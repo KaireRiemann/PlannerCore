@@ -17,6 +17,22 @@ foreach(degree IN ITEMS 5 7)
   add_test(NAME ${target} COMMAND ${target})
 endforeach()
 
+if(REAL_PLANNER_DIR)
+  find_path(ROS_INCLUDE_DIR std_msgs/ColorRGBA.h HINTS /opt/ros/noetic/include)
+  foreach(degree IN ITEMS 5 7)
+    set(target backend_compare_${degree})
+    add_executable(${target} compare.cpp reference.cpp
+      "${REAL_PLANNER_DIR}/src/utils/trajectory.cpp" "${REAL_PLANNER_DIR}/src/utils/piece.cpp"
+      "${REAL_PLANNER_DIR}/src/utils/root_finder.cpp")
+    target_compile_definitions(${target} PRIVATE USE_ROS1 BACKEND_DEGREE=${degree})
+    target_compile_definitions(${target} PRIVATE FOREST_FILE="${CMAKE_CURRENT_SOURCE_DIR}/forest.txt")
+    target_include_directories(${target} SYSTEM PRIVATE "${REAL_PLANNER_DIR}/include"
+      "${REAL_PLANNER_DIR}/../map_manager/include" "${ROS_INCLUDE_DIR}")
+    target_link_libraries(${target} PRIVATE offline_backend)
+    add_test(NAME ${target} COMMAND ${target})
+  endforeach()
+endif()
+
 if(TARGET mapping_line_scene)
   add_executable(backend_preview_check preview.cpp)
   target_link_libraries(backend_preview_check PRIVATE offline_backend mapping_line_scene)
