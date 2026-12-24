@@ -16,6 +16,9 @@ using GridIndex = Eigen::Vector3i;
 constexpr std::size_t quintic_degree = 5;
 using BezierPiece = std::array<Position, quintic_degree + 1>;
 
+constexpr std::size_t septic_degree = 7;
+using SepticPiece = std::array<Position, septic_degree + 1>;
+
 enum class Cell { Outside, Unknown, Occupied, RecentHit, Unverified, Expired, Free };
 enum class Verdict { Clear, Blocked, Indeterminate };
 
@@ -113,6 +116,15 @@ public:
      * @return 所有子段通过时 Clear，曲线上有碰撞见证时 Blocked，其他情况 Indeterminate。
      */
     Verdict checkMotion(const BezierPiece &controls_m, const Query &query,
+                        std::size_t split_budget) const;
+
+    /** @brief 验证七次 Bernstein 静态扫掠体，使用与五次相同的全局二分预算。
+     * @param controls_m 世界系控制点（米），按归一化相位升序排列，仅调用时借用。
+     * @param query 覆盖整段的最晚使用时间及机体包络。
+     * @param split_budget 所有子段共享的二分次数上限。
+     * @return 严格覆盖返回 Clear，碰撞见证返回 Blocked，证据或预算不足返回 Indeterminate。
+     */
+    Verdict checkMotion(const SepticPiece &controls_m, const Query &query,
                         std::size_t split_budget) const;
 
     /** @brief 验证折线各边的轴对齐外包盒，按给定余量对参考点空间扩张。

@@ -68,6 +68,16 @@ void checkCurve(const MapView &view) {
     require(view.checkMotion(curve, fresh, 0) == Verdict::Indeterminate, "split budget");
     require(view.checkMotion(curve, fresh, 8) == Verdict::Clear, "subdivision");
 
+    // 七次同样只凭曲线上见证拒绝，预算耗尽不得放行。
+    SepticPiece septic;
+    septic.fill(start_m);
+    constexpr auto middle = septic_degree / 2;
+    septic[middle].y() = 1.2;
+    require(view.checkMotion(septic, fresh, 0) == Verdict::Indeterminate, "septic budget");
+    require(view.checkMotion(septic, fresh, 8) == Verdict::Clear, "septic subdivision");
+    septic.fill(Position{6.5, 0.5, 0.5});
+    require(view.checkMotion(septic, fresh, 8) == Verdict::Blocked, "septic hit");
+
     // 两个端点都安全，曲线中点位于新命中格内部。
     curve.fill(Position{6.8, 0.5, 0.5});
     curve.front() = start_m;

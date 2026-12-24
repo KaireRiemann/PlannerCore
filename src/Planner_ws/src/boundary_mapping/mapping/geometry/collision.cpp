@@ -41,9 +41,10 @@ bool intersects(const Segment &segment, const Box &box) {
  * @param[out] left 前半段控制点，必须独立于后半段。
  * @param[out] right 后半段控制点。
  */
-void split(BezierPiece piece, BezierPiece &left, BezierPiece &right) {
-    for (std::size_t level = 0; level <= quintic_degree; ++level) {
-        const auto last = quintic_degree - level;
+template<typename Piece>
+void split(Piece piece, Piece &left, Piece &right) {
+    for (std::size_t level = 0; level < piece.size(); ++level) {
+        const auto last = piece.size() - 1 - level;
         left[level] = piece.front();
         right[last] = piece[last];
         for (std::size_t index = 0; index < last; ++index) {
@@ -59,7 +60,8 @@ void split(BezierPiece piece, BezierPiece &left, BezierPiece &right) {
  * @param query 覆盖全段的时效与机体包络。
  * @return 包围盒完全通过或端点确认碰撞时返回对应结论，否则需要继续细分。
  */
-Verdict classifyPiece(const MapView &view, const BezierPiece &piece, const Query &query) {
+template<typename Piece>
+Verdict classifyPiece(const MapView &view, const Piece &piece, const Query &query) {
     Box hull{piece.front(), piece.front()};
     for (const auto &point : piece) {
         hull.lower_m = hull.lower_m.cwiseMin(point);
@@ -76,6 +78,48 @@ Verdict classifyPiece(const MapView &view, const BezierPiece &piece, const Query
         }
     }
     return Verdict::Indeterminate;
+}
+
+
+/** @brief 共享五次和七次静态曲线的保守细分检查。
+ * @param view 调用期只读地图。
+ * @param controls_m 同一世界系下的控制点（米）。
+ * @param query 整个扫掠区间的最晚使用时间及机体包络。
+ * @param split_budget 全部子树共享的二分预算。
+ * @return 全部区域通过时为 Clear，端点确认命中时为 Blocked，否则为 Indeterminate。
+ */
+template<typename Piece>
+Verdict checkSweep(const MapView &view, const Piece &controls_m, const Query &query,
+                   std::size_t split_budget) {
+    if (!query.isValid() || query.until_ns < view.stampNs()) {
+        return Verdict::Indeterminate;
+    }
+    for (const auto &point : controls_m) {
+        if (!point.allFinite()) {
+            return Verdict::Indeterminate;
+        }
+    }
+
+    // 深度优先、先左后右。全局预算限制总工作量而非每个子树的深度。
+    std::vector<Piece> pending{controls_m};
+    while (!pending.empty()) {
+        const auto piece = pending.back();
+        pending.pop_back();
+        const auto verdict = classifyPiece(view, piece, query);
+        if (verdict == Verdict::Clear) {
+            continue;
+        }
+        if (verdict == Verdict::Blocked || !split_budget) {
+            return verdict;
+        }
+        --split_budget;
+        Piece left;
+        Piece right;
+        split(piece, left, right);
+        pending.push_back(right);
+        pending.push_back(left);
+    }
+    return Verdict::Clear;
 }
 
 } // namespace
@@ -151,35 +195,12 @@ Verdict MapView::checkRegion(const Box &region, const Query &query) const {
 
 Verdict MapView::checkMotion(const BezierPiece &controls_m, const Query &query,
                              std::size_t split_budget) const {
-    if (!query.isValid() || query.until_ns < stamp_ns_) {
-        return Verdict::Indeterminate;
-    }
-    for (const auto &point : controls_m) {
-        if (!point.allFinite()) {
-            return Verdict::Indeterminate;
-        }
-    }
+    return checkSweep(*this, controls_m, query, split_budget);
+}
 
-    // 深度优先、先左后右。全局预算限制总工作量而非每个子树的深度。
-    std::vector<BezierPiece> pending{controls_m};
-    while (!pending.empty()) {
-        const auto piece = pending.back();
-        pending.pop_back();
-        const auto verdict = classifyPiece(*this, piece, query);
-        if (verdict == Verdict::Clear) {
-            continue;
-        }
-        if (verdict == Verdict::Blocked || !split_budget) {
-            return verdict;
-        }
-        --split_budget;
-        BezierPiece left;
-        BezierPiece right;
-        split(piece, left, right);
-        pending.push_back(right);
-        pending.push_back(left);
-    }
-    return Verdict::Clear;
+Verdict MapView::checkMotion(const SepticPiece &controls_m, const Query &query,
+                             std::size_t split_budget) const {
+    return checkSweep(*this, controls_m, query, split_budget);
 }
 
 } // namespace mapping::planning
