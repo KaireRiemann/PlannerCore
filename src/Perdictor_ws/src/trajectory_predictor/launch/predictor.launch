@@ -1,6 +1,9 @@
 <launch>
     <arg name="input" default="mapping"/>
     <arg name="mode" default="adaptive"/>
+    <arg name="quality" default="false"/>
+    <arg name="screen" default="false"/>
+    <arg name="refine" default="false"/>
     <arg name="device" default="cpu"/>
     <arg name="python" default="/usr/bin/python3"/>
     <arg name="frame" default="world"/>
@@ -13,6 +16,11 @@
           launch-prefix="$(arg python)" output="screen" required="true">
         <rosparam command="load" ns="tracking" file="$(find trajectory_predictor)/config/tracking.yaml"/>
         <param name="tracking/resolution_m" value="$(arg resolution)" type="double"/>
+        <param name="quality" value="$(arg quality)" type="bool"/>
+        <param name="refine" value="$(arg refine)" type="bool"/>
+        <param name="screen" value="$(arg screen)" type="bool"/>
+        <param name="center_weights" value="$(find trajectory_predictor)/weights/center.pt"/>
+        <param name="quality_weights" value="$(find trajectory_predictor)/weights/quality.pt"/>
         <param name="input" value="$(arg input)"/>
         <param name="device" value="$(arg device)"/>
         <param name="mode" value="$(arg mode)"/>

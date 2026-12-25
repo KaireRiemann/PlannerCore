@@ -17,7 +17,7 @@ from perdictor.frontend.detector import Detector
 from perdictor.frontend.recovery import Recovery, RecoveryDetector
 from perdictor.io.checkpoint import load_patch, load_sparse
 from perdictor.frontend.types import Settings
-from perdictor.io.ros import decode_cloud
+from perdictor.io.ros import decode_cloud, quality_message
 from perdictor.frontend.visibility import Visibility
 
 QUEUE_DEPTH = 4
@@ -34,11 +34,13 @@ class CloudTracker:
             raise ValueError("Invalid sensor/world frame configuration")
         visibility = Visibility(**rospy.get_param("~visibility")) if rospy.get_param("~mobile", False) else None
         device = rospy.get_param("~device")
+        self.has_quality = False
         if rospy.get_param("~learned", False):
             if visibility is None:
                 raise ValueError("The temporal patch model requires a mobile depth history")
             policy = Recovery(**rospy.get_param("~recovery"))
             model = load_patch(Path(rospy.get_param("~patch_weights")))
+            self.has_quality = policy.imm and policy.accumulate
             sparse = load_sparse(Path(rospy.get_param("~sparse_weights"))) if policy.accumulate else None
             self.detector = RecoveryDetector(cfg, visibility, policy, model, device, sparse)
             rospy.loginfo("Temporal point classifier on %s, policy %s", device, policy)
@@ -87,11 +89,15 @@ class CloudTracker:
             try:
                 points = self.register(cloud, pose, origin)
                 measured = self.detector.update(cloud.header.stamp.to_nsec(), points, origin)
+                quality = []
+                if self.has_quality:
+                    snapshot = self.detector.evidence(measured, origin)
+                    quality = [quality_message(key, data) for key, data in snapshot.items()]
             except (ValueError, RuntimeError, OverflowError, np.linalg.LinAlgError) as error:
                 rospy.logerr_throttle(LOG_INTERVAL_S, str(error))
                 return
             targets = [Target(id=key, center=Point(*value)) for key, value in measured.items()]
-            self.publisher.publish(TargetArray(header=pose.header, targets=targets))
+            self.publisher.publish(TargetArray(header=pose.header, targets=targets, quality=quality))
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ class Targets(unittest.TestCase):
         for index in range(1, OBSERVATIONS + 1):
             header = Header(stamp=rospy.Time.from_sec(index * STEP_S), frame_id="world")
             targets.reverse()
-            publisher.publish(TargetArray(header, targets))
+            publisher.publish(TargetArray(header=header, targets=targets))
             response = received.get(timeout=TIMEOUT_S)
             self.assertEqual(response.header.stamp, header.stamp)
             self.assertEqual({item.id: item.observed for item in response.predictions}, centers)
@@ -39,10 +39,10 @@ class Targets(unittest.TestCase):
             self.assertEqual(item.method, "direct")
 
         # 重复输入不得刷新轨迹，下一次有效的空批次只能为空。
-        publisher.publish(TargetArray(header, targets))
+        publisher.publish(TargetArray(header=header, targets=targets))
         rospy.sleep(STEP_S)
         header.stamp = rospy.Time.from_sec((OBSERVATIONS + 1) * STEP_S)
-        publisher.publish(TargetArray(header, []))
+        publisher.publish(TargetArray(header=header, targets=[]))
         self.assertFalse(received.get(timeout=TIMEOUT_S).predictions)
 
 

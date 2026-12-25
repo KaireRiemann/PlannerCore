@@ -47,7 +47,14 @@ def record(message: PredictionArray) -> dict:
                      future=[xyz(point) for point in item.future]) for item in message.predictions]
     coasts = [dict(id=item.id, center=xyz(item.estimated),
                    age_s=(message.header.stamp - item.last_observation).to_sec()) for item in message.coasts]
-    return dict(observed=observed, coasts=coasts)
+    # 保存实测对应的逐步分位数，旧模型没有区间时保持归档格式。
+    for item, record_item in zip(message.predictions, observed):
+        if item.radius90_m:
+            record_item["radius90_m"] = list(item.radius90_m)
+    result = dict(observed=observed, coasts=coasts)
+    if message.rejected_ids:
+        result["rejected"] = list(message.rejected_ids)
+    return result
 
 
 class Simulation:
@@ -64,7 +71,8 @@ class Simulation:
                          for name in ("environment", "seed", "episodes", "mode", "device", "pace",
                                       "frontend", "geometry", "fusion", "flight", "empty",
                                       "mobile", "consistency", "learned", "adaptive_range",
-                                      "search", "occlusion", "accumulate", "imm", "reidentify")}
+                                      "search", "occlusion", "accumulate", "imm", "reidentify",
+                                      "quality", "screen", "refine")}
         if self.settings["frontend"] not in ("mapping", "cloud"):
             raise ValueError("Expected mapping or cloud")
         if self.settings["environment"] not in ("arena", "forest") or self.settings["episodes"] <= 0:

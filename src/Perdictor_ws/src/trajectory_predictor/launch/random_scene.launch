@@ -11,6 +11,9 @@
     <arg name="seed" default="2301"/>
     <arg name="episodes" default="12"/>
     <arg name="mode" default="adaptive"/>
+    <arg name="quality" default="false"/>
+    <arg name="screen" default="false"/>
+    <arg name="refine" default="false"/>
     <arg name="frontend" default="mapping"/>
     <arg name="flight" default="false"/>
     <arg name="mobile" default="$(arg flight)"/>
@@ -51,6 +54,9 @@
     <include file="$(find trajectory_predictor)/launch/predictor.launch">
         <arg name="input" value="$(eval 'targets' if arg('frontend') == 'cloud' else 'mapping')"/>
         <arg name="targets" value="/cloud_tracker/targets"/>
+        <arg name="quality" value="$(arg quality)"/>
+        <arg name="refine" value="$(arg refine)"/>
+        <arg name="screen" value="$(arg screen)"/>
         <arg name="mode" value="$(arg mode)"/>
         <arg name="device" value="$(arg device)"/>
         <arg name="python" value="$(arg python)"/>
@@ -85,6 +91,9 @@
         <param name="bag" value="$(arg bag)"/>
         <param name="seed" value="$(arg seed)" type="int"/>
         <param name="episodes" value="$(arg episodes)" type="int"/>
+        <param name="quality" value="$(arg quality)" type="bool"/>
+        <param name="refine" value="$(arg refine)" type="bool"/>
+        <param name="screen" value="$(arg screen)" type="bool"/>
         <param name="mode" value="$(arg mode)"/>
         <param name="device" value="$(arg device)"/>
         <param name="pace" value="$(arg pace)" type="bool"/>

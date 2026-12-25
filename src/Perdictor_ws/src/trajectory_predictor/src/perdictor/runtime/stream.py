@@ -1,7 +1,7 @@
 """流式目标历史，分离当前观测、匀速基线和学习预测。"""
 from collections import deque
 from dataclasses import dataclass
-from typing import Dict
+from typing import Dict, Optional
 
 import numpy as np
 import torch
@@ -15,11 +15,17 @@ class Trajectory:
     method: str
     observations: int
     future_m: np.ndarray
+    radius90_m: Optional[np.ndarray] = None
 
     def isValid(self) -> bool:
         """@brief 检查输出形状、数值和有效观测数。
         @return 合法三维轨迹返回真。
         """
+        if self.radius90_m is not None:
+            if self.radius90_m.shape != (HORIZON,) or not np.isfinite(self.radius90_m).all():
+                return False
+            if not (self.radius90_m > 0).all():
+                return False
         return (1 <= self.observations <= HISTORY and self.future_m.shape == (HORIZON, XYZ)
                 and bool(np.isfinite(self.future_m).all()))
 
@@ -87,6 +93,15 @@ class Stream:
         @return 仅当前真实观测的预测。缺测估计另存于 coasts，下一帧替换。非法输入抛异常。
         """
         forecasts = self.measure(stamp_ns, targets)
+        self.advance(stamp_ns, targets, forecasts)
+        return forecasts
+
+    def advance(self, stamp_ns: int, targets: Positions, forecasts: Dict[int, Trajectory]):
+        """@brief 仅缓存已接受的预测，当前被拒绝的候选同时取消相同 ID 的旧外推。
+        @param stamp_ns 当前采样纳秒，严格递增。
+        @param targets 完整实测候选，世界系米，包括被质量筛选拒绝的 ID。
+        @param forecasts 本帧最终发布的预测，按目标 ID 对齐。
+        """
         self.coasts = {}
         # 禁止用本次外推刷新生存时间，超过预测时域也不延长末点。
         for key, saved in list(self.cache.items()):
@@ -106,7 +121,6 @@ class Stream:
             if prediction.observations >= 2 and prediction.isValid():
                 path = np.vstack((targets[key], prediction.future_m))
                 self.cache[key] = LastForecast(stamp_ns, path)
-        return forecasts
 
     @torch.inference_mode()
     def measure(self, stamp_ns: int, targets: Positions) -> Dict[int, Trajectory]:

@@ -1,0 +1,21 @@
+# 与同批次实测 ID 一一对应。点数为实际入簇点，非真值回波数。
+uint64 id
+uint32 points
+uint32 strong
+float64 patch_score
+float64 sparse_score
+float64 cv_probability
+float64 brake_probability
+# 自上次实测的秒数，新轨迹为零。
+float64 gap_s
+bool recovered
+bool fitted
+bool sphere
+# 世界坐标系，方差为六维状态协方差的对角项。
+geometry_msgs/Vector3 velocity_m_s
+geometry_msgs/Vector3 imm_velocity_m_s
+geometry_msgs/Vector3 position_var_m2
+geometry_msgs/Vector3 velocity_var_m2_s2
+geometry_msgs/Vector3 offset_m
+geometry_msgs/Vector3 extent_m
+geometry_msgs/Vector3 ray_m

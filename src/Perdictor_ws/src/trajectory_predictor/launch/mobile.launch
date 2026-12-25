@@ -13,6 +13,9 @@
     <arg name="cloud" default="/cloud_registered"/>
     <arg name="odom" default="/Odometry"/>
     <arg name="mode" default="adaptive"/>
+    <arg name="quality" default="$(eval arg('mode') == 'adaptive' and arg('learned') and arg('accumulate') and arg('imm'))"/>
+    <arg name="screen" default="$(eval arg('mode') == 'adaptive' and arg('learned') and arg('accumulate') and arg('imm'))"/>
+    <arg name="refine" default="$(eval arg('quality') and arg('screen'))"/>
     <include file="$(find trajectory_predictor)/launch/cloud.launch">
         <arg name="learned" value="$(arg learned)"/>
         <arg name="adaptive_range" value="$(arg adaptive_range)"/>
@@ -33,6 +36,9 @@
         <arg name="input" value="targets"/>
         <arg name="targets" value="/cloud_tracker/targets"/>
         <arg name="frame" value="$(arg frame)"/>
+        <arg name="quality" value="$(arg quality)"/>
+        <arg name="refine" value="$(arg refine)"/>
+        <arg name="screen" value="$(arg screen)"/>
         <arg name="mode" value="$(arg mode)"/>
         <arg name="device" value="$(arg device)"/>
         <arg name="python" value="$(arg python)"/>
