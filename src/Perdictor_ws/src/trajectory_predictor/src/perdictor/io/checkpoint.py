@@ -52,3 +52,20 @@ def load_patch(path: Path):
     if not all(torch.isfinite(value).all() for value in model.parameters()):
         raise ValueError("Invalid patch classifier weights")
     return model.eval()
+
+
+def load_sparse(path: Path):
+    """@brief 加载冻结的跨帧运动补偿判别器，仅接收本地可信权重。
+    @param path PyTorch 权重文件路径。
+    @return CPU 上独立模型，版本错误、布局不符或含非有限参数时拒绝启动。
+    """
+    from perdictor.frontend.accumulation import SparseNet, VERSION as SPARSE_VERSION
+
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if state.get("version") != SPARSE_VERSION:
+        raise ValueError("Sparse classifier version mismatch")
+    model = SparseNet()
+    model.load_state_dict(state["model"])
+    if not all(torch.isfinite(value).all() for value in model.parameters()):
+        raise ValueError("Invalid sparse classifier weights")
+    return model.eval()
