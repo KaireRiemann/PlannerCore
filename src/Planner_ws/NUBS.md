@@ -2,6 +2,8 @@
 
 [轨迹入口](src/motion_planner/include/motion_planner/trajectory/nubs_trajectory.hpp)和[最小导数能量](src/motion_planner/include/motion_planner/trajectory/minimum_energy.hpp)为 C++17 header-only 实现，依赖 Eigen。catkin 导出头文件目录，独立项目也可直接加入 `src/motion_planner/include`。运行时无需 ROS、地图、优化器或原版工作空间。当前 ROS 节点沿用直线预览。
 
+[空间能量 Hessian 与 L-BFGS 实测](CURVATURE.md)给出跳跃法、Gram 法、数值回退和同质量对照。离线回放保留标量默认值，追加 `guide jump` 或 `guide gram` 可启用空间预条件。
+
 ## 输入与输出
 
 `motion_planner::trajectory::NUBSTrajectory<Dim, Degree>` 要求维度 Dim 为正整数，次数 p=Degree 为正奇数。编译期由次数确定能量导数阶 s=(p+1)/2，类中记为 `derivative_order`。三维五次与七次分别写作 `NUBSTrajectory<3, 5>` 和 `NUBSTrajectory<3, 7>`。原版 `BlockTrajectory<S>` 的参数则是 s=(p+1)/2。

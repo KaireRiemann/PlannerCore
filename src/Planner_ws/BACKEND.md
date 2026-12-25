@@ -2,6 +2,8 @@
 
 [第一阶段收敛实测](CONVERGENCE.md)记录首次阶段设置、质量门槛、实际 FastLbfgs 对照及长预算结果。本文保留统一求解器下的代价和梯度基线。
 
+[空间能量 Hessian 与 L-BFGS 实测](CURVATURE.md)给出跳跃法、Gram 法、数值回退和同质量对照。离线回放保留标量默认值，追加 `guide jump` 或 `guide gram` 可启用空间预条件。
+
 ## 交付范围
 
 1. [固定请求与泛函](src/motion_planner/src/optimization/problem/problem.hpp)固定世界坐标系下的首尾物理导数、每段走廊、时间和种子。支持三维五次与七次，端点固定，联合优化 M−1 个三维内点与 M 个时长。沿用 [NUBS 核](NUBS.md) 的奇数次约束。求解、验证和地图回放相互独立。
