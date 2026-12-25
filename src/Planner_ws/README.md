@@ -23,6 +23,8 @@ source devel/setup.bash
 
 [空间能量 Hessian 与 L-BFGS 实测](CURVATURE.md)给出跳跃法、Gram 法、数值回退和同质量对照。离线回放保留标量默认值，追加 `guide jump` 或 `guide gram` 可启用空间预条件。
 
+[时空能量 Hessian 与两次 Jump 回代](COUPLING.md)给出 U、K 的局部解析微分、完整 Hessian 向量积、短段压力测试和同质量计时。离线追加 `guide coupled_quarter` 可复现森林仿真使用的缓存 1/4 耦合模式。
+
 ## 森林仿真和 RViz
 
 在独立 ROS master 和已加载 devel 环境的 Noetic 容器里启动[联合森林仿真](src/motion_planner/launch/planner_forest.launch)。此入口会设置全局 /use_sim_time，已有实机环境请另用单独的 master。

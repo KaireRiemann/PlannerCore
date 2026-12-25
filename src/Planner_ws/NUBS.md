@@ -4,6 +4,8 @@
 
 [空间能量 Hessian 与 L-BFGS 实测](CURVATURE.md)给出跳跃法、Gram 法、数值回退和同质量对照。离线回放保留标量默认值，追加 `guide jump` 或 `guide gram` 可启用空间预条件。
 
+[时空能量 Hessian 与两次 Jump 回代](COUPLING.md)给出 U、K 的局部解析微分、完整 Hessian 向量积、短段压力测试和同质量计时。离线追加 `guide coupled_quarter` 可复现森林仿真使用的缓存 1/4 耦合模式。
+
 ## 输入与输出
 
 `motion_planner::trajectory::NUBSTrajectory<Dim, Degree>` 要求维度 Dim 为正整数，次数 p=Degree 为正奇数。编译期由次数确定能量导数阶 s=(p+1)/2，类中记为 `derivative_order`。三维五次与七次分别写作 `NUBSTrajectory<3, 5>` 和 `NUBSTrajectory<3, 7>`。原版 `BlockTrajectory<S>` 的参数则是 s=(p+1)/2。
