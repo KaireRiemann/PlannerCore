@@ -25,6 +25,9 @@ public:
 
 private:
     using Index = Eigen::Index;
+    // 能量算子复制本次网格的插值因子与局部提取行，不向调用方暴露可变工作区。
+    template<int, int>
+    friend class SpatialHessian;
     using Extraction = detail::Extraction<Degree>;
     static constexpr int order = Degree + 1;
     static constexpr int storage = Dim == 1 ? Eigen::ColMajor : Eigen::RowMajor;
