@@ -1,0 +1,39 @@
+<launch>
+  <!-- 独立仿真 master。渲染器只接收理想执行器命令，真值不接入规划。 -->
+  <arg name="rviz" default="true"/>
+  <arg name="height_m" default="2.0"/>
+  <arg name="resolution" default="0.3333333333333333"/>
+  <arg name="metric" default="jump"/>
+  <arg name="config" default="$(find motion_planner)/config/navigation.yaml"/>
+  <param name="/use_sim_time" value="false"/>
+  <node pkg="boundary_mapping" type="forest_live" name="forest_sim" required="true" output="log">
+    <param name="ideal_tracking" value="true"/>
+    <param name="lidar" value="2"/>
+    <remap from="~reference" to="/planner/sim_reference"/>
+    <remap from="~cloud" to="/cloud_registered"/>
+    <remap from="~odom" to="/Odometry"/>
+  </node>
+  <rosparam ns="planner" command="load" file="$(arg config)"/>
+  <param name="planner/click_height_m" value="$(arg height_m)"/>
+  <param name="planner/metric" value="$(arg metric)"/>
+  <remap from="planner/goal" to="/move_base_simple/goal"/>
+  <include file="$(find boundary_mapping)/launch/mapping.launch">
+    <arg name="runtime_package" value="motion_planner"/>
+    <arg name="runtime_type" value="navigation_node"/>
+    <arg name="retain_static_evidence" value="true"/>
+    <arg name="has_body_velocity" value="true"/>
+    <arg name="publish_forest_tf" value="true"/>
+    <arg name="database" value=":memory:"/>
+    <arg name="map_id" value="navigation_forest"/>
+    <arg name="resolution" value="$(arg resolution)"/>
+    <arg name="observation_frames" value="8"/>
+    <arg name="range" value="12.0"/>
+    <arg name="blind" value="0.2"/>
+    <arg name="lidar_translation" value="[0.0,0.0,0.0]"/>
+    <arg name="lidar_rotation" value="[1,0,0,0,1,0,0,0,1]"/>
+  </include>
+  <node if="$(arg rviz)" pkg="rviz" type="rviz" name="planner_rviz"
+        args="-d $(find motion_planner)/launch/navigation.rviz" output="log">
+    <env name="DISABLE_ROS1_EOL_WARNINGS" value="1"/>
+  </node>
+</launch>

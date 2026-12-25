@@ -1,0 +1,15 @@
+# 仅用于静态森林的理想跟踪，时间为秒，距离为米。
+horizon_m: 3.5
+edge_m: 1.6
+expansion_m: 0.65
+max_expanded: 4000
+half_extent_m: 0.20
+search_margin_m: 0.08
+evidence_s: 8.0
+timeout_s: 0.50
+lead_s: 0.15
+replan_s: 0.35
+settle_s: 0.50
+tolerance_m: 0.15
+tolerance_m_s: 0.10
+tracking_m: 0.25

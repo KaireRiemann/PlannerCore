@@ -1,0 +1,124 @@
+#pragma once
+
+#include "frontend/search/local_route.hpp"
+#include "optimization/solver/preconditioner.hpp"
+#include <boundary_mapping/map_sample.hpp>
+#include <memory>
+
+namespace motion_planner::navigation {
+
+using Sample = std::shared_ptr<const mapping::planning::MapSample>;
+using State = Eigen::Matrix<double, 3, 4>;
+enum Derivative { Location, Speed, Acceleration, Jerk };
+constexpr int degree = mapping::planning::septic_degree;
+constexpr double ns_per_s = 1e9;
+
+struct Settings {
+    SearchOptions search;
+    optimization::MetricOptions metric{optimization::MetricMode::Spatial, trajectory::EnergyForm::Jump};
+    double half_extent_m = 0.2;
+    double search_margin_m = 0.08;
+    double evidence_s = 8.0;
+    double timeout_s = 0.5;
+    double lead_s = 0.15;
+    double replan_s = 0.55;
+    double settle_s = 0.5;
+    double tolerance_m = 0.15;
+    double tolerance_m_s = 0.1;
+    double tracking_m = 0.25;
+    double click_height_m = 2.0;
+
+    /** @brief 校验静态仿真的时域与机体约束，仅消费已解析的度量策略。
+     * @return 时间预算有序且所有限值有限为真。
+     */
+    bool isValid() const {
+        const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
+        return metric.isValid() && std::isfinite(search_margin_m) && search_margin_m >= 0 &&
+               search.isValid() && positive(half_extent_m) && positive(timeout_s) &&
+               positive(evidence_s) && evidence_s > timeout_s + lead_s && positive(lead_s) &&
+               evidence_s < std::numeric_limits<std::uint32_t>::max() && positive(replan_s) &&
+               replan_s > lead_s && positive(settle_s) && positive(tolerance_m) &&
+               positive(tolerance_m_s) && positive(tracking_m) && std::isfinite(click_height_m);
+    }
+};
+
+struct Request {
+    Sample sample;
+    State head = State::Zero();
+    Position goal_m = Position::Zero();
+    double switch_s = 0.0;
+    std::uint64_t generation = 0;
+    std::uint64_t parent = 0;
+    Clock::time_point deadline;
+
+    /** @brief 检查单任务的地图、未来边界及绝对 ROS 切换秒。
+     * @return 所有边界有限、地图与任务有效时为真。
+     */
+    bool isValid() const {
+        return sample && sample->isValid() && generation > 0 && head.allFinite() &&
+               goal_m.allFinite() && std::isfinite(switch_s) && switch_s >= sample->view->stampNs() / ns_per_s;
+    }
+};
+
+struct Flight {
+    using Polynomial = Eigen::Matrix<double, degree + 1, 3>;
+    Route route;
+    std::vector<Polynomial> coefficients;
+    std::vector<mapping::planning::SepticPiece> polygons;
+    std::vector<double> ends_s;
+    double start_s = 0.0;
+    std::uint64_t generation = 0;
+    std::uint64_t parent = 0;
+    int iterations = 0;
+    bool braking = false;
+
+    /** @brief 检查已通过优化器硬复核的不可变七次轨迹的时域与分段。
+     * @return 每段均有有序时间、系数与走廊时为真。
+     */
+    bool isValid() const;
+    /** @brief 对轨迹按真实秒数求值，域外夹持到最近端点。
+     * @param stamp_s ROS 绝对秒，必须有限。
+     * @return 世界系位置及一至三阶时间导数，单位 m、m/s、m/s²、m/s³。
+     */
+    State evaluate(double stamp_s) const;
+    /** @brief 在新地图上仅对尚未执行的曲线逐段连续复核。
+     * @param map 当前冻结快照。
+     * @param settings 机体和证据配置。
+     * @param now_s ROS 绝对秒。
+     * @return 每段都覆盖至其结束时刻才为 Clear，缺证与碰撞分开报告。
+     */
+    Verdict review(const MapView &map, const Settings &settings, double now_s) const;
+};
+
+using Plan = std::shared_ptr<const Flight>;
+enum class Outcome { Ready, SearchFailed, SeedFailed, Infeasible, Unverified, Late, Error };
+
+struct Result {
+    Plan flight;
+    Outcome outcome = Outcome::Error;
+    double elapsed_ms = 0.0;
+
+    /** @brief 核对后台规划与可选轨迹的一致性。
+     * @return 仅成功状态持有有效曲线，且单调耗时合法时为真。
+     */
+    bool isValid() const {
+        return elapsed_ms >= 0 && std::isfinite(elapsed_ms) &&
+               (flight ? outcome == Outcome::Ready && flight->isValid() : outcome != Outcome::Ready);
+    }
+};
+
+/** @brief 在冻结快照上搜索、绑定时长并生成可静止停车的七次样条。
+ * @param job 独立规划请求，首端取自已执行轨迹或静止里程计。
+ * @param settings 只读配置，调用期间有效。
+ * @return 带诊断的候选，调用方提交前仍须按最新地图与执行世代复核。
+ */
+Result plan(const Request &job, const Settings &settings);
+
+/** @brief 后段失效时在当前参考点生成同 PVAJ 的短程停车轨，限静态仿真。
+ * @param job 在本控制周期起效的停车请求。
+ * @param settings 物理硬限制和地图证据预算。
+ * @return 通过运动学与最新地图全段复核的独立计划，无证实停车轨时为空。
+ */
+Plan brake(const Request &job, const Settings &settings);
+
+}  // namespace motion_planner::navigation

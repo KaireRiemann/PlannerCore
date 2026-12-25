@@ -1,0 +1,133 @@
+#include "io/ros1/flight_scene.hpp"
+#include <iomanip>
+#include <sstream>
+
+namespace motion_planner::navigation {
+namespace {
+using Marker = visualization_msgs::Marker;
+using Scene = visualization_msgs::MarkerArray;
+
+/** @brief 生成世界坐标点。
+ * @param position 世界系三轴数值，单位米。
+ * @return 复制后的点消息。
+ */
+geometry_msgs::Point world(const Position &position) {
+    geometry_msgs::Point result;
+    result.x = position.x();
+    result.y = position.y();
+    result.z = position.z();
+    return result;
+}
+
+/** @brief 添加一个带唯一序号的可视元素。
+ * @param[in,out] scene 当前帧消息，首项为清理命令。
+ * @param label 显示分组名。
+ * @param type RViz 图元类型。
+ * @param rgb 以十六进制 RRGGBB 表示的颜色。
+ * @param size_m 点直径、线宽或文字高度，米。
+ * @return 当前元素的可写借用，下一次添加前有效。
+ */
+Marker &add(Scene &scene, const std::string &label, int type, unsigned rgb, double size_m) {
+    auto &marker = scene.markers.emplace_back();
+    marker.header = scene.markers.front().header;
+    marker.ns = label;
+    marker.id = static_cast<int>(scene.markers.size());
+    marker.type = type;
+    marker.pose.orientation.w = 1.0;
+    marker.scale.x = size_m;
+    marker.scale.y = size_m;
+    marker.scale.z = size_m;
+    marker.color.r = ((rgb >> 16) & 255) / 255.0;
+    marker.color.g = ((rgb >> 8) & 255) / 255.0;
+    marker.color.b = (rgb & 255) / 255.0;
+    marker.color.a = 1.0;
+    return marker;
+}
+
+/** @brief 用折线显示测量轨迹或搜索引导。
+ * @param[in,out] scene 当前帧标记。
+ * @param path 世界系点序列（米）。
+ * @param label RViz 图层名。
+ * @param rgb 线条颜色。
+ * @param width_m 线宽（米）。
+ */
+void line(Scene &scene, const Path &path, const std::string &label, unsigned rgb, double width_m) {
+    if (path.size() < 2) {
+        return;
+    }
+    auto &marker = add(scene, label, Marker::LINE_STRIP, rgb, width_m);
+    for (const auto &position : path) {
+        marker.points.push_back(world(position));
+    }
+}
+
+/** @brief 显示从当前时刻起的剩余多项式及终点。
+ * @param[in,out] scene 当前帧标记。
+ * @param flight 只读计划，可为空。
+ * @param scheduled 是否为尚未生效的后继轨迹。
+ * @param now_s 当前绝对 ROS 秒。
+ */
+void curve(Scene &scene, const Plan &flight, bool scheduled, double now_s) {
+    if (!flight) {
+        return;
+    }
+    const double first_s = std::max(now_s, flight->start_s);
+    const double end_s = flight->start_s + flight->ends_s.back();
+    constexpr int samples = 64;
+    Path points;
+    for (int row = 0; row <= samples; ++row) {
+        const double stamp_s = first_s + (end_s - first_s) * row / samples;
+        points.push_back(flight->evaluate(stamp_s).col(Location));
+    }
+    const unsigned color = flight->braking ? 0xff624c : 0x24ffc0;
+    line(scene, points, scheduled ? "Pending" : "NUBS", scheduled ? 0xc28bff : color, 0.095);
+    if (!scheduled && !flight->route.final) {
+        add(scene, "Local stop", Marker::SPHERE, 0xff9b44, 0.28).pose.position = world(points.back());
+    }
+}
+}  // namespace
+
+Scene drawFlight(const Status &status, const NavigationStatus &message, const Path &trail) {
+    Scene scene;
+    auto &reset = scene.markers.emplace_back();
+    reset.header = message.header;
+    reset.action = Marker::DELETEALL;
+
+    // 走廊表示已含机体净空的参考点可行域。
+    if (const auto &active = status.executing) {
+        for (const auto &box : active->route.boxes) {
+            const Position extent = box.upper_m - box.lower_m;
+            auto &marker = add(scene, "Safe corridor", Marker::CUBE, 0x389eff, 1.0);
+            marker.pose.position = world((box.lower_m + box.upper_m) / 2.0);
+            marker.scale.x = extent.x();
+            marker.scale.y = extent.y();
+            marker.scale.z = extent.z();
+            marker.color.a = 0.17;
+        }
+        line(scene, active->route.raw_m, "Search", 0xa2afc0, 0.025);
+        line(scene, active->route.guide_m, "Guide", 0x36c9fd, 0.045);
+    }
+    curve(scene, status.executing, false, message.header.stamp.toSec());
+    curve(scene, status.scheduled, true, message.header.stamp.toSec());
+    line(scene, trail, "Odometry", 0xf2f7ff, 0.065);
+    if (status.goal_m) {
+        add(scene, "Goal", Marker::SPHERE, 0xff4767, 0.36).pose.position = message.goal;
+    }
+
+    // 状态文字跟随最新反馈，不能用理想参考冒充实测位置。
+    if (!trail.empty()) {
+        add(scene, "Vehicle", Marker::SPHERE, 0x329dff, 0.32).pose.position = world(trail.back());
+        auto &text = add(scene, "Navigation", Marker::TEXT_VIEW_FACING, 0xffffff, 0.28);
+        text.pose.position = world(trail.back() + Position(0, 0, 1.6));
+        std::ostringstream line_text;
+        line_text << message.phase << "   #" << status.sequence;
+        if (status.goal_m) {
+            line_text << "   " << std::fixed << std::setprecision(1)
+                      << (*status.goal_m - trail.back()).norm() << " m";
+        }
+        text.text = line_text.str();
+    }
+    return scene;
+}
+
+}  // namespace motion_planner::navigation

@@ -1,0 +1,65 @@
+#pragma once
+
+#include "runtime/navigation.hpp"
+#include <ros/ros.h>
+#include <mutex>
+#include <geometry_msgs/PoseStamped.h>
+#include <std_srvs/SetBool.h>
+#include <std_srvs/Trigger.h>
+
+namespace motion_planner::navigation {
+
+/** 地图写线程只交付快照。目标、执行和诊断由独立单线程回调队列串行处理。 */
+class Interface {
+    const Settings settings_;
+    Navigation controller_;
+    std::mutex mutex_;
+    Sample latest_;
+    Clock::time_point received_;
+    ros::Subscriber click_, goal_;
+    ros::ServiceServer cancel_, pause_;
+    ros::Publisher command_, status_, scene_;
+    ros::WallTimer timer_;
+    Path trail_;
+    double next_display_s_ = 0;
+
+    /** @brief 接收世界系目标，二维点击使用配置的高度。
+     * @param message 仅回调期间借用的目标，米。
+     * @param planar 是否来自 RViz 二维导航工具。
+     */
+    void acceptGoal(const geometry_msgs::PoseStamped &message, bool planar);
+    /** @brief 撤销导航任务，沿当前停车段结束。
+     * @param request 空请求。
+     * @param[out] response 返回已接受撤销的结果。
+     * @return 服务处理成功时为真。
+     */
+    bool cancel(std_srvs::Trigger::Request &request, std_srvs::Trigger::Response &response);
+    /** @brief 暂停或继续导航。
+     * @param request true 暂停。
+     * @param[out] response 记录处理结果。
+     * @return 服务处理成功时为真。
+     */
+    bool pause(std_srvs::SetBool::Request &request, std_srvs::SetBool::Response &response);
+    /** @brief 控制时钟推进和理想参考下发。
+     * @param event 单调调度事件，状态采样仍使用 ROS 时间。
+     */
+    void tick(const ros::WallTimerEvent &event);
+    /** @brief 降频发布状态及已执行航迹。
+     * @param stamp 当前 ROS 时间。
+     * @param sample 可以为空的只读快照。
+     */
+    void display(ros::Time stamp, const Sample &sample);
+
+public:
+    /** @brief 建立仿真专用命令与诊断通道。
+     * @param node 已绑定单线程队列的节点。
+     * @param settings 世界系导航参数副本。
+     */
+    Interface(ros::NodeHandle &node, Settings settings);
+    /** @brief 原子交付最新不可变地图，要求同一地图、世界系与时间递增。
+     * @param sample 由建图线程移动交付的地图和同步位姿，非法流抛异常。
+     */
+    void update(mapping::planning::MapSample sample);
+};
+
+}  // namespace motion_planner::navigation

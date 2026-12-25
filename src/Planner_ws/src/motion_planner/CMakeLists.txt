@@ -7,16 +7,20 @@ find_package(Threads REQUIRED)
 find_package(catkin REQUIRED COMPONENTS
   boundary_mapping geometry_msgs message_generation nav_msgs roscpp std_msgs std_srvs visualization_msgs)
 
-add_message_files(FILES PlannerStatus.msg)
-generate_messages(DEPENDENCIES std_msgs)
+add_message_files(FILES PlannerStatus.msg NavigationStatus.msg)
+generate_messages(DEPENDENCIES std_msgs geometry_msgs)
 catkin_package(INCLUDE_DIRS include DEPENDS EIGEN3
   CATKIN_DEPENDS boundary_mapping geometry_msgs message_runtime nav_msgs roscpp std_msgs std_srvs visualization_msgs)
 
 include(cmake/OfflineBackend.cmake)
 
 add_library(motion_runtime STATIC
+  src/frontend/search/local_route.cpp
+  src/planning/plan.cpp
+  src/execution/flight.cpp
   src/frontend/preview.cpp
   src/simulation/forest_preview.cpp
+  src/runtime/navigation.cpp
   src/runtime/supervisor.cpp)
 target_include_directories(motion_runtime PUBLIC src ${boundary_mapping_INCLUDE_DIRS})
 target_link_libraries(motion_runtime PUBLIC offline_backend Eigen3::Eigen Threads::Threads ${boundary_mapping_LIBRARIES})
@@ -27,13 +31,22 @@ add_dependencies(planner_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPOR
 target_include_directories(planner_node PRIVATE ${catkin_INCLUDE_DIRS})
 target_link_libraries(planner_node PRIVATE motion_runtime ${catkin_LIBRARIES})
 target_compile_options(planner_node PRIVATE -Wall -Wextra -Wpedantic)
-install(TARGETS planner_node planner_replay_5 planner_replay_7 RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+add_executable(navigation_node apps/navigation_node.cpp src/config/navigation.cpp src/io/ros1/navigation_io.cpp
+  src/io/ros1/flight_scene.cpp)
+add_dependencies(navigation_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+target_include_directories(navigation_node PRIVATE ${catkin_INCLUDE_DIRS})
+target_link_libraries(navigation_node PRIVATE motion_runtime ${catkin_LIBRARIES})
+target_compile_options(navigation_node PRIVATE -Wall -Wextra -Wpedantic)
+install(TARGETS navigation_node planner_node planner_replay_5 planner_replay_7 RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(DIRECTORY include/${PROJECT_NAME}/ DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION})
 install(DIRECTORY launch config DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
 
 if(CATKIN_ENABLE_TESTING)
   add_subdirectory(tests/trajectory)
   add_subdirectory(tests/backend)
+  add_executable(navigation_check tests/navigation_check.cpp)
+  target_link_libraries(navigation_check PRIVATE motion_runtime mapping_line_scene)
+  add_test(NAME navigation_check COMMAND navigation_check)
   find_package(rostest REQUIRED)
   add_rostest(tests/runtime.test DEPENDENCIES planner_node)
   add_rostest(tests/trajectory_preview.test DEPENDENCIES planner_node)

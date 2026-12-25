@@ -1,0 +1,37 @@
+#include "config/navigation.hpp"
+#include "config/replay_options.hpp"
+
+namespace motion_planner::navigation {
+
+Settings readSettings(const ros::NodeHandle &node) {
+    Settings settings;
+    const auto read = [&node](const std::string &key, auto &value) {
+        if (!node.getParam(key, value)) {
+            throw std::invalid_argument("missing or invalid navigation setting " + key);
+        }
+    };
+    read("horizon_m", settings.search.horizon_m);
+    read("edge_m", settings.search.edge_m);
+    read("expansion_m", settings.search.expansion_m);
+    read("max_expanded", settings.search.nodes);
+    settings.metric = optimization::parseMetric(node.param<std::string>("metric", "jump"));
+    read("half_extent_m", settings.half_extent_m);
+    read("search_margin_m", settings.search_margin_m);
+    read("evidence_s", settings.evidence_s);
+    read("timeout_s", settings.timeout_s);
+    read("lead_s", settings.lead_s);
+    read("replan_s", settings.replan_s);
+    read("settle_s", settings.settle_s);
+    read("tolerance_m", settings.tolerance_m);
+    read("tolerance_m_s", settings.tolerance_m_s);
+    read("tracking_m", settings.tracking_m);
+    read("click_height_m", settings.click_height_m);
+
+    // 校验各时钟预算的相对关系。
+    if (!settings.isValid()) {
+        throw std::invalid_argument("invalid state-to-state settings");
+    }
+    return settings;
+}
+
+}  // namespace motion_planner::navigation

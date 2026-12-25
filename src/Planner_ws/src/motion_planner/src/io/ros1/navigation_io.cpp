@@ -1,0 +1,185 @@
+#include "io/ros1/navigation_io.hpp"
+#include "io/ros1/flight_scene.hpp"
+#include <motion_planner/NavigationStatus.h>
+#include <nav_msgs/Odometry.h>
+#include <visualization_msgs/MarkerArray.h>
+
+namespace motion_planner::navigation {
+namespace {
+
+/** @brief 返回诊断用状态名。
+ * @param phase 当前导航状态。
+ * @return 进程生命周期内有效的常量字符串。
+ */
+const char *name(Phase phase) {
+    switch (phase) {
+        case Phase::WaitInput: return "WAIT_INPUT";
+        case Phase::WaitGoal: return "WAIT_GOAL";
+        case Phase::Planning: return "PLANNING";
+        case Phase::Executing: return "EXECUTING";
+        case Phase::Stopping: return "STOPPING";
+        case Phase::Paused: return "PAUSED";
+        case Phase::Recovery: return "RECOVERY";
+        case Phase::Settling: return "SETTLING";
+        case Phase::Arrived: return "ARRIVED";
+        case Phase::Fault: return "FAULT";
+    }
+    return "FAULT";
+}
+
+/** @brief 给出最近一次异步求解结果。
+ * @param result 求解退出阶段。
+ * @return 进程生命周期内有效的常量字符串。
+ */
+const char *outcome(Outcome result) {
+    switch (result) {
+        case Outcome::Ready: return "READY";
+        case Outcome::SearchFailed: return "NO_ROUTE";
+        case Outcome::SeedFailed: return "NO_TIMING";
+        case Outcome::Infeasible: return "INFEASIBLE";
+        case Outcome::Unverified: return "UNVERIFIED";
+        case Outcome::Late: return "LATE";
+        case Outcome::Error: return "ERROR";
+    }
+    return "ERROR";
+}
+
+/** @brief 复制世界系三维坐标。
+ * @param value 世界系位置（米）。
+ * @return 独立的 ROS 点消息。
+ */
+geometry_msgs::Point point(const Position &value) {
+    geometry_msgs::Point message;
+    message.x = value.x();
+    message.y = value.y();
+    message.z = value.z();
+    return message;
+}
+}  // namespace
+
+Interface::Interface(ros::NodeHandle &node, Settings settings)
+    : settings_(std::move(settings)), controller_(settings_) {
+    constexpr double command_hz = 100.0;
+    click_ = node.subscribe<geometry_msgs::PoseStamped>("click", 1,
+        [this](const geometry_msgs::PoseStamped::ConstPtr &message) { acceptGoal(*message, true); });
+    goal_ = node.subscribe<geometry_msgs::PoseStamped>("goal", 1,
+        [this](const geometry_msgs::PoseStamped::ConstPtr &message) { acceptGoal(*message, false); });
+    cancel_ = node.advertiseService("cancel", &Interface::cancel, this);
+    pause_ = node.advertiseService("pause", &Interface::pause, this);
+    command_ = node.advertise<nav_msgs::Odometry>("sim_reference", 1);
+    status_ = node.advertise<NavigationStatus>("navigation", 1);
+    scene_ = node.advertise<visualization_msgs::MarkerArray>("scene", 1);
+    timer_ = node.createWallTimer(ros::WallDuration(1.0 / command_hz), &Interface::tick, this);
+}
+
+void Interface::update(mapping::planning::MapSample sample) {
+    if (!sample.isValid() || sample.frame_id != "world" || !sample.velocity_m_s) {
+        throw std::runtime_error("navigation requires synchronized world pose and measured velocity");
+    }
+    Sample next = std::make_shared<const mapping::planning::MapSample>(std::move(sample));
+    std::lock_guard<std::mutex> guard(mutex_);
+    if (latest_ && (next->map_id != latest_->map_id || next->view->revision() <= latest_->view->revision() ||
+                    next->view->stampNs() <= latest_->view->stampNs())) {
+        throw std::runtime_error("navigation map stream changed");
+    }
+    latest_.swap(next);
+    received_ = Clock::now();
+}
+
+void Interface::acceptGoal(const geometry_msgs::PoseStamped &message, bool planar) {
+    if (message.header.frame_id != "world") {
+        ROS_WARN("Navigation requires a goal in world");
+        return;
+    }
+    const auto &target = message.pose.position;
+    controller_.setGoal({target.x, target.y, planar ? settings_.click_height_m : target.z});
+}
+
+bool Interface::cancel(std_srvs::Trigger::Request &, std_srvs::Trigger::Response &response) {
+    controller_.cancel();
+    response.success = true;
+    return true;
+}
+
+bool Interface::pause(std_srvs::SetBool::Request &request, std_srvs::SetBool::Response &response) {
+    controller_.pause(request.data);
+    response.success = true;
+    return true;
+}
+
+void Interface::tick(const ros::WallTimerEvent &) {
+    Sample sample;
+    {
+        std::lock_guard<std::mutex> guard(mutex_);
+        if (latest_ && std::chrono::duration<double>(Clock::now() - received_).count() <= settings_.timeout_s) {
+            sample = latest_;
+        }
+    }
+
+    // 理想模型仅做平移，机体朝向 +X，子系线速度与世界系一致。
+    const auto stamp = ros::Time::now();
+    const auto state = controller_.tick(sample, stamp.toSec());
+    if (state) {
+        nav_msgs::Odometry command;
+        command.header.stamp = stamp;
+        command.header.frame_id = "world";
+        command.child_frame_id = "forest_body";
+        command.pose.pose.position = point(state->col(Location));
+        command.pose.pose.orientation.w = 1.0;
+        command.twist.twist.linear.x = state->col(Speed).x();
+        command.twist.twist.linear.y = state->col(Speed).y();
+        command.twist.twist.linear.z = state->col(Speed).z();
+        command_.publish(command);
+    }
+    constexpr double display_hz = 10.0;
+    if (stamp.toSec() >= next_display_s_) {
+        display(stamp, sample);
+        next_display_s_ = stamp.toSec() + 1.0 / display_hz;
+    }
+}
+
+void Interface::display(ros::Time stamp, const Sample &sample) {
+    const auto &status = controller_.status();
+    NavigationStatus message;
+    message.header.frame_id = "world";
+    message.header.stamp = stamp;
+    message.phase = name(status.phase);
+    message.outcome = outcome(status.last);
+    message.generation = status.generation;
+    message.sequence = status.sequence;
+    message.map_revision = sample ? sample->view->revision() : 0;
+    message.has_goal = status.goal_m.has_value();
+    if (status.goal_m) {
+        message.goal = point(*status.goal_m);
+    }
+    message.planning = status.planning;
+    message.joins = status.joins;
+    message.searches = status.searches;
+    message.brakes = status.brakes;
+    message.revoked = status.revoked;
+    message.rejected = status.rejected;
+    message.max_join_error = status.join_error;
+    message.planning_ms = status.plan_ms;
+    if (const auto &active = status.executing) {
+        message.iterations = active->iterations;
+        message.expanded = active->route.expanded;
+        message.final_leg = active->route.final;
+        message.remaining_s = active->start_s + active->ends_s.back() - stamp.toSec();
+    }
+    status_.publish(message);
+
+    // 限制长时间仿真的显示内存，轨迹线只使用独立传感器反馈。
+    constexpr double spacing_m = 0.03;
+    constexpr std::size_t history_size = 4096;
+    if (sample && (trail_.empty() || (sample->position_m - trail_.back()).norm() >= spacing_m)) {
+        trail_.push_back(sample->position_m);
+        if (trail_.size() > history_size) {
+            trail_.erase(trail_.begin());
+        }
+    }
+    if (scene_.getNumSubscribers() > 0) {
+        scene_.publish(drawFlight(status, message, trail_));
+    }
+}
+
+}  // namespace motion_planner::navigation
