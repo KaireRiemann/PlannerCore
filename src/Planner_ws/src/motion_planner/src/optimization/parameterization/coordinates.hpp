@@ -1,6 +1,6 @@
 #pragma once
 
-#include "optimization/problem/problem.hpp"
+#include "optimization/parameterization/initialization.hpp"
 
 namespace motion_planner::optimization {
 
@@ -39,7 +39,7 @@ class Coordinates {
     Decision origin_;
     Index pieces_;
     double minimum_s_;
-    double scale_m_;
+    Decision scales_;
 
 public:
     /** @brief 以引导种子为坐标原点，采用正下界二次倒数时间映射。
@@ -48,12 +48,38 @@ public:
      * @param scale_m 内点统一长度尺度（米），非法输入抛参数异常。
      */
     Coordinates(const Variables &guide, double minimum_s, double scale_m)
-        : pieces_(guide.durations_s.size()), minimum_s_(minimum_s), scale_m_(scale_m) {
+        : pieces_(guide.durations_s.size()), minimum_s_(minimum_s) {
         if (!guide.isValid() || !(minimum_s > 0.0 && minimum_s < guide.durations_s.minCoeff())
             || !(scale_m > 0.0 && std::isfinite(scale_m))) {
             throw std::invalid_argument("invalid decision scales");
         }
         pack(guide.durations_s, guide.points_m, origin_);
+        scales_.setConstant(origin_.size(), scale_m);
+        scales_.head(pieces_).setOnes();
+    }
+
+    /** @brief 固定物理参考网格，按相邻弦长和各轴面距缩放空间，按段长比例缩放时间坐标。
+     * @param problem 世界系参考请求，非法配置抛参数异常。
+     * @param minimum_s 物理段时长严格下界（秒）。
+     * @param config 冻结的对角预条件参数。
+     */
+    template<int Degree>
+    Coordinates(const Problem<Degree> &problem, double minimum_s, const Conditioning &config)
+        : Coordinates(problem.guide, minimum_s, config.max_length_m) {
+        if (!config.isValid() || !problem.isValid()) {
+            throw std::invalid_argument("invalid conditioning");
+        }
+
+        // 将时间雅可比从正比于时长平滑过渡到常量，并限制极端网格的放大倍数。
+        const auto &times_s = problem.guide.durations_s;
+        const double mean_s = times_s.mean() - minimum_s;
+        Decision gains(pieces_);
+        for (Index piece = 0; piece < pieces_; ++piece) {
+            const double ratio = mean_s / (times_s(piece) - minimum_s);
+            const double gain = std::pow(ratio, config.time_exponent);
+            gains(piece) = std::clamp(gain, 1.0 / config.max_time_gain, config.max_time_gain);
+        }
+        pack(gains, spatialScales(problem, config), scales_);
     }
 
     /** @brief 反解独立热启动，无需修改参考目标。
@@ -66,11 +92,12 @@ public:
         }
         Decision physical;
         pack(seed.durations_s, seed.points_m, physical);
-        Decision decision = (physical - origin_) / scale_m_;
+        Decision decision = (physical - origin_).cwiseQuotient(scales_);
         for (Index piece = 0; piece < pieces_; ++piece) {
             const double ratio = (physical(piece) - minimum_s_) / (origin_(piece) - minimum_s_);
             const double magnitude = std::sqrt(2.0 * std::max(ratio, 1.0 / ratio) - 1.0) - 1.0;
-            decision(piece) = ratio >= 1.0 ? magnitude : -magnitude;
+            const double tau = ratio >= 1.0 ? magnitude : -magnitude;
+            decision(piece) = tau / scales_(piece);
         }
         return decision;
     }
@@ -85,16 +112,16 @@ public:
         if (decision.size() != origin_.size() || !decision.allFinite()) {
             return false;
         }
-        physical = origin_ + scale_m_ * decision;
-        diagonal.setConstant(decision.size(), scale_m_);
+        physical = origin_ + scales_.cwiseProduct(decision);
+        diagonal = scales_;
         for (Index piece = 0; piece < pieces_; ++piece) {
-            const double tau = decision(piece);
+            const double tau = decision(piece) * scales_(piece);
             const double magnitude = std::abs(tau);
             const double quadratic = 1.0 + magnitude + 0.5 * magnitude * magnitude;
             const double scale_s = origin_(piece) - minimum_s_;
             const double factor = tau >= 0.0 ? quadratic : 1.0 / quadratic;
             physical(piece) = minimum_s_ + scale_s * factor;
-            diagonal(piece) = scale_s * (1.0 + magnitude);
+            diagonal(piece) = scales_(piece) * scale_s * (1.0 + magnitude);
             if (tau < 0.0) {
                 diagonal(piece) *= factor * factor;
             }

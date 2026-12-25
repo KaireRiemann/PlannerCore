@@ -1,4 +1,5 @@
 #include "cases.hpp"
+#include "conditioning.hpp"
 #include "continuation.hpp"
 #include <iostream>
 
@@ -143,6 +144,9 @@ int main() {
         }
         compareTrees();
         solveCases();
+        require(checkScaling(), "coordinate scaling");
+        require(checkTiming(), "timing");
+        require(checkWolfe(), "weak Wolfe expansion");
         require(checkContinuation(), "stitch and cut");
         require(checkWitnesses(), "hull validation");
     } catch (const std::exception &error) {

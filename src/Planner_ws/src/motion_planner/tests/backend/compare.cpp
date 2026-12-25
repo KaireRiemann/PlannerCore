@@ -242,7 +242,7 @@ public:
  * @param budget 统一求解预算，扩展回放只改变计数上限。
  * @return 所有目标、梯度、系数核对均通过时为真。
  */
-bool run(const std::string &label, const Request &hard, bool reserve, const Budget &budget = Budget{}) {
+bool run(const std::string &label, const Request &hard, bool reserve, const Budget &budget = Budget::baseline()) {
     // 两组实验共用同一个硬验证器。预留量只改变各方法实际使用的软目标。
     const Request problem = reserve ? reserveForReplay(hard) : hard;
     Method dense("real_dense", problem, Mode::Dense, true);
@@ -291,7 +291,7 @@ int main(int argc, char **argv) {
     try {
         enum Argument { Executable, Option, Count };
         if (argc == Count && std::string(argv[Option]) == "--extended") {
-            Budget extended;
+            Budget extended = Budget::baseline();
             extended.iterations = 2000;
             extended.evaluations = 6000;
             const auto request = readForest<degree>(FOREST_FILE, replayPolicy<degree>());

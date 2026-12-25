@@ -8,22 +8,42 @@
 namespace motion_planner::optimization {
 
 using Timer = std::chrono::steady_clock;
-enum class Stop { Gradient, Relative, Iterations, Evaluations, Deadline, LineSearch, Invalid };
+enum class Stop { Gradient, Relative, Iterations, Evaluations, Deadline, LineSearch, Invalid,
+                  Stable, Target, Stalled };
+enum class Search { Armijo, WeakWolfe };
 
 struct Budget {
     int iterations = 200;
     int evaluations = 600;
-    int history = 16;
+    int history = 32;
+    Search search = Search::WeakWolfe;
+    double curvature = 0.9;
+    int past = 3;
     int backtracks = 32;
     double gradient_tolerance = 1e-6;
     double relative_tolerance = 1e-10;
     std::optional<Timer::time_point> deadline;
 
+    static constexpr double armijo = 1e-4;
+
+    /** @brief 重现实验基线的单步停止与单向回溯。
+     * @return 旧版历史容量、线搜索和停止窗口，仍可独立调整预算。
+     */
+    static Budget baseline() {
+        Budget budget;
+        budget.history = 16;
+        budget.search = Search::Armijo;
+        budget.past = 1;
+        return budget;
+    }
+
     /** @brief 检查内存、线搜索及迭代预算。
      * @return 所有计数正且两种容差非负有限时为真。
      */
     bool isValid() const {
-        return iterations > 0 && evaluations > 0 && history > 0 && backtracks > 0
+        return iterations > 0 && evaluations > 0 && history > 0 && backtracks > 0 && past > 0
+            && (search == Search::Armijo || search == Search::WeakWolfe)
+            && curvature > armijo && curvature < 1.0
             && std::isfinite(gradient_tolerance) && gradient_tolerance >= 0.0
             && std::isfinite(relative_tolerance) && relative_tolerance >= 0.0;
     }
@@ -45,6 +65,9 @@ struct Solution {
             && decision.allFinite() && gradient.allFinite() && std::isfinite(cost);
     }
 };
+
+// 只在初值与线搜索接受点调用，返回退出原因或空值。回调不可重入求解器。
+using Accepted = std::function<std::optional<Stop>(const Solution &)>;
 
 namespace detail {
 
@@ -114,6 +137,8 @@ bool probe(const Coordinates &coordinates, Evaluate &evaluate, Solution &trial) 
     }
     try {
         trial.cost = evaluate(physical, trial.gradient);
+    } catch (const std::invalid_argument &) {
+        return false;
     } catch (const std::domain_error &) {
         return false;
     } catch (const std::runtime_error &) {
@@ -126,7 +151,7 @@ bool probe(const Coordinates &coordinates, Evaluate &evaluate, Solution &trial) 
     return trial.gradient.allFinite() && std::isfinite(trial.cost);
 }
 
-/** @brief 执行 Armijo 回溯，失败时不覆盖上一个已接受的决策。
+/** @brief 执行 Armijo 回溯或弱 Wolfe 括区间搜索，失败时不覆盖上一个已接受的决策。
  * @param coordinates 冻结的变量尺度。
  * @param budget 截止时间和计数上限。
  * @param direction 当前下降方向。
@@ -139,9 +164,14 @@ bool probe(const Coordinates &coordinates, Evaluate &evaluate, Solution &trial) 
 template<typename Evaluate>
 bool search(const Coordinates &coordinates, const Budget &budget, const Decision &direction, bool initial,
             Evaluate &evaluate, Solution &current, Solution &trial) {
-    constexpr double armijo = 1e-4;
-    constexpr double shrink = 0.5;
+    constexpr double expansion = 2.0;
+    double lower = 0.0;
+    std::optional<double> upper;
     const double slope = current.gradient.dot(direction);
+    if (!(slope < 0.0 && std::isfinite(slope))) {
+        current.stop = Stop::Stalled;
+        return false;
+    }
     double step = initial ? 1.0 / std::max(1.0, direction.norm()) : 1.0;
     for (int attempt = 0; attempt < budget.backtracks; ++attempt) {
         if (current.evaluations >= budget.evaluations || expired(budget)) {
@@ -149,16 +179,31 @@ bool search(const Coordinates &coordinates, const Budget &budget, const Decision
             return false;
         }
         trial.decision = current.decision + step * direction;
+        if (trial.decision == current.decision) {
+            current.stop = Stop::Stalled;
+            return false;
+        }
         ++current.evaluations;
         const bool valid = probe(coordinates, evaluate, trial);
         if (expired(budget)) {
             current.stop = Stop::Deadline;
             return false;
         }
-        if (valid && trial.cost <= current.cost + armijo * step * slope && trial.cost < current.cost) {
+        // 未充分下降时收紧上界，已下降但仍太陡时扩大下界，不接受退化的零步长。
+        const double sufficient = current.cost + Budget::armijo * step * slope;
+        if (!valid || trial.cost > sufficient || trial.cost >= current.cost) {
+            upper = step;
+        } else if (budget.search == Search::Armijo || trial.gradient.dot(direction) >= budget.curvature * slope) {
             return true;
+        } else {
+            lower = step;
         }
-        step *= shrink;
+        const double next = upper ? lower + 0.5 * (*upper - lower) : step * expansion;
+        if (!std::isfinite(next) || next == step) {
+            current.stop = Stop::Stalled;
+            return false;
+        }
+        step = next;
     }
     current.stop = Stop::LineSearch;
     return false;
@@ -171,11 +216,12 @@ bool search(const Coordinates &coordinates, const Budget &budget, const Decision
  * @param initial 无量纲初值，可来自旧物理候选。
  * @param budget 单调时间及迭代预算。
  * @param[in,out] evaluate 物理变量目标函数，按时长、逐点 xyz 返回物理梯度。
+ * @param accepted 可选的已接受点观察器，借用仅在回调期间有效。
  * @return 独立拥有最后接受的解和明确退出原因，初值无效时不返回可用候选。
  */
 template<typename Evaluate>
 Solution minimize(const Coordinates &coordinates, const Decision &initial, const Budget &budget,
-                  Evaluate &&evaluate) {
+                  Evaluate &&evaluate, const Accepted &accepted = {}) {
     Solution current;
     if (!budget.isValid()) {
         return current;
@@ -194,18 +240,51 @@ Solution minimize(const Coordinates &coordinates, const Decision &initial, const
     std::deque<detail::Update> history;
     Solution trial;
     current.stop = Stop::Iterations;
-    while (current.iterations < budget.iterations) {
+    std::deque<double> costs;
+    while (true) {
         if (detail::expired(budget)) {
             current.stop = Stop::Deadline;
             break;
+        }
+        if (accepted) {
+            const auto reason = accepted(current);
+            if (reason || detail::expired(budget)) {
+                current.stop = detail::expired(budget) ? Stop::Deadline : *reason;
+                break;
+            }
         }
         if (current.gradient.lpNorm<Eigen::Infinity>() <= budget.gradient_tolerance) {
             current.stop = Stop::Gradient;
             break;
         }
+        // 绝对数值收敛与物理快停独立。一次回溯的小下降不足以说明驻点。
+        if (static_cast<int>(costs.size()) == budget.past) {
+            const double reduction = (costs.front() - current.cost) / std::max(1.0, std::abs(costs.front()));
+            if (reduction <= budget.relative_tolerance) {
+                current.stop = budget.search == Search::WeakWolfe ? Stop::Stalled : Stop::Relative;
+                break;
+            }
+            costs.pop_front();
+        }
+        if (current.iterations >= budget.iterations) {
+            break;
+        }
+        costs.push_back(current.cost);
+
+        // 非下降方向或试探失败时至多重置一次，不丢失已接受状态。
         const Decision direction = detail::direction(current.gradient, history);
         if (!detail::search(coordinates, budget, direction, history.empty(), evaluate, current, trial)) {
-            break;
+            const bool retry = !history.empty() && budget.search == Search::WeakWolfe
+                && (current.stop == Stop::Stalled || current.stop == Stop::LineSearch);
+            if (!retry) {
+                break;
+            }
+            history.clear();
+            current.stop = Stop::Iterations;
+            const Decision steepest = -current.gradient;
+            if (!detail::search(coordinates, budget, steepest, true, evaluate, current, trial)) {
+                break;
+            }
         }
 
         // 跳过非正曲率，避免非凸目标下破坏预条件矩阵的正定性。
@@ -219,15 +298,10 @@ Solution minimize(const Coordinates &coordinates, const Decision &initial, const
                 history.pop_front();
             }
         }
-        const double reduction = (current.cost - trial.cost) / std::max(1.0, std::abs(current.cost));
         current.decision.swap(trial.decision);
         current.gradient.swap(trial.gradient);
         current.cost = trial.cost;
         ++current.iterations;
-        if (reduction <= budget.relative_tolerance) {
-            current.stop = Stop::Relative;
-            break;
-        }
     }
     return current;
 }
