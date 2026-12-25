@@ -6,6 +6,23 @@
 
 namespace motion_planner::trajectory::detail {
 
+/** @brief 同时计算核两端的低次整数幂，避免每个结点调用两次通用长双精度幂函数。
+ * @param position 从扫描起点量起的归一化位置。
+ * @param remaining 从扫描终点反向累计的归一化距离。
+ * @param power 核中的正整数指数。
+ * @param[out] left 起点距离幂。
+ * @param[out] right 终点距离幂。
+ */
+inline void kernelPowers(long double position, long double remaining, int power,
+                         long double &left, long double &right) {
+    left = position;
+    right = remaining;
+    for (int exponent = 1; exponent < power; ++exponent) {
+        left *= position;
+        right *= remaining;
+    }
+}
+
 /** @brief 将前缀受力矩的距离原点向前平移，降幂写回避免污染尚需使用的低阶矩。
  * @param[in,out] moments 对某一固定核项的零至最高阶距离矩，各列为空间轴。
  * @param highest 该核项的非负距离幂次。
@@ -41,6 +58,20 @@ Rows clampedResponse(const Eigen::VectorXd &times_s, const Rows &load, double we
     Eigen::Matrix<long double, Eigen::Dynamic, dimension> result(load.rows(), dimension);
     result.setZero();
 
+    // 两侧分别累加，末段很短时避免从 1 减掉接近 1 的结点时刻。
+    using Distance = Eigen::Matrix<long double, Eigen::Dynamic, 1>;
+    Distance prefix(load.rows());
+    Distance suffix(load.rows());
+    long double elapsed = 0.0L;
+    long double remaining = 0.0L;
+    for (Eigen::Index index = 0; index < load.rows(); ++index) {
+        const Eigen::Index opposite = load.rows() - index - 1;
+        elapsed += times_s(index);
+        remaining += times_s(opposite + 1);
+        prefix(index) = elapsed / total_s;
+        suffix(opposite) = remaining / total_s;
+    }
+
     // 对 x≤y，按 [x(1-y)]^(s+j) (y-x)^(s-1-j) 分离变量。
     // 正向包括对角，镜像反向只计算另一半，避免重复计入结点自身。
     long double choose = 1.0L;
@@ -50,17 +81,20 @@ Rows clampedResponse(const Eigen::VectorXd &times_s, const Rows &load, double we
         const long double gain = scale * choose / power;
         for (bool reverse : {false, true}) {
             Moments moments = Moments::Zero();
-            long double position = 0.0L;
+            const auto &position = reverse ? suffix : prefix;
+            const auto &distance = reverse ? prefix : suffix;
             for (Eigen::Index index = 0; index < load.rows(); ++index) {
                 const Eigen::Index row = reverse ? load.rows() - index - 1 : index;
                 const long double step = times_s(reverse ? row + 1 : row) / total_s;
-                position += step;
+                long double left;
+                long double right;
+                kernelPowers(position(row), distance(row), power, left, right);
                 advanceMoments(moments, highest, step);
-                const auto force = (std::pow(position, power) * load.row(row).template cast<long double>()).eval();
+                const auto force = (left * load.row(row).template cast<long double>()).eval();
                 if (!reverse) {
                     moments.row(0) += force;
                 }
-                result.row(row) += (gain * std::pow(1.0L - position, power)) * moments.row(highest);
+                result.row(row) += (gain * right) * moments.row(highest);
                 if (reverse) {
                     moments.row(0) += force;
                 }
