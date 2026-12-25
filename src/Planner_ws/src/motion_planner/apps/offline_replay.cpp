@@ -1,7 +1,7 @@
 #include "config/offline.hpp"
 #include "io/offline/forest.hpp"
 #include "optimization/geometry/verify.hpp"
-#include "optimization/solver/offline.hpp"
+#include "optimization/solver/verified.hpp"
 #include <iomanip>
 #include <iostream>
 
@@ -31,28 +31,29 @@ Mode parseMode(const std::string &name) {
  */
 int replay(const std::string &path, Mode mode) {
     constexpr int degree = BACKEND_DEGREE;
-    constexpr int verification_depth = 10;
-    constexpr double lower_s = 0.01;
-    constexpr double scale_m = 1.0;
+    const SolveOptions options;
     auto policy = replayPolicy<degree>();
     policy.mode = mode;
     const auto hard = readForest<degree>(path, policy);
     const auto request = reserveForReplay(hard);
-    Backend<degree> backend(request, lower_s, scale_m);
-    const auto result = backend.solve(request.guide, Budget{});
-    const auto candidate = backend.recover(result);
-    if (!candidate) {
-        throw std::runtime_error("no valid iterate");
+    VerifiedSolver<degree> backend(request, hard, options);
+    const auto result = backend.solve(request.guide);
+    if (!result.isValid()) {
+        std::cerr << "no certified candidate, stop=" << stopName(result.stop) << std::endl;
+        return 2;
     }
+    const auto &candidate = result.best->physical;
 
     // 拒绝使用最后一次试探缓存，只重新评价求解器已接受的点。
     Objective<degree> objective(request);
     Problem<degree>::Curve::Gradient gradient;
-    const auto cost = objective.evaluate(*candidate, gradient);
+    const auto cost = objective.evaluate(candidate, gradient);
     const auto &blocks = objective.curve().normalizedCoefficients();
-    const auto check = verify(hard, blocks, candidate->durations_s, verification_depth);
+    const auto check = verify(hard, blocks, candidate.durations_s, options.verification_depth);
     std::cerr << "iterations=" << result.iterations << " evaluations=" << result.evaluations
-              << " stop=" << static_cast<int>(result.stop) << " cost=" << cost.total()
+              << " checks=" << result.checks << " used_arc=" << result.used_arc
+              << " selected_step=" << result.best->iteration << " original=" << result.best->original
+              << " stop=" << stopName(result.stop) << " cost=" << cost.total()
               << " energy_term=" << cost.energy << " time_term=" << cost.time
               << " native_skips=" << cost.native_skips << " subtree_skips=" << cost.subtree_skips
               << " tested_leaves=" << cost.tested_leaves << " active=" << cost.active << '\n';
@@ -63,10 +64,10 @@ int replay(const std::string &path, Mode mode) {
 
     // 单位为米，u 是归一化局部相位，时长单列保留秒数。
     std::cout << std::setprecision(17) << "piece,duration_s,power,x_m,y_m,z_m\n";
-    for (Index piece = 0; piece < candidate->durations_s.size(); ++piece) {
+    for (Index piece = 0; piece < candidate.durations_s.size(); ++piece) {
         for (int power = 0; power <= degree; ++power) {
             const auto row = blocks[piece].row(power);
-            std::cout << piece << ',' << candidate->durations_s(piece) << ',' << power << ','
+            std::cout << piece << ',' << candidate.durations_s(piece) << ',' << power << ','
                       << row.x() << ',' << row.y() << ',' << row.z() << '\n';
         }
     }

@@ -1,6 +1,7 @@
 #include "cases.hpp"
 #include "conditioning.hpp"
 #include "continuation.hpp"
+#include "verified.hpp"
 #include <iostream>
 
 namespace motion_planner::optimization::comparison {
@@ -147,6 +148,9 @@ int main() {
         require(checkScaling(), "coordinate scaling");
         require(checkTiming(), "timing");
         require(checkWolfe(), "weak Wolfe expansion");
+        require(checkFallback(), "verified fallback");
+        require(checkEnergyGoal(), "energy goal");
+        require(checkStability(), "stable exit");
         require(checkContinuation(), "stitch and cut");
         require(checkWitnesses(), "hull validation");
     } catch (const std::exception &error) {

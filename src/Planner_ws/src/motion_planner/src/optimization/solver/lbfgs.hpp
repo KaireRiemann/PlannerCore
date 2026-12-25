@@ -12,6 +12,26 @@ enum class Stop { Gradient, Relative, Iterations, Evaluations, Deadline, LineSea
                   Stable, Target, Stalled };
 enum class Search { Armijo, WeakWolfe };
 
+/** @brief 给出离线诊断及对照报告共用的退出原因。
+ * @param status 实际结束状态。
+ * @return 生命周期与进程相同的只读字符串。
+ */
+inline const char *stopName(Stop status) {
+    switch (status) {
+        case Stop::Gradient: return "gradient";
+        case Stop::Relative: return "relative";
+        case Stop::Iterations: return "iterations";
+        case Stop::Evaluations: return "evaluations";
+        case Stop::Deadline: return "deadline";
+        case Stop::LineSearch: return "line_search";
+        case Stop::Invalid: return "invalid";
+        case Stop::Stable: return "stable";
+        case Stop::Target: return "target";
+        case Stop::Stalled: return "stalled";
+    }
+    return "unknown";
+}
+
 struct Budget {
     int iterations = 200;
     int evaluations = 600;
@@ -19,6 +39,7 @@ struct Budget {
     Search search = Search::WeakWolfe;
     double curvature = 0.9;
     int past = 3;
+    bool accept_relative_exit = false;
     int backtracks = 32;
     double gradient_tolerance = 1e-6;
     double relative_tolerance = 1e-10;
@@ -34,6 +55,7 @@ struct Budget {
         budget.history = 16;
         budget.search = Search::Armijo;
         budget.past = 1;
+        budget.accept_relative_exit = true;
         return budget;
     }
 
@@ -253,18 +275,19 @@ Solution minimize(const Coordinates &coordinates, const Decision &initial, const
                 break;
             }
         }
-        if (current.gradient.lpNorm<Eigen::Infinity>() <= budget.gradient_tolerance) {
-            current.stop = Stop::Gradient;
-            break;
-        }
+        const bool stationary = current.gradient.lpNorm<Eigen::Infinity>() <= budget.gradient_tolerance;
         // 绝对数值收敛与物理快停独立。一次回溯的小下降不足以说明驻点。
         if (static_cast<int>(costs.size()) == budget.past) {
             const double reduction = (costs.front() - current.cost) / std::max(1.0, std::abs(costs.front()));
-            if (reduction <= budget.relative_tolerance) {
-                current.stop = budget.search == Search::WeakWolfe ? Stop::Stalled : Stop::Relative;
+            if (reduction <= budget.relative_tolerance && (budget.accept_relative_exit || !stationary)) {
+                current.stop = budget.accept_relative_exit ? Stop::Relative : Stop::Stalled;
                 break;
             }
             costs.pop_front();
+        }
+        if (stationary) {
+            current.stop = Stop::Gradient;
+            break;
         }
         if (current.iterations >= budget.iterations) {
             break;

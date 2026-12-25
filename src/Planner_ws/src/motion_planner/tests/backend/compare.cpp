@@ -10,22 +10,6 @@ constexpr int probes = 5;
 constexpr double tolerance = 1e-6;
 constexpr double directional_tolerance = 2e-5;
 
-/** @brief 输出求解退出原因。
- * @param status 实际的求解状态。
- * @return CSV 中的状态名，静态生命周期。
- */
-const char *statusName(Stop status) {
-    switch (status) {
-        case Stop::Gradient: return "gradient";
-        case Stop::Relative: return "relative";
-        case Stop::Iterations: return "iterations";
-        case Stop::Evaluations: return "evaluations";
-        case Stop::Deadline: return "deadline";
-        case Stop::LineSearch: return "line_search";
-        default: return "invalid";
-    }
-}
-
 /** @brief 统计离散最近秩分位数。
  * @param samples 已完成预热的各次微秒数副本。
  * @param fraction 分位值，范围 (0,1]。
@@ -227,7 +211,7 @@ public:
                   << accuracy_.durations << ',' << accuracy_.direction << ','
                   << quantile(evaluations_us_, 0.50) << ',' << quantile(evaluations_us_, 0.95) << ','
                   << quantile(solves_us_, 0.50) << ',' << quantile(solves_us_, 0.95) << ','
-                  << last_.iterations << ',' << last_.evaluations << ',' << statusName(last_.stop) << ','
+                  << last_.iterations << ',' << last_.evaluations << ',' << stopName(last_.stop) << ','
                   << cost << ',' << times_s.sum() << ',' << quality.length_m << ',' << quality.energy << ','
                   << quality.max_plane_m << ',' << quality.peaks[Velocity] << ',' << quality.peaks[Acceleration]
                   << ',' << quality.peaks[Jerk] << ',' << check << std::endl;

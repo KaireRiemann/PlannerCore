@@ -59,6 +59,12 @@ inline bool checkTiming() {
     if (arcSeed(single, 1.0, minimum_s)) {
         return false;
     }
+    const auto outside = zigzag(4, 0.5);
+    const Conditioning config;
+    if (arcSeed(outside, 1.0, minimum_s)
+        || !spatialScales(outside, config).isConstant(config.exterior_length_m)) {
+        return false;
+    }
     auto repeated = zigzag(3, 0.2);
     repeated.guide.points_m.row(0) = repeated.head.col(Position).transpose();
     return !arcSeed(repeated, 1.0, minimum_s);

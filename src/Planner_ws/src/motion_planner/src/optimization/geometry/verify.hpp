@@ -4,6 +4,8 @@
 
 namespace motion_planner::optimization {
 
+constexpr int maximum_verification_depth = 12;
+
 enum class Check { Clear, Violated, Unresolved };
 
 /** @brief 独立于软罚权重对物理 PVAJ 上界作递归复核。
@@ -83,8 +85,7 @@ inline Check inspectHull(const std::array<Points, RankCount> &controls, const Co
 template<int Degree>
 Check verify(const Problem<Degree> &problem, const typename Problem<Degree>::Curve::Blocks &blocks,
              const Eigen::VectorXd &times_s, int depth) {
-    constexpr int maximum_depth = 12;
-    if (!problem.isValid() || depth < 0 || depth > maximum_depth || blocks.size() != problem.corridors.size()
+    if (!problem.isValid() || depth < 0 || depth > maximum_verification_depth || blocks.size() != problem.corridors.size()
         || times_s.size() != static_cast<Index>(blocks.size()) || !times_s.allFinite() || times_s.minCoeff() <= 0.0) {
         return Check::Unresolved;
     }

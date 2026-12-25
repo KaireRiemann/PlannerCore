@@ -10,6 +10,7 @@ struct Conditioning {
     double length_fraction = 0.2;
     double min_length_m = 0.05;
     double max_length_m = 0.5;
+    double exterior_length_m = 1.0;
     double time_exponent = 0.5;
     double max_time_gain = 2.0;
 
@@ -19,6 +20,7 @@ struct Conditioning {
     bool isValid() const {
         return std::isfinite(length_fraction) && length_fraction > 0.0 && min_length_m > 0.0
             && max_length_m >= min_length_m && std::isfinite(max_length_m)
+            && exterior_length_m > 0.0 && std::isfinite(exterior_length_m)
             && time_exponent >= 0.0 && time_exponent <= 1.0
             && max_time_gain >= 1.0 && std::isfinite(max_time_gain);
     }
@@ -57,6 +59,24 @@ inline void limitAxes(const Corridor &region, const Vector &point, Vector &scale
     }
 }
 
+/** @brief 判断内点是否属于左右两段走廊的交集，避免将越界距离当作可用余量。
+ * @param problem 已校验的参考请求，使用优化走廊，位置单位米。
+ * @param row 从零开始的内部路点行号。
+ * @return 两侧均含此点时为真，边界也算在内。
+ */
+template<int Degree>
+bool insideOverlap(const Problem<Degree> &problem, Index row) {
+    const Vector center = problem.guide.points_m.row(row).transpose();
+    for (Index piece = row; piece <= row + 1; ++piece) {
+        for (const auto &plane : problem.corridors[piece]) {
+            if (plane.normal.dot(center) + plane.offset_m > 0.0) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 /** @brief 根据弦长与走廊交叠区域确定每个内点的三轴尺度。
  * @param problem 已验证的世界系参考请求。
  * @param config 已验证的预条件参数。
@@ -66,6 +86,11 @@ template<int Degree>
 Points spatialScales(const Problem<Degree> &problem, const Conditioning &config) {
     Points scales = problem.guide.points_m;
     for (Index row = 0; row < scales.rows(); ++row) {
+        // 越界点需要足够的空间修正步长，不使用无意义的局部净空。
+        if (!insideOverlap(problem, row)) {
+            scales.row(row).setConstant(config.exterior_length_m);
+            continue;
+        }
         const Vector center = guideKnot(problem, row + 1);
         const double before_m = (center - guideKnot(problem, row)).norm();
         const double after_m = (guideKnot(problem, row + 2) - center).norm();
@@ -82,7 +107,7 @@ Points spatialScales(const Problem<Degree> &problem, const Conditioning &config)
  * @param problem 已验证的参考请求，起终速度取沿首尾弦的投影，其他边界仍由样条严格满足。
  * @param speed_fraction 软速度上限的目标比例，范围 (0,1]。
  * @param minimum_s 严格正时长下界（秒）。
- * @return 独立的探索种子，退化弦、不可达端速、短段或事件域不足返回空。必须另作硬复核。
+ * @return 独立的探索种子，越界内点、退化弦、不可达端速、短段或事件域不足返回空。必须另作硬复核。
  */
 template<int Degree>
 std::optional<Variables> arcSeed(const Problem<Degree> &problem, double speed_fraction, double minimum_s) {
@@ -92,6 +117,10 @@ std::optional<Variables> arcSeed(const Problem<Degree> &problem, double speed_fr
     const Index pieces = problem.guide.durations_s.size();
     Eigen::VectorXd distance_m = Eigen::VectorXd::Zero(pieces + 1);
     for (Index piece = 0; piece < pieces; ++piece) {
+        // 越界折线将先发生显著形变，此时弦长不是可靠的时间分配依据。
+        if (piece > 0 && !insideOverlap(problem, piece - 1)) {
+            return std::nullopt;
+        }
         const Vector chord = guideKnot(problem, piece + 1) - guideKnot(problem, piece);
         distance_m(piece + 1) = distance_m(piece) + chord.norm();
         if (!(distance_m(piece + 1) > distance_m(piece)) || !std::isfinite(distance_m(piece + 1))) {
