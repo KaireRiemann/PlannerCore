@@ -100,6 +100,17 @@ double Reference::evaluate(const Decision &physical, Decision &gradient) {
     return state.optimizer.evaluate(physical, gradient, state.time, state.hull);
 }
 
+Decision Reference::penaltyLog() const {
+    constexpr int penalty_count = 7;
+    constexpr int first_penalty = 1;
+    constexpr int energy_slot = 0;
+    Decision log(penalty_count + first_penalty);
+    log(energy_slot) = data_->optimizer.lastEnergyCost();
+    const auto &manager_log = data_->integral ? data_->dense.getPenaltyLog() : data_->hull.getPenaltyLog();
+    log.tail(penalty_count) = manager_log.segment(first_penalty, penalty_count);
+    return log;
+}
+
 Blocks Reference::coefficients() const {
     const auto &source = data_->optimizer.getTrajectory().getCoefficients();
     constexpr int order = BACKEND_DEGREE + 1;

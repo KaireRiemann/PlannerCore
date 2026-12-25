@@ -28,6 +28,11 @@ public:
      */
     double evaluate(const Decision &physical, Decision &gradient);
 
+    /** @brief 读取原版状态快照使用的能量与七个约束槽。
+     * @return 最近一次完整评价的日志副本，供原版快速停止判据使用。
+     */
+    Decision penaltyLog() const;
+
     /** @brief 导出最后一次成功评价的归一化多项式。
      * @return 各段按幂次升序的独立系数副本。
      */

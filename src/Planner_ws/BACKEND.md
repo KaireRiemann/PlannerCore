@@ -1,9 +1,11 @@
 # 离线 NUBS 后端与原版对照
 
+[第一阶段收敛实测](CONVERGENCE.md)记录新版回放、质量门槛、实际 FastLbfgs 对照及长预算结果。本文保留统一求解器下的代价和梯度基线。
+
 ## 交付范围
 
 1. [固定请求与泛函](src/motion_planner/src/optimization/problem/problem.hpp)固定世界坐标系下的首尾物理导数、每段走廊、时间和种子。支持三维五次与七次，端点固定，联合优化 M−1 个三维内点与 M 个时长。沿用 [NUBS 核](NUBS.md) 的奇数次约束。求解、验证和地图回放相互独立。
-2. [代价评价](src/motion_planner/src/optimization/cost/objective.hpp)提供稠密积分、固定叶 Bézier 和分层剔除三种模式。[求解器](src/motion_planner/src/optimization/solver/offline.hpp)负责物理热启动、一次联合求解和恢复已接受的候选。[硬检查](src/motion_planner/src/optimization/geometry/verify.hpp)独立于罚权和软余量。
+2. [代价评价](src/motion_planner/src/optimization/cost/objective.hpp)提供稠密积分、固定叶 Bézier 和分层剔除三种模式。[回放求解器](src/motion_planner/src/optimization/solver/verified.hpp)管理初值、物理快停和独立复核。[基础接口](src/motion_planner/src/optimization/solver/offline.hpp)供同坐标梯度测试和基线使用。[硬检查](src/motion_planner/src/optimization/geometry/verify.hpp)独立于罚权和软余量。
 3. [截断](src/motion_planner/src/optimization/parameterization/continuation.hpp)和[主备预览复核](src/motion_planner/src/verification/offline_preview.hpp)仅在离线工作流中使用。按新请求重绑截断后的内点、时长和接续状态，旧停车候选必须重新检查。静态扫掠由 `mapping::planning::MapView` 负责。ROS 节点仍运行原直线预览。没有加入在线抢占调度、自动制动策略、动态障碍、偏航或飞控发布。
 
 ## 独立运行
@@ -21,7 +23,7 @@ cmake --build /tmp/planner-offline -j2
 
 模式可选 `dense`、`full`、`tree`。输入采用原 `NUBSTrajectory_ws/results/global_nubs/trajectory.txt` 的导出格式，仓库保存[固定副本](src/motion_planner/tests/backend/forest.txt)，只规整空白。每段首行存单元号、正时长（秒）、面数，随后为六行五次控制点 xyz，最后为各面 nx ny nz b。取每段首点与最后一段尾点重构路点，统一归一化半空间，保留原始走廊绑定。两种次数都以静止端点重新插值。七次回放使用同一组位置与时长。固定文件没有时间变化的障碍、任务世代或新鲜地图数据。
 
-[回放配置](src/motion_planner/src/config/offline.hpp)对软目标预留 0.02 m 和 2% 运动学余量，以原始硬限复核。输出仅含通过走廊与运动学复核的升幂系数，段内相位 u 从 0 到 1，位置单位米。返回 2 表示违反或无法证实，返回 1 表示输入、求解或 I/O 异常。标准错误记录计算量和停止状态，按枚举值 0 至 6 依次为梯度、相对下降、迭代上限、求值上限、截止时间、线搜索失败和无效。通过复核的预算退出点也可供分析。CSV 不携带地图许可。
+[回放配置](src/motion_planner/src/config/offline.hpp)对软目标预留 0.02 m 和 2% 运动学余量，以原始硬限复核。输出仅含通过走廊与运动学复核的升幂系数，段内相位 u 从 0 到 1，位置单位米。返回 2 表示违反或无法证实，返回 1 表示输入、求解或 I/O 异常。标准错误记录计算量、复核次数、是否重分配时间、最终采用的接受步和[文本停止原因](src/motion_planner/src/optimization/solver/lbfgs.hpp)。通过复核的预算退出点也可供分析。CSV 不携带地图许可。
 
 ## 代价和梯度契约
 
@@ -41,7 +43,7 @@ cmake --build /tmp/planner-offline -j2
 
 对 r 阶导数，叶控制点 Y=h⁻ʳ A a，a 为归一化升幂系数，A 由求导、幂基转 Bernstein 和固定细分组成。每个控制点测度 h/[2ᵈ(p−r+1)]。若 g 已含测度，则系数偏导累加 h⁻ʳ Aᵀg，时长直接偏导累加 (J−r g·Y)/h。控制点、采样及事件的系数种子统一走一次 NUBS 转置追赶，再合并已在物理域的解析项。原生零项无须反传，时长变化时必须重新判定活动项。
 
-`Coordinates` 以引导点为原点，时间 h=h_min+(h_ref−h_min)φ(τ)。非负 τ 采用 1+τ+τ²/2，负 τ 采用 1/(1−τ+τ²/2)。空间尺度 1 m、时间下界 0.01 s 为回放设置。每次解算清空 L-BFGS 历史，保留 16 对正曲率更新，Armijo 回溯至多 32 次。默认梯度无穷范数阈值 10⁻⁶，单步相对下降阈值 10⁻¹⁰。截止时间按单调时钟在评价边界检查，单次评价不可抢占。求解结束后用 recover 解码最后接受点，禁止直接把栈内最后试探曲线当作结果。
+`Coordinates` 以引导点为原点，时间 h=h_min+(h_ref−h_min)φ(τ)。非负 τ 采用 1+τ+τ²/2，负 τ 采用 1/(1−τ+τ²/2)。以下旧版对照使用空间尺度 1 m、时间下界 0.01 s 和显式的 `Budget::baseline()`。新版回放采用逐轴尺度、弱 Wolfe 线搜索和物理稳定性快停。基线设置如下。每次解算清空 L-BFGS 历史，保留 16 对正曲率更新，Armijo 回溯至多 32 次。默认梯度无穷范数阈值 10⁻⁶，单步相对下降阈值 10⁻¹⁰。截止时间按单调时钟在评价边界检查，单次评价不可抢占。求解结束后用 recover 解码最后接受点，禁止直接把栈内最后试探曲线当作结果。
 
 ### 验证与备份
 
@@ -49,7 +51,7 @@ cmake --build /tmp/planner-offline -j2
 
 `cut` 直接在原曲线上求接续导数，首段替换为剩余时长，内结点保持原位置。新调用方负责提供新走廊、任务和地图时间。不得携带旧授权期限。`review` 对比任务世代、快照身份、接续状态和切换期限，停车还须终端非位置导数为零。检查完整时间范围的实测证据，复用 MapView 的五次、七次连续静态判碰。调用方展示前应在读取最新任务的同一临界区内再调用 `current`。真实地图只在内存地图联测中使用，森林文件的走廊复核不等于最新地图复核。
 
-## 实测与复现
+## 统一旧版求解器的实测与复现
 
 [标准预算 100 行](results/backend/comparison.csv) · [扩展预算 10 行](results/backend/extended.csv) · [对照适配器](src/motion_planner/tests/backend/reference.cpp)
 

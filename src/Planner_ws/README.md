@@ -15,7 +15,7 @@ source devel/setup.bash
 
 ## 离线轨迹优化
 
-[离线后端、回放命令及原版对照](BACKEND.md)覆盖五次与七次 NUBS 的内点、时长联合优化，提供稠密积分、全量 Bézier 和分层凸包模式。独立入口为 `planner_replay_5` 和 `planner_replay_7`。物理约束复核、地图复核与求解器退出状态分别报告。
+[离线后端、回放命令及原版对照](BACKEND.md)覆盖五次与七次 NUBS 的内点、时长联合优化，提供稠密积分、全量 Bézier 和分层凸包模式。独立入口为 `planner_replay_5` 和 `planner_replay_7`。物理约束复核、地图复核与求解器退出状态分别报告。[第一阶段收敛测试](CONVERGENCE.md)比较旧版、原生 FastLbfgs 和新版首次满足同等质量所需的工作量。
 
 ## 联合运行
 

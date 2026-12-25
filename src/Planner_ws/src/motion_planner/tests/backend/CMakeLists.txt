@@ -21,15 +21,22 @@ if(REAL_PLANNER_DIR)
   find_path(ROS_INCLUDE_DIR std_msgs/ColorRGBA.h HINTS /opt/ros/noetic/include)
   foreach(degree IN ITEMS 5 7)
     set(target backend_compare_${degree})
-    add_executable(${target} compare.cpp reference.cpp
+    set(reference backend_reference_${degree})
+    add_library(${reference} STATIC reference.cpp "${REAL_PLANNER_DIR}/src/utils/lbfgs.cpp"
       "${REAL_PLANNER_DIR}/src/utils/trajectory.cpp" "${REAL_PLANNER_DIR}/src/utils/piece.cpp"
       "${REAL_PLANNER_DIR}/src/utils/root_finder.cpp")
-    target_compile_definitions(${target} PRIVATE USE_ROS1 BACKEND_DEGREE=${degree})
-    target_compile_definitions(${target} PRIVATE FOREST_FILE="${CMAKE_CURRENT_SOURCE_DIR}/forest.txt")
-    target_include_directories(${target} SYSTEM PRIVATE "${REAL_PLANNER_DIR}/include"
+    target_compile_definitions(${reference} PUBLIC USE_ROS1 BACKEND_DEGREE=${degree})
+    target_compile_definitions(${reference} PUBLIC FOREST_FILE="${CMAKE_CURRENT_SOURCE_DIR}/forest.txt")
+    target_include_directories(${reference} SYSTEM PUBLIC "${REAL_PLANNER_DIR}/include"
       "${REAL_PLANNER_DIR}/../map_manager/include" "${ROS_INCLUDE_DIR}")
-    target_link_libraries(${target} PRIVATE offline_backend)
+    target_link_libraries(${reference} PUBLIC offline_backend)
+    add_executable(${target} compare.cpp)
+    target_link_libraries(${target} PRIVATE ${reference})
     add_test(NAME ${target} COMMAND ${target})
+    set(convergence backend_convergence_${degree})
+    add_executable(${convergence} convergence.cpp)
+    target_link_libraries(${convergence} PRIVATE ${reference})
+    add_test(NAME ${convergence} COMMAND ${convergence})
   endforeach()
 endif()
 
