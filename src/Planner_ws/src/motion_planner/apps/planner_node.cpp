@@ -17,8 +17,8 @@ int main(int argc, char **argv) {
         planner.setCallbackQueue(&task_queue);
         const auto options = motion_planner::readOptions(planner);
         const auto period_s = motion_planner::readPeriod(planner, options);
-        motion_planner::Supervisor supervisor(options);
-        motion_planner::PlannerIO tasks(planner, supervisor, period_s);
+        motion_planner::Supervisor supervisor(options, motion_planner::readPreviewTask(planner));
+        motion_planner::PlannerIO tasks(planner, supervisor, period_s, motion_planner::readSimulationGoals(planner));
 
         // 主队列独占 Mapper，只有冻结后的值交给任务监督器。
         mapping::MappingRuntime mapping([&supervisor](mapping::planning::MapSample sample) {

@@ -1,4 +1,7 @@
 #include "config/ros_options.hpp"
+#include "config/replay_options.hpp"
+#include "config/offline.hpp"
+#include "simulation/forest_preview.hpp"
 
 #include <stdexcept>
 
@@ -26,6 +29,49 @@ Options readOptions(const ros::NodeHandle &node) {
         throw std::invalid_argument("check evidence age, vehicle envelope and padding");
     }
     return options;
+}
+
+SimulationGoals readSimulationGoals(const ros::NodeHandle &node) {
+    SimulationGoals goals;
+    if (node.param<std::string>("preview_mode", "line") != "forest_nubs") {
+        return goals;
+    }
+    double height_m = 0.0;
+    if (!node.getParam("click_height_m", height_m) || !std::isfinite(height_m)) {
+        throw std::invalid_argument("invalid click height");
+    }
+    goals.click_height_m = height_m;
+    if (node.param("auto_goal", false)) {
+        Position goal;
+        if (!node.getParam("goal_x_m", goal.x()) || !node.getParam("goal_y_m", goal.y())) {
+            throw std::invalid_argument("missing forest goal");
+        }
+        goal.z() = height_m;
+        if (!goal.allFinite()) {
+            throw std::invalid_argument("invalid forest goal");
+        }
+        goals.initial_m = goal;
+    }
+    return goals;
+}
+
+PreviewTask readPreviewTask(const ros::NodeHandle &node) {
+    const auto mode = node.param<std::string>("preview_mode", "line");
+    if (mode == "line") {
+        return {};
+    }
+    if (mode != "forest_nubs") {
+        throw std::invalid_argument("unknown preview mode");
+    }
+
+    // 独立于直线预览启用，并显式绑定离线对照采用的七次物理约束。
+    simulation::ForestOptions options;
+    options.policy = optimization::replayPolicy<mapping::planning::septic_degree>();
+    options.metric = optimization::parseMetric(node.param<std::string>("metric", "coupled_quarter"));
+    node.getParam("segment_m", options.segment_m);
+    node.getParam("samples_per_piece", options.samples_per_piece);
+    node.getParam("detour_steps", options.detour_steps);
+    return simulation::forestPreview(options);
 }
 
 double readPeriod(const ros::NodeHandle &node, const Options &options) {

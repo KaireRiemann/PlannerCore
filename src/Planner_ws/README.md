@@ -15,7 +15,7 @@ source devel/setup.bash
 
 ## 自主探索设计
 
-[探索闭环方案](EXPLORATION.md)对照 FUEL、RACER、EPIC 和 FALCON，说明如何从[全局前沿历史](FRONTIER_HISTORY.md)生成区域路线和观测视点，如何接入在线轨迹复核、回访和任务收尾。建议先看[森林起点与连通性回放](results/exploration/README.md)。当前联合节点仍只提供手动目标预览。
+[探索闭环方案](EXPLORATION.md)对照 FUEL、RACER、EPIC 和 FALCON，说明如何从[全局前沿历史](FRONTIER_HISTORY.md)生成区域路线和观测视点，如何接入在线轨迹复核、回访和任务收尾。建议先看[森林起点与连通性回放](results/exploration/README.md)。联合节点提供手动目标预览，森林仿真还可以自动加载首个示例目标。
 
 ## 离线轨迹优化
 
@@ -23,9 +23,25 @@ source devel/setup.bash
 
 [空间能量 Hessian 与 L-BFGS 实测](CURVATURE.md)给出跳跃法、Gram 法、数值回退和同质量对照。离线回放保留标量默认值，追加 `guide jump` 或 `guide gram` 可启用空间预条件。
 
+## 森林仿真和 RViz
+
+在独立 ROS master 和已加载 devel 环境的 Noetic 容器里启动[联合森林仿真](src/motion_planner/launch/planner_forest.launch)。此入口会设置全局 /use_sim_time，已有实机环境请另用单独的 master。
+
+```bash
+roslaunch motion_planner planner_forest.launch
+```
+
+默认需要编译 MARSIM 渲染器及可用的 OpenGL 显示。容器无物理屏幕时可用 `xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 roslaunch motion_planner planner_forest.launch rviz:=false`。不具备渲染器时，使用已有的 lidar2 录包，命令为 `roslaunch motion_planner planner_forest.launch replay:=true`。录包约 6 秒，以半速单次播放，停止后因输入过期清空预览。重播请重启联合入口，避免时间倒退。
+
+- 启动后由 Mapping 单独接收同戳点云和里程计。实时模式默认起点 (0, 0, 2) m、示例目标 (2.4, 1, 2) m。录包为运动中的预设路线，目标 (2.2, 0, 2) m。可用 `auto_goal:=false` 关闭一次性目标。RViz 的 **2D Nav Goal** 发到 /planner/click，按 `height_m:=2.0` 补高。原 /move_base_simple/goal 接受三维目标，保留 z。实时仿真可用 `control:=true` 打开原手动控制器。
+- 默认用 GENERAL_360、0.2 m 盲区、12 m 量程、零外参。录包保留 0.25 m 网格，实时仿真默认每米三格。原 0.25 m 网格悬停时，0.20 m 机体半边长加 0.05 m 走廊余量正好接触下层证据不足的体素，见[起点检查](results/exploration/README.md)。用 `resolution:=0.25` 可以复现缺证行为。更粗的仿真网格可能合并狭窄通道，不能据此调整实机安全参数。
+- [静态仿真策略](src/motion_planner/src/simulation/forest_preview.cpp)先检查分段直连，再尝试有限的水平单转折绕行。由 MapView 逐边确认走廊盒，分配折线时间，运行七次 NUBS 和分层凸包优化。仿真默认 `metric:=coupled_quarter`，可换 `scalar`、`jump`、`coupled`、`coupled_cached` 等离线同名策略。运动学和连续扫掠都通过才显示曲线。冻结地图的证据须覆盖最晚预览切换时刻和候选全时域，[六秒证据寿命](src/motion_planner/config/forest_preview.yaml)仅适合静态实验。
+- [RViz 配置](src/motion_planner/launch/planner_forest.rviz)显示黄色占据点、蓝色机体、红色目标、浅蓝色参考点走廊、引导与绿色样条。白点按候选时间分配循环演示进度，不代表飞行器位置。/planner/guide 和 /planner/preview 为 Path，/planner/scene 为 MarkerArray。每个新版本检查期间清除旧候选，可能出现短暂空白。/planner/status 的 has_trajectory、pieces、duration_s、iterations、evaluations 和 factorizations 用于确认当前版本确实调用了优化器。
+- 这是静止到静止的假设性候选。没有使用缺失的速度作为实测状态，没有执行服务器、自动跟踪、全局 A*、动态障碍或制动接管。目标换代和地图版本失配会使旧结果失效。用 `rostest motion_planner trajectory_preview.test` 在合成输入上复核多段样条、时间戳、暂停、撤销、障碍更新及超时。
+
 ## 联合运行
 
-`motion_planner` 是运行框架。现阶段只检查“扫描时机体位置 → 目标”的静态直线和余量盒，输出 RViz 路径预览。没有接入控制器，不发布执行轨迹或飞控命令。预览不代表动力学可行，也不包含动态预测、自动绕障、偏航规划、制动与接管。[NUBS 轨迹核](NUBS.md)已独立实现并完成五次与七次回归。运行节点后续再接入轨迹生成、A*、代价优化和 ESDF。
+普通入口沿用机体到目标的静态直线及余量盒检查。两种模式均只输出预览，不发布飞控指令。
 
 在定位使用的 ROS master 上，从上面已加载环境的终端执行
 
@@ -40,7 +56,7 @@ roslaunch motion_planner planner.launch
 | /cloud_registered、/Odometry | 地图侧唯一订阅点。同戳 world 系注册点云和机体位姿。仅使用位姿，不把默认 twist 作为速度 |
 | /move_base_simple/goal | geometry_msgs/PoseStamped，`goal:=` 可重映射。目标需与地图同系，原样保留 z。首帧前或坐标无效时拒绝 |
 | /planner/status | [PlannerStatus](src/motion_planner/msg/PlannerStatus.msg)，含任务世代、地图标识与版本、扫描和报告时刻 |
-| /planner/preview | nav_msgs/Path，仅 PREVIEW 时有两点。其余状态发布空路径清除旧显示 |
+| /planner/preview | nav_msgs/Path，PREVIEW 时直线模式有两点，仿真模式为带时间戳的曲线采样。其余状态清空预览 |
 | /planner/pause | std_srvs/SetBool，true 暂停，false 恢复并重新检查 |
 | /planner/cancel | std_srvs/Trigger，撤销目标并使旧检查结果失效 |
 
@@ -60,7 +76,7 @@ rosservice call /planner/cancel
 - 地图主线程严格配对同戳输入，完成融合和历史提交后，在写线程冻结 [MapSample](src/boundary_mapping/include/boundary_mapping/map_sample.hpp)。独立建图不创建规划副本。零时间戳、重复和倒退扫描不进入联合视图，坐标系重置或录包倒放后应重启并选择对应地图。
 - [监督器](src/motion_planner/src/runtime/supervisor.cpp)通过独立的单线程 ROS 回调队列处理目标、暂停、取消和看门狗。首帧前、输入超期或采样时间晚于 ROS 当前时刻进入 WAIT_INPUT。收到有效输入后，无目标进入 IDLE，暂停时进入 PAUSED。
 - 每次最多运行一个后台作业，作业的 [PlanningContext](src/motion_planner/src/model/planning_context.hpp) 固定地图、目标和配置。CHECKING 期间可换目标，新地图使旧预览失效，过时作业自然结束后被丢弃。只有任务世代和快照身份均未改变时才采纳结果。工作线程异常进入锁存 FAULT，需重启。
-- PREVIEW 表示直线及扩展盒均有足够的静态证据。BLOCKED 表示直线接触已知风险。UNVERIFIED 表示证据不足、越界或无法验证整盒。后两者都不能据此推断全局无路。
+- 普通入口的 PREVIEW 表示直线及扩展盒均有足够的静态证据。BLOCKED 表示直线接触已知风险。UNVERIFIED 表示证据不足、越界或无法验证整盒。后两者都不能据此推断全局无路。
 
 ### 地图接口
 

@@ -1,0 +1,14 @@
+<launch>
+  <include file="$(find motion_planner)/launch/planner.launch">
+    <arg name="preview_mode" value="forest_nubs"/>
+    <arg name="metric" value="coupled_quarter"/>
+    <arg name="resolution" value="1.0"/>
+    <arg name="blind" value="0.0"/>
+    <arg name="lidar_translation" value="[0, 0, 0]"/>
+    <arg name="map_id" value="integration"/>
+    <arg name="config" value="$(find motion_planner)/tests/trajectory_preview.yaml"/>
+  </include>
+  <test pkg="motion_planner" type="runtime_check.py" test-name="trajectory_preview" time-limit="40">
+    <param name="has_trajectory" value="true"/>
+  </test>
+</launch>

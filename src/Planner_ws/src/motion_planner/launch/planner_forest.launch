@@ -1,0 +1,50 @@
+<launch>
+  <!-- 森林专用，独立 ROS master 运行。实时渲染与录包共用同一建图和预览节点。 -->
+  <arg name="replay" default="false"/>
+  <arg name="lidar" default="2"/>
+  <arg name="bag" default="$(find boundary_mapping)/../../runs/forest/lidar$(arg lidar)/forest.bag"/>
+  <arg name="rate" default="0.5"/>
+  <!-- 实时仿真用三格每米，避免悬停时 0.25 m 的闭包络恰好触及下层无观测格。
+       录包保留历史实验使用的四格每米。两种模式都沿用相同盲区和真实包络。 -->
+  <arg name="resolution" default="$(eval 0.25 if arg('replay') else 1.0 / 3.0)"/>
+  <arg name="rviz" default="true"/>
+  <arg name="control" default="false"/>
+  <arg name="metric" default="coupled_quarter"/>
+  <arg name="auto_goal" default="true"/>
+  <arg name="goal_x_m" default="$(eval 2.2 if arg('replay') else 2.4)"/>
+  <arg name="goal_y_m" default="$(eval 0.0 if arg('replay') else 1.0)"/>
+  <arg name="height_m" default="2.0"/>
+  <param name="/use_sim_time" value="$(arg replay)" type="bool"/>
+  <group unless="$(arg replay)">
+    <node pkg="boundary_mapping" type="forest_live" name="forest_sim" output="screen" required="true">
+      <param name="lidar" type="int" value="$(arg lidar)"/>
+      <remap from="~cloud" to="/cloud_registered"/>
+      <remap from="~odom" to="/Odometry"/>
+    </node>
+    <node if="$(arg control)" pkg="boundary_mapping" type="forest_control.py" name="forest_control"/>
+  </group>
+  <group if="$(arg replay)">
+    <node pkg="rosbag" type="play" name="forest_replay" output="log"
+          args="--clock --delay 3 -r $(arg rate) '$(arg bag)' --topics /cloud_registered /Odometry"/>
+  </group>
+
+  <include file="$(find motion_planner)/launch/planner.launch">
+    <arg name="config" value="$(find motion_planner)/config/forest_preview.yaml"/>
+    <arg name="preview_mode" value="forest_nubs"/>
+    <arg name="metric" value="$(arg metric)"/>
+    <arg name="map_id" value="forest_preview"/>
+    <arg name="resolution" value="$(arg resolution)"/>
+    <arg name="range" value="12.0"/>
+    <arg name="blind" value="0.2"/>
+    <arg name="lidar_translation" value="[0.0,0.0,0.0]"/>
+    <arg name="publish_forest_tf" value="true"/>
+  </include>
+  <param name="planner/auto_goal" type="bool" value="$(arg auto_goal)"/>
+  <param name="planner/goal_x_m" type="double" value="$(arg goal_x_m)"/>
+  <param name="planner/goal_y_m" type="double" value="$(arg goal_y_m)"/>
+  <param name="planner/click_height_m" type="double" value="$(arg height_m)"/>
+  <node if="$(arg rviz)" pkg="rviz" type="rviz" name="planner_rviz"
+        args="-d $(find motion_planner)/launch/planner_forest.rviz" output="log">
+    <env name="DISABLE_ROS1_EOL_WARNINGS" value="1"/>
+  </node>
+</launch>

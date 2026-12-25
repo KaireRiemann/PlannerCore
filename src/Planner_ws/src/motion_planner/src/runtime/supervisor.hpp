@@ -10,8 +10,9 @@ class Supervisor {
 public:
     /** @brief 固定本次运行的时间预算与几何模型。
      * @param options 已校验的配置，非法时抛出参数异常。
+     * @param task 计算静态预览的独立策略，空时使用直线和余量盒检查。
      */
-    explicit Supervisor(Options options);
+    explicit Supervisor(Options options, PreviewTask task = {});
 
     /** @brief 从建图线程交付完整帧，保留最新版本，拒绝旧帧和坐标身份变化。
      * @param sample 新融合的地图与同戳机体位姿，转移副本所有权。
@@ -43,6 +44,9 @@ public:
     Report tick(std::uint64_t now_ns, Clock::time_point now);
 
 private:
+    /** @brief 持锁清除预览结论和同一版本的轨迹，不改变在途作业的所有权。 */
+    void invalidate();
+
     /** @brief 回收已完成的后台任务，不等待仍在处理的作业。
      * @details 仅在任务世代和只读快照均匹配时采用结果。调用者持有互斥锁。
      */
@@ -56,6 +60,8 @@ private:
     bool fresh(std::uint64_t now_ns, Clock::time_point now) const;
 
     Options options_;
+    PreviewTask task_;
+    std::shared_ptr<const PreviewPath> trajectory_;
     std::mutex mutex_;
     std::shared_ptr<const MapSample> sample_;
     Clock::time_point received_{};
@@ -65,7 +71,7 @@ private:
     bool fault_ = false;
     std::optional<Phase> result_;
     std::optional<PlanningContext> running_;
-    std::future<mapping::planning::Verdict> job_;
+    std::future<PreviewDecision> job_;
 };
 
 } // namespace motion_planner

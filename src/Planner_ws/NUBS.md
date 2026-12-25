@@ -1,6 +1,6 @@
 # NUBS 轨迹核与五次、七次回归
 
-[轨迹入口](src/motion_planner/include/motion_planner/trajectory/nubs_trajectory.hpp)和[最小导数能量](src/motion_planner/include/motion_planner/trajectory/minimum_energy.hpp)为 C++17 header-only 实现，依赖 Eigen。catkin 导出头文件目录，独立项目也可直接加入 `src/motion_planner/include`。运行时无需 ROS、地图、优化器或原版工作空间。当前 ROS 节点沿用直线预览。
+[轨迹入口](src/motion_planner/include/motion_planner/trajectory/nubs_trajectory.hpp)和[最小导数能量](src/motion_planner/include/motion_planner/trajectory/minimum_energy.hpp)为 C++17 header-only 实现，依赖 Eigen。catkin 导出头文件目录，独立项目也可直接加入 `src/motion_planner/include`。运行时无需 ROS、地图、优化器或原版工作空间。普通 ROS 入口保持直线预览，[森林仿真](README.md#森林仿真和-rviz)使用七次轨迹。
 
 [空间能量 Hessian 与 L-BFGS 实测](CURVATURE.md)给出跳跃法、Gram 法、数值回退和同质量对照。离线回放保留标量默认值，追加 `guide jump` 或 `guide gram` 可启用空间预条件。
 

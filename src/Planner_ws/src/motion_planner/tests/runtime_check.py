@@ -26,6 +26,7 @@ OBSTACLE_M = (3.5, 0.5, 0.5)
 class RuntimeTest(unittest.TestCase):
     def setUp(self):
         """@brief 建立测试输入和观测队列，等待唯一同步器及规划接口上线。"""
+        self.has_trajectory = rospy.get_param("~has_trajectory", False)
         self.status = Queue()
         self.paths = Queue()
         self.reports = rospy.Subscriber("/planner/status", PlannerStatus, self.status.put)
@@ -67,9 +68,24 @@ class RuntimeTest(unittest.TestCase):
             path = self.paths.get(timeout=TIMEOUT_S)
             if path.header.stamp == report.header.stamp:
                 break
-        self.assertEqual(len(path.poses), 2 if phase == "PREVIEW" else 0)
+        # 新预览必须实际执行多段优化。任何失效状态都不能保留旧曲线或工作量。
+        self.assertEqual(report.has_trajectory, self.has_trajectory and phase == "PREVIEW")
+        if report.has_trajectory:
+            self.assertGreater(report.pieces, 1)
+            self.assertGreater(report.iterations, 0)
+            self.assertGreater(report.factorizations, 0)
+            self.assertGreater(len(path.poses), report.pieces)
+            stamps = [pose.header.stamp for pose in path.poses]
+            self.assertTrue(all(left < right for left, right in zip(stamps, stamps[1:])))
+            self.assertAlmostEqual((stamps[-1] - stamps[0]).to_sec(), report.duration_s)
+        else:
+            self.assertEqual(report.pieces, 0)
+            self.assertEqual(len(path.poses), 2 if phase == "PREVIEW" else 0)
         if path.poses:
-            self.assertEqual(path.poses[0].pose.position, Point(0.5, 0.5, 0.5))
+            origin = path.poses[0].pose.position
+            self.assertAlmostEqual(origin.x, 0.5)
+            self.assertAlmostEqual(origin.y, 0.5)
+            self.assertAlmostEqual(origin.z, 0.5)
             self.assertEqual(path.poses[-1].pose.position, Point(4.5, 0.5, 0.5))
         return report
 

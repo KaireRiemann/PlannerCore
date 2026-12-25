@@ -11,6 +11,18 @@ namespace motion_planner {
  */
 Options readOptions(const ros::NodeHandle &node);
 
+/** @brief 读取森林专用的一次性世界系目标和 RViz 二维点击高度。
+ * @param node 规划命名空间句柄，只在启动时借用。
+ * @return 真实预览模式均为空，仿真参数非法时抛异常。
+ */
+SimulationGoals readSimulationGoals(const ros::NodeHandle &node);
+
+/** @brief 按显式模式构造预览策略，仿真设置只在森林预览中解析。
+ * @param node 初始化期间借用的规划命名空间句柄。
+ * @return 普通模式返回空策略以选择原直线预览，仿真模式返回已校验的样条作业。
+ */
+PreviewTask readPreviewTask(const ros::NodeHandle &node);
+
 /** @brief 读取状态机轮询周期，单调时钟看门狗独立于仿真时钟。
  * @param node 规划命名空间句柄。
  * @param options 已校验的输入超时配置。

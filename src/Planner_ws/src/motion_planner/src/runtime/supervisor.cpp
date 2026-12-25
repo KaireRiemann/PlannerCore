@@ -5,10 +5,20 @@
 
 namespace motion_planner {
 
-Supervisor::Supervisor(Options options) : options_(options) {
+Supervisor::Supervisor(Options options, PreviewTask task) : options_(options), task_(std::move(task)) {
+    if (!task_) {
+        task_ = [](const PlanningContext &context) {
+            return PreviewDecision{checkPreview(context), nullptr};
+        };
+    }
     if (!options_.isValid()) {
         throw std::invalid_argument("invalid planning options");
     }
+}
+
+void Supervisor::invalidate() {
+    trajectory_.reset();
+    result_.reset();
 }
 
 bool Supervisor::accept(MapSample sample, Clock::time_point received) {
@@ -31,7 +41,7 @@ bool Supervisor::accept(MapSample sample, Clock::time_point received) {
     // 仅交换所有权，不在写线程计算几何，也不在锁内释放旧地图。
     sample_.swap(next);
     received_ = received;
-    result_.reset();
+    invalidate();
     return true;
 }
 
@@ -44,7 +54,7 @@ bool Supervisor::setGoal(const Position &goal_m, const std::string &frame_id) {
     // 已在计算的旧目标允许自然结束，回收时校验世代。
     ++generation_;
     goal_m_ = goal_m;
-    result_.reset();
+    invalidate();
     return true;
 }
 
@@ -52,7 +62,7 @@ void Supervisor::cancel() {
     std::lock_guard<std::mutex> lock(mutex_);
     ++generation_;
     goal_m_.reset();
-    result_.reset();
+    invalidate();
 }
 
 void Supervisor::setPaused(bool paused) {
@@ -60,7 +70,7 @@ void Supervisor::setPaused(bool paused) {
     if (paused_ != paused) {
         paused_ = paused;
         ++generation_;
-        result_.reset();
+        invalidate();
     }
 }
 
@@ -82,14 +92,19 @@ void Supervisor::collect() {
     // 旧结果只能被回收，禁止用旧视图结果覆盖最新版本。
     const bool current = running_->generation == generation_ && running_->sample == sample_;
     running_.reset();
-    const auto verdict = job_.get();
+    const auto decision = job_.get();
     if (!current) {
         return;
     }
 
     // 几何未知与确认受阻分开上报，均不能显示可用预览。
-    switch (verdict) {
+    switch (decision.verdict) {
         case mapping::planning::Verdict::Clear:
+            if (decision.trajectory && !decision.trajectory->isValid()) {
+                result_ = Phase::Unverified;
+                break;
+            }
+            trajectory_ = decision.trajectory;
             result_ = Phase::Preview;
             break;
         case mapping::planning::Verdict::Blocked:
@@ -111,7 +126,7 @@ Report Supervisor::tick(std::uint64_t now_ns, Clock::time_point now) {
             return report;
         }
         if (!fresh(now_ns, now)) {
-            result_.reset();
+            invalidate();
             return report;
         }
 
@@ -124,9 +139,10 @@ Report Supervisor::tick(std::uint64_t now_ns, Clock::time_point now) {
         // 不积压旧版本作业。工作线程只持有值副本，不引用监督器。
         if (!result_ && !job_.valid()) {
             running_ = PlanningContext{sample_, *goal_m_, generation_, options_};
-            job_ = std::async(std::launch::async, checkPreview, *running_);
+            job_ = std::async(std::launch::async, task_, *running_);
         }
         report.phase = result_.value_or(Phase::Checking);
+        report.trajectory = trajectory_;
     } catch (const std::exception &) {
         fault_ = true;
         report.phase = Phase::Fault;

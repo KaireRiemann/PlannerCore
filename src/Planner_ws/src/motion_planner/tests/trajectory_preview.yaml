@@ -1,0 +1,7 @@
+# 与直线测试采用相同的传感器和包络，静态证据还要覆盖整段候选。
+period_ms: 10
+map_timeout_ms: 2000
+evidence_age_ms: 8000
+half_extent_m: 0.10
+corridor_padding_m: 0.10
+click_height_m: 0.5

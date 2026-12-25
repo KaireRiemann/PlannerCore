@@ -1,0 +1,11 @@
+# 仿真专用。参考点包络与直线预览相同，六秒证据窗口只适用于静态森林。
+half_extent_m: 0.20
+corridor_padding_m: 0.05
+period_ms: 20
+map_timeout_ms: 500
+evidence_age_ms: 6000
+
+# 折线最大段长、采样密度及单侧绕行搜索格数。
+segment_m: 0.75
+samples_per_piece: 20
+detour_steps: 4

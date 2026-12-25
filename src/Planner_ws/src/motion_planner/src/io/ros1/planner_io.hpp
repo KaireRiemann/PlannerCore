@@ -15,8 +15,9 @@ public:
      * @param node 规划命名空间句柄，所属队列须覆盖本对象生命周期。
      * @param[in,out] supervisor 由组合入口持有，必须晚于本组件析构。
      * @param period_s 状态机调度周期（s），已校验为正。
+     * @param goals 仿真专属目标设置，普通模式为空。
      */
-    PlannerIO(ros::NodeHandle &node, Supervisor &supervisor, double period_s);
+    PlannerIO(ros::NodeHandle &node, Supervisor &supervisor, double period_s, SimulationGoals goals);
 
 private:
     /** @brief 检查目标的世界系和位置，保留三维高度，不从朝向推断任务。
@@ -52,6 +53,10 @@ private:
     Supervisor &supervisor_;
     ros::Publisher status_;
     ros::Publisher preview_;
+    ros::Publisher guide_;
+    ros::Publisher corridors_;
+    ros::Subscriber click_;
+    SimulationGoals goals_;
     ros::Subscriber goal_;
     ros::ServiceServer cancel_;
     ros::ServiceServer pause_;

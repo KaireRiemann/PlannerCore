@@ -8,7 +8,7 @@
 
 1. [固定请求与泛函](src/motion_planner/src/optimization/problem/problem.hpp)固定世界坐标系下的首尾物理导数、每段走廊、时间和种子。支持三维五次与七次，端点固定，联合优化 M−1 个三维内点与 M 个时长。沿用 [NUBS 核](NUBS.md) 的奇数次约束。求解、验证和地图回放相互独立。
 2. [代价评价](src/motion_planner/src/optimization/cost/objective.hpp)提供稠密积分、固定叶 Bézier 和分层剔除三种模式。[回放求解器](src/motion_planner/src/optimization/solver/verified.hpp)管理初值、物理快停和独立复核。[基础接口](src/motion_planner/src/optimization/solver/offline.hpp)供同坐标梯度测试和基线使用。[硬检查](src/motion_planner/src/optimization/geometry/verify.hpp)独立于罚权和软余量。
-3. [截断](src/motion_planner/src/optimization/parameterization/continuation.hpp)和[主备预览复核](src/motion_planner/src/verification/offline_preview.hpp)仅在离线工作流中使用。按新请求重绑截断后的内点、时长和接续状态，旧停车候选必须重新检查。静态扫掠由 `mapping::planning::MapView` 负责。ROS 节点仍运行原直线预览。没有加入在线抢占调度、自动制动策略、动态障碍、偏航或飞控发布。
+3. [截断](src/motion_planner/src/optimization/parameterization/continuation.hpp)和[主备预览复核](src/motion_planner/src/verification/offline_preview.hpp)支持离线工作流，森林仿真复用主轨复核。按新请求重绑截断后的内点、时长和接续状态，旧停车候选必须重新检查。静态扫掠由 `mapping::planning::MapView` 负责。普通入口保持直线预览，[森林入口](README.md#森林仿真和-rviz)可生成七次样条。没有加入在线抢占调度、自动制动策略、动态障碍、偏航或飞控发布。
 
 ## 独立运行
 

@@ -6,3 +6,10 @@ string map_id
 uint64 map_revision
 time map_stamp
 bool has_goal
+# 仅当前版本的样条预览填写下列诊断，不提供执行授权。
+bool has_trajectory
+uint32 pieces
+float64 duration_s
+uint32 iterations
+uint32 evaluations
+uint32 factorizations

@@ -5,20 +5,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Eigen3 REQUIRED)
 find_package(Threads REQUIRED)
 find_package(catkin REQUIRED COMPONENTS
-  boundary_mapping geometry_msgs message_generation nav_msgs roscpp std_msgs std_srvs)
+  boundary_mapping geometry_msgs message_generation nav_msgs roscpp std_msgs std_srvs visualization_msgs)
 
 add_message_files(FILES PlannerStatus.msg)
 generate_messages(DEPENDENCIES std_msgs)
 catkin_package(INCLUDE_DIRS include DEPENDS EIGEN3
-  CATKIN_DEPENDS boundary_mapping geometry_msgs message_runtime nav_msgs roscpp std_msgs std_srvs)
+  CATKIN_DEPENDS boundary_mapping geometry_msgs message_runtime nav_msgs roscpp std_msgs std_srvs visualization_msgs)
 
 include(cmake/OfflineBackend.cmake)
 
 add_library(motion_runtime STATIC
   src/frontend/preview.cpp
+  src/simulation/forest_preview.cpp
   src/runtime/supervisor.cpp)
 target_include_directories(motion_runtime PUBLIC src ${boundary_mapping_INCLUDE_DIRS})
-target_link_libraries(motion_runtime PUBLIC Eigen3::Eigen Threads::Threads ${boundary_mapping_LIBRARIES})
+target_link_libraries(motion_runtime PUBLIC offline_backend Eigen3::Eigen Threads::Threads ${boundary_mapping_LIBRARIES})
 target_compile_options(motion_runtime PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(planner_node apps/planner_node.cpp src/config/ros_options.cpp src/io/ros1/planner_io.cpp)
@@ -35,4 +36,5 @@ if(CATKIN_ENABLE_TESTING)
   add_subdirectory(tests/backend)
   find_package(rostest REQUIRED)
   add_rostest(tests/runtime.test DEPENDENCIES planner_node)
+  add_rostest(tests/trajectory_preview.test DEPENDENCIES planner_node)
 endif()

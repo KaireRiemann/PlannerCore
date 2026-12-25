@@ -11,11 +11,17 @@
   <arg name="observation_frames" default="4"/>
   <arg name="ray_updates" default="block"/>
   <arg name="goal" default="/move_base_simple/goal"/>
+  <arg name="metric" default="scalar"/>
+  <arg name="preview_mode" default="line"/>
+  <arg name="publish_forest_tf" default="false"/>
   <arg name="config" default="$(find motion_planner)/config/preview.yaml"/>
   <rosparam ns="planner" command="load" file="$(arg config)"/>
+  <param name="planner/preview_mode" value="$(arg preview_mode)"/>
+  <param name="planner/metric" value="$(arg metric)"/>
   <remap from="planner/goal" to="$(arg goal)"/>
   <!-- 复用同一建图参数和节点命名空间，联合模式只启动一个进程。 -->
   <include file="$(find boundary_mapping)/launch/mapping.launch">
+    <arg name="publish_forest_tf" value="$(arg publish_forest_tf)"/>
     <arg name="runtime_package" value="motion_planner"/>
     <arg name="runtime_type" value="planner_node"/>
     <arg name="database" value="$(arg database)"/>
