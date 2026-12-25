@@ -10,7 +10,13 @@ namespace motion_planner::optimization::comparison {
 inline bool checkScaling() {
     auto request = zigzag(5, 0.3);
     request.guide.durations_s(0) *= 0.25;
-    const Coordinates map(request, minimum_s, Conditioning{});
+    const Conditioning config;
+    const auto axes = spatialScales(request, config);
+    if (axes.minCoeff() < config.min_length_m || axes.maxCoeff() > config.max_length_m
+        || axes.minCoeff() == axes.maxCoeff()) {
+        return false;
+    }
+    const Coordinates map(request, minimum_s, config);
     const auto origin = map.encode(request.guide);
     const Decision decision = Decision::LinSpaced(origin.size(), -0.3, 0.9);
     Decision physical;

@@ -8,8 +8,9 @@ namespace motion_planner::optimization {
 /** 空间尺度取邻段弦长的比例并受两侧走廊限制。时间坐标补偿网格长短差异。 */
 struct Conditioning {
     double length_fraction = 0.2;
-    double min_length_m = 0.05;
-    double max_length_m = 0.5;
+    // 参考网格存在短弦和贴面内点，限制各内部轴的尺度比，避免长期冻结局部形状。
+    double min_length_m = 0.2;
+    double max_length_m = 0.3;
     double exterior_length_m = 1.0;
     double time_exponent = 0.5;
     double max_time_gain = 2.0;
