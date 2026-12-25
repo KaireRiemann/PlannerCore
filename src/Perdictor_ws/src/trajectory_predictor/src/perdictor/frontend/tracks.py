@@ -167,6 +167,14 @@ class Tracks:
         weak = [item for item in items if len(item.points_m) < self.cfg.birth_points]
         return self.assign(stamp_ns, strong, weak)
 
+    def create(self, item: Detection, stamp_ns: int) -> Filter:
+        """@brief 由唯一归属的强检测创建当前跟踪器持有的新身份。
+        @param item 世界系观测，米。
+        @param stamp_ns 当前采样纳秒。
+        @return 尚未接收第二次测量的独立滤波器。
+        """
+        return Filter(item, stamp_ns, self.cfg)
+
     def assign(self, stamp_ns: int, strong: List[Detection], weak: List[Detection]) -> Positions:
         """@brief 对完成生存期和证据分级的候选执行两轮互斥分配。
         @param stamp_ns 本次采样时刻（纳秒），调用方已剔除过期轨迹。
@@ -190,6 +198,6 @@ class Tracks:
             else:
                 key = self.next_id
                 self.next_id += 1
-                self.active[key] = Filter(item, stamp_ns, self.cfg)
+                self.active[key] = self.create(item, stamp_ns)
             current[key] = self.active[key].state[POSITION].copy()
         return current

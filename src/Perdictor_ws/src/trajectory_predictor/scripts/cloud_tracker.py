@@ -15,7 +15,7 @@ from trajectory_predictor.msg import Target, TargetArray
 
 from perdictor.frontend.detector import Detector
 from perdictor.frontend.recovery import Recovery, RecoveryDetector
-from perdictor.io.checkpoint import load_patch
+from perdictor.io.checkpoint import load_patch, load_sparse
 from perdictor.frontend.types import Settings
 from perdictor.io.ros import decode_cloud
 from perdictor.frontend.visibility import Visibility
@@ -39,7 +39,8 @@ class CloudTracker:
                 raise ValueError("The temporal patch model requires a mobile depth history")
             policy = Recovery(**rospy.get_param("~recovery"))
             model = load_patch(Path(rospy.get_param("~patch_weights")))
-            self.detector = RecoveryDetector(cfg, visibility, policy, model, device)
+            sparse = load_sparse(Path(rospy.get_param("~sparse_weights"))) if policy.accumulate else None
+            self.detector = RecoveryDetector(cfg, visibility, policy, model, device, sparse)
             rospy.loginfo("Temporal point classifier on %s, policy %s", device, policy)
         else:
             self.detector = Detector(cfg, device, visibility)

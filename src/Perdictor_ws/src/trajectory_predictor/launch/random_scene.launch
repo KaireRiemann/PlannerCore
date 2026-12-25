@@ -3,6 +3,9 @@
     <arg name="adaptive_range" default="true"/>
     <arg name="search" default="true"/>
     <arg name="occlusion" default="true"/>
+    <arg name="accumulate" default="false"/>
+    <arg name="imm" default="false"/>
+    <arg name="reidentify" default="false"/>
     <arg name="environment" default="arena"/>
     <arg name="bag" default="$(find boundary_mapping)/../../runs/forest/lidar3/forest.bag"/>
     <arg name="seed" default="2301"/>
@@ -26,6 +29,9 @@
         <arg name="adaptive_range" value="$(arg adaptive_range)"/>
         <arg name="search" value="$(arg search)"/>
         <arg name="occlusion" value="$(arg occlusion)"/>
+        <arg name="accumulate" value="$(arg accumulate)"/>
+        <arg name="imm" value="$(arg imm)"/>
+        <arg name="reidentify" value="$(arg reidentify)"/>
         <arg name="cloud" value="/scene/cloud"/>
         <arg name="odom" value="/scene/odom"/>
         <arg name="device" value="$(arg device)"/>
@@ -65,6 +71,9 @@
         <param name="adaptive_range" value="$(arg adaptive_range)" type="bool"/>
         <param name="search" value="$(arg search)" type="bool"/>
         <param name="occlusion" value="$(arg occlusion)" type="bool"/>
+        <param name="accumulate" value="$(arg accumulate)" type="bool"/>
+        <param name="imm" value="$(arg imm)" type="bool"/>
+        <param name="reidentify" value="$(arg reidentify)" type="bool"/>
         <param name="frontend" value="$(arg frontend)"/>
         <param name="mobile" value="$(arg mobile)" type="bool"/>
         <param name="consistency" value="$(arg consistency)" type="bool"/>

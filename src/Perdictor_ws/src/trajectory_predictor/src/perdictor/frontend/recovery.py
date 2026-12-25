@@ -1,17 +1,20 @@
 """距离自适应起跟、遮挡保号和真实回波支持的局部重捕获。"""
 from dataclasses import dataclass, fields, replace
 import math
+from typing import Optional
 
 import numpy as np
 import torch
 from torch import Tensor
 
 from perdictor.core.tracking import NS_PER_S, Positions
-from perdictor.frontend.geometry import estimate
+from perdictor.frontend.accumulation import Accumulator, SparseNet
+from perdictor.frontend.geometry import estimate, MIN_FIT
+from perdictor.frontend.interaction import MemoryFilter
 from perdictor.frontend.surface import cluster_indices
 from perdictor.frontend.temporal import PatchNet, encode_patch
 from perdictor.frontend.tracks import Filter, Tracks
-from perdictor.frontend.types import Settings, POSITION, VELOCITY, XYZ
+from perdictor.frontend.types import Settings, POSITION, VELOCITY, XYZ, Detection, PLANAR
 from perdictor.frontend.visibility import DepthRing, Visibility
 
 
@@ -20,6 +23,15 @@ class Recovery:
     adaptive: bool = True
     search: bool = True
     occlusion: bool = True
+    accumulate: bool = False
+    imm: bool = False
+    reidentify: bool = False
+    sparse_floor: float = .005
+    sparse_high: float = .70
+    sparse_low: float = .13
+    sparse_depth_ratio: float = .8
+    mode_penalty_m: float = .12
+    standby_s: float = 4.
     warmup_frames: int = 10
     sparse_noise_scale: float = 3.
     dense_points: int = 60
@@ -53,7 +65,8 @@ class Recovery:
                 return False
         if type(self.dense_points) is not int or type(self.warmup_frames) is not int:
             return False
-        return (type(self.min_birth) is int and self.min_birth >= 2 and self.blocked_share <= 1
+        return (self.sparse_floor < self.sparse_low < self.sparse_high <= 1 and self.sparse_depth_ratio <= 1
+                and type(self.min_birth) is int and self.min_birth >= 2 and self.blocked_share <= 1
                 and self.sparse_noise_scale >= 1 and self.min_birth <= self.dense_points
                 and self.local_score < self.far_score <= self.foreground_score <= 1)
 
@@ -68,13 +81,25 @@ class RecoveryTracks(Tracks):
         self.policy = policy
         self.blocked = set()
 
+    def create(self, item: Detection, stamp_ns: int) -> Filter:
+        """@brief 仅给启用运动或几何记忆的轨迹分配对应滤波状态。
+        @param item 初次实测，世界系米。
+        @param stamp_ns 采样时刻纳秒。
+        @return 由当前 ID 独占的滤波器。
+        """
+        if self.policy.imm or self.policy.reidentify:
+            return MemoryFilter(item, stamp_ns, self.cfg, self.policy.imm)
+        return super().create(item, stamp_ns)
+
     def prior(self, track: Filter, stamp_ns: int) -> np.ndarray:
-        """@brief 长缺测时衰减匀速位移，避免噪声速度使搜索中心发散。
+        """@brief 以双模型加权中心或衰减匀速位移计算搜索先验。
         @param track 上次真实更新的滤波器。
         @param stamp_ns 当前采样时刻（纳秒）。
         @return 用于关联和局部搜索的世界系位置（米），不修改滤波器。
         """
         elapsed_s = (stamp_ns - track.stamp_ns) / NS_PER_S
+        if self.policy.imm:
+            return track.bank.weights @ track.bank.project(elapsed_s)
         if not self.policy.occlusion or elapsed_s <= self.policy.velocity_decay_s:
             return track.project(stamp_ns)
         decay_s = self.policy.velocity_decay_s
@@ -90,8 +115,9 @@ class RecoveryTracks(Tracks):
         """
         policy = self.policy
         elapsed = {key: (stamp_ns - track.stamp_ns) / NS_PER_S for key, track in self.active.items()}
+        lifetime_s = policy.standby_s if policy.reidentify else policy.occluded_s
         centers = {key: self.prior(track, stamp_ns) for key, track in self.active.items()
-                   if elapsed[key] <= policy.occluded_s}
+                   if elapsed[key] <= lifetime_s}
 
         # 只有常规关联期限内确认的遮挡可以延长寿命，已过期目标不能被新遮挡复活。
         eligible = {key: point for key, point in centers.items()
@@ -138,6 +164,28 @@ class RecoveryTracks(Tracks):
         distances = torch.cdist(points, points.new_tensor(np.stack(list(centers.values()))))
         return (distances <= radius.clamp_max(self.policy.max_search_m)).any(1)
 
+    def hypotheses(self, tracks: list, elapsed: np.ndarray, items: list, innovation: np.ndarray) -> np.ndarray:
+        """@brief 比较每对轨迹和观测的运动分支，再给几何冲突加价。
+        @param tracks 参与本轮分配的滤波器列表。
+        @param elapsed 距各轨迹末次实测的秒数。
+        @param items 本帧有效点簇。
+        @param innovation 原混合先验的位置距离矩阵，米。
+        @return 结合模型后验与曲面记忆的代价矩阵，米。
+        """
+        costs = innovation.copy()
+        current = np.stack([item.center_m for item in items])
+        for index, track in enumerate(tracks):
+            duration_s = elapsed[index]
+            if self.policy.imm:
+                centers = track.bank.project(duration_s)
+                distances = np.linalg.norm(centers[:, None, :] - current, axis=-1)
+                prior_cost = -self.policy.mode_penalty_m * np.log(track.bank.weights)
+                costs[index] = np.minimum(costs[index], (distances + prior_cost[:, None]).min(axis=0))
+            if self.policy.reidentify and duration_s > self.policy.max_weak_s:
+                profile = track.profile
+                costs[index] += np.array([profile.difference(item, self.cfg) for item in items])
+        return costs
+
     def associate(self, ids: list, items: list, stamp_ns: int) -> dict:
         """@brief 长缺测时依靠衰减运动预测与末次位置联合约束，限制旧 ID 抢占。
         @param ids 未分配轨迹编号。
@@ -145,7 +193,7 @@ class RecoveryTracks(Tracks):
         @param stamp_ns 当前扫描采样纳秒。
         @return 通过可达性约束的观测索引到 ID 映射。
         """
-        if not self.policy.occlusion:
+        if not self.policy.occlusion and not self.policy.imm:
             return super().associate(ids, items, stamp_ns)
         if not ids or not items:
             return {}
@@ -155,6 +203,8 @@ class RecoveryTracks(Tracks):
         previous = np.stack([track.state[POSITION] for track in tracks])
         current = np.stack([item.center_m for item in items])
         innovation = np.linalg.norm(predicted[:, None, :] - current, axis=-1)
+        if self.policy.imm or self.policy.reidentify:
+            innovation = self.hypotheses(tracks, elapsed, items, innovation)
         travel = np.linalg.norm(previous[:, None, :] - current, axis=-1)
 
         # 用上次位置抑制短期速度噪声，并给久未更新的候选加上时间代价。
@@ -202,6 +252,14 @@ class RecoveryTracks(Tracks):
             if not item.isValid():
                 raise ValueError("Invalid recovery geometry")
             count = np.count_nonzero(flags[group])
+            if self.policy.accumulate and len(group) < MIN_FIT:
+                # 少点时由观测极值中点沿视线补足部分厚度，避免直接取近侧表面。
+                center = item.center_m.copy()
+                ray = center[PLANAR] - sensor_m[PLANAR]
+                norm_m = max(self.cfg.cell_m, np.linalg.norm(ray))
+                correction_m = (self.policy.sparse_depth_ratio - .5) * self.cfg.half_depth_m
+                center[PLANAR] += correction_m * ray / norm_m
+                item = replace(item, center_m=center)
             if self.policy.adaptive and not item.fitted:
                 fraction = min(1., count / self.policy.dense_points)
                 scale = 1 + (1 - fraction) * (self.policy.sparse_noise_scale - 1)
@@ -213,14 +271,34 @@ class RecoveryTracks(Tracks):
                 secondary.append(item)
         return strong, secondary
 
-    def recover(self, stamp_ns: int, points: Tensor, origin: Tensor, scores: Tensor) -> Positions:
+    def enhance(self, scores: Tensor, sparse: Tensor, high: Tensor, valid: Tensor):
+        """@brief 保留原有高分证据，低分补充必须通过历史和当前表面联合判断。
+        @param scores 原始前景分数。
+        @param sparse 跨帧补偿分类分数。
+        @param high 原有强点掩码。
+        @param valid 量程有效掩码。
+        @return 增强的强点和仅限预测位置附近使用的弱点掩码。
+        """
+        allowed = valid & (scores >= self.policy.sparse_floor)
+        strong = high | (allowed & (sparse >= self.policy.sparse_high))
+        weak = valid & (scores >= self.policy.local_score)
+        weak |= allowed & (sparse >= self.policy.sparse_low)
+        return strong, weak & ~strong
+
+    def recover(self, stamp_ns: int, points: Tensor, origin: Tensor, scores: Tensor,
+                sparse: Optional[Tensor] = None) -> Positions:
         """@brief 合并局部弱回波和强候选，按远近分级并执行一对一关联。
         @param stamp_ns 单调递增采样纳秒。
         @param points 世界系端点（米），与分数逐行对应。
         @param origin 同帧世界系光心（米）。
         @param scores 局部点簇模型的前景分数。
+        @param sparse 与当前回波对齐的运动累积分数，关闭累积时可为空。
         @return 只返回由真实回波更新的世界系 ID 和位置。
         """
+        if self.policy.accumulate and (sparse is None or sparse.shape != scores.shape):
+            raise ValueError("Missing or unaligned sparse evidence")
+
+        # 原检测和跨帧补充共享量程边界，弱点只能被预测邻域接纳。
         centers = self.prepare(stamp_ns, points, origin)
         ranges = (points - origin).norm(dim=1)
         valid = ranges <= self.cfg.extent_m
@@ -231,6 +309,8 @@ class RecoveryTracks(Tracks):
             cutoff = cutoff - fraction * (cutoff - self.policy.far_score)
         high = valid & (scores >= cutoff)
         weak = valid & ~high & (scores >= self.policy.local_score)
+        if self.policy.accumulate:
+            high, weak = self.enhance(scores, sparse, high, valid)
         selected = high.clone()
         selected[weak] = self.local(stamp_ns, points[weak], centers)
 
@@ -241,19 +321,27 @@ class RecoveryTracks(Tracks):
 
 
 class RecoveryDetector:
-    def __init__(self, cfg: Settings, visibility: Visibility, policy: Recovery, model: PatchNet, device: str):
+    def __init__(self, cfg: Settings, visibility: Visibility, policy: Recovery, model: PatchNet,
+                 device: str, sparse_model: Optional[SparseNet] = None):
         """@brief 绑定独立的时序点簇模型和遮挡跟踪状态。
         @param cfg 几何和运动参数。
         @param visibility 深度环配置。
         @param policy 自适应检测和重捕获开关。
         @param model 已验证权重的分类器，独占部署。
         @param device cpu 或 cuda。
+        @param sparse_model 可选运动累积分类器，仅启用累积模式时必须提供。
         """
         if not cfg.isValid() or not policy.isValid() or policy.occluded_s < cfg.max_gap_s:
             raise ValueError("Invalid recovery policy")
         if policy.min_birth > cfg.birth_points or policy.warmup_frames > visibility.frames:
             raise ValueError("Incompatible recovery thresholds")
         self.cfg = cfg
+        if policy.accumulate and sparse_model is None:
+            raise ValueError("Missing sparse classifier")
+        if policy.reidentify and (not policy.occlusion or policy.standby_s < policy.occluded_s):
+            raise ValueError("Invalid reidentification lifetime")
+        self.window = Accumulator(device, cfg.extent_m) if policy.accumulate else None
+        self.refiner = sparse_model.to(device).eval() if policy.accumulate else None
         self.model = model.to(device).eval()
         self.ring = DepthRing(visibility, device)
         self.tracks = RecoveryTracks(cfg, policy)
@@ -276,6 +364,8 @@ class RecoveryDetector:
             raise ValueError("Invalid scan")
         if self.last_ns is not None and (stamp_ns - self.last_ns) / NS_PER_S > self.cfg.reset_gap_s:
             self.ring.clear()
+            if self.window is not None:
+                self.window.history.clear()
             self.tracks.active.clear()
             self.tracks.blocked.clear()
 
@@ -288,5 +378,12 @@ class RecoveryDetector:
             features = encode_patch(self.ring, stamp_ns, valid, sensor_m)
             if ready:
                 scores = self.model(features).sigmoid()
+
+        # 空扫描只推进身份寿命，不允许累积历史生成虚假实测。
+        origin = points.new_tensor(sensor_m)
+        refined = torch.zeros_like(scores)
+        if self.window is not None and len(points):
+            indices, context = self.window.encode(stamp_ns, points, origin, scores)
+            refined[indices] = self.refiner(context).sigmoid()
         self.last_ns = stamp_ns
-        return self.tracks.recover(stamp_ns, points, points.new_tensor(sensor_m), scores)
+        return self.tracks.recover(stamp_ns, points, origin, scores, refined)

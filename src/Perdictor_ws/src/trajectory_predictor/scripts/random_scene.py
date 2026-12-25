@@ -64,7 +64,7 @@ class Simulation:
                          for name in ("environment", "seed", "episodes", "mode", "device", "pace",
                                       "frontend", "geometry", "fusion", "flight", "empty",
                                       "mobile", "consistency", "learned", "adaptive_range",
-                                      "search", "occlusion")}
+                                      "search", "occlusion", "accumulate", "imm", "reidentify")}
         if self.settings["frontend"] not in ("mapping", "cloud"):
             raise ValueError("Expected mapping or cloud")
         if self.settings["environment"] not in ("arena", "forest") or self.settings["episodes"] <= 0:

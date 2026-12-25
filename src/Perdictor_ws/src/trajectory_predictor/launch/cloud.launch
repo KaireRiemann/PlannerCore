@@ -3,6 +3,9 @@
     <arg name="adaptive_range" default="true"/>
     <arg name="search" default="true"/>
     <arg name="occlusion" default="true"/>
+    <arg name="accumulate" default="false"/>
+    <arg name="imm" default="false"/>
+    <arg name="reidentify" default="false"/>
     <arg name="device" default="cpu"/>
     <arg name="python" default="/usr/bin/python3"/>
     <arg name="frame" default="world"/>
@@ -25,6 +28,10 @@
         <param if="$(arg learned)" name="recovery/adaptive" value="$(arg adaptive_range)" type="bool"/>
         <param if="$(arg learned)" name="recovery/search" value="$(arg search)" type="bool"/>
         <param if="$(arg learned)" name="recovery/occlusion" value="$(arg occlusion)" type="bool"/>
+        <param if="$(arg learned)" name="recovery/accumulate" value="$(arg accumulate)" type="bool"/>
+        <param if="$(arg learned)" name="recovery/imm" value="$(arg imm)" type="bool"/>
+        <param if="$(arg learned)" name="recovery/reidentify" value="$(arg reidentify)" type="bool"/>
+        <param if="$(arg accumulate)" name="sparse_weights" value="$(find trajectory_predictor)/weights/sparse.pt"/>
         <param name="mobile" value="$(arg mobile)" type="bool"/>
         <rosparam if="$(arg mobile)" command="load" ns="visibility" file="$(find trajectory_predictor)/config/visibility.yaml"/>
         <param if="$(arg mobile)" name="visibility/use_consistency" value="$(arg consistency)" type="bool"/>

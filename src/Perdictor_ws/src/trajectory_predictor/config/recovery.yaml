@@ -21,3 +21,11 @@ travel_weight: 0.3
 sparse_limit_m: 0.6
 max_weak_s: 0.4
 max_search_m: 0.95
+# 弱回波候选的原始分数底线与运动补偿判别器的起跟、续跟门限。
+sparse_floor: 0.005
+sparse_high: 0.70
+sparse_low: 0.13
+sparse_depth_ratio: 0.8
+# 模型负对数概率转成米制代价，遮挡重识别只延长内部身份。
+mode_penalty_m: 0.12
+standby_s: 4.0

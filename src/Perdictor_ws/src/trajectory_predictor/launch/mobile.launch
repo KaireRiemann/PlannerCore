@@ -3,6 +3,9 @@
     <arg name="adaptive_range" default="true"/>
     <arg name="search" default="true"/>
     <arg name="occlusion" default="true"/>
+    <arg name="accumulate" default="$(arg learned)"/>
+    <arg name="imm" default="$(arg learned)"/>
+    <arg name="reidentify" default="$(eval arg('learned') and arg('occlusion'))"/>
     <arg name="device" default="cpu"/>
     <arg name="python" default="/usr/bin/python3"/>
     <arg name="frame" default="world"/>
@@ -15,6 +18,9 @@
         <arg name="adaptive_range" value="$(arg adaptive_range)"/>
         <arg name="search" value="$(arg search)"/>
         <arg name="occlusion" value="$(arg occlusion)"/>
+        <arg name="accumulate" value="$(arg accumulate)"/>
+        <arg name="imm" value="$(arg imm)"/>
+        <arg name="reidentify" value="$(arg reidentify)"/>
         <arg name="mobile" value="true"/>
         <arg name="device" value="$(arg device)"/>
         <arg name="python" value="$(arg python)"/>
