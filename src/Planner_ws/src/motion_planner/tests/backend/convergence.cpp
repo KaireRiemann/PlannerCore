@@ -1,4 +1,5 @@
 #include "native_solver.hpp"
+#include "config/replay_options.hpp"
 #include "optimization/parameterization/guide.hpp"
 #include "optimization/solver/verified.hpp"
 #include <iomanip>
@@ -36,7 +37,7 @@ Outcome previous(const Request &soft, const Request &hard, const std::optional<Q
 
 enum class Method {
     Previous, Fast, Dense, Kernel, Phase, Preserve, UnitSpace, UnitTime, Armijo, NoStretch, WideRange,
-    Guided, Path, GuidedArmijo, Jump, Gram, JumpTime, GramTime
+    Guided, Path, GuidedArmijo, Jump, Gram, JumpTime, GramTime, Coupled, Cached, Partial
 };
 
 struct Trial {
@@ -63,6 +64,11 @@ struct Trial {
 SolveOptions configure(Method method, const std::optional<QualityGoal> &goal) {
     SolveOptions options;
     options.goal = goal;
+    if (method == Method::Coupled || method == Method::Cached || method == Method::Partial) {
+        const auto full = method == Method::Coupled ? "coupled" : "coupled_cached";
+        options.metric = parseMetric(method == Method::Partial ? "coupled_quarter" : full);
+        return options;
+    }
     if (method == Method::Jump || method == Method::Gram || method == Method::JumpTime || method == Method::GramTime) {
         const bool time = method == Method::JumpTime || method == Method::GramTime;
         const bool jump = method == Method::Jump || method == Method::JumpTime;
@@ -204,17 +210,24 @@ bool report(const std::string &label, const Trial &trial, const Request &hard, c
             || quality.check == Check::Clear);
 }
 
-enum class Suite { Standard, Extended, Guide, Metric };
+enum class Suite { Standard, Extended, Guide, Metric, Joint };
 
 /** @brief 针对同一物理初值生成自然终止、工程门槛和严格等质量三组对照。
+ * @param suite 度量或时空耦合实验，后者保留相同的空间 Jump 与原生参照。
  * @return 包括实际上游求解器及结构化度量的独立计时记录。
  */
-std::vector<Trial> metricTrials() {
+std::vector<Trial> metricTrials(Suite suite) {
     std::vector<Trial> trials{{Method::Dense, "real_dense"}};
-    for (const auto &base : std::vector<Trial>{{Method::Guided, "scalar"}, {Method::Fast, "real_fast"},
-                                             {Method::Kernel, "real_kernel"}, {Method::Jump, "jump"},
-                                             {Method::Gram, "gram"}, {Method::JumpTime, "jump_time"},
-                                             {Method::GramTime, "gram_time"}}) {
+    std::vector<Trial> methods{{Method::Guided, "scalar"}, {Method::Fast, "real_fast"},
+                               {Method::Kernel, "real_kernel"}, {Method::Jump, "jump"}};
+    if (suite == Suite::Joint) {
+        methods.insert(methods.end(), {{Method::Coupled, "coupled"}, {Method::Cached, "coupled_cached"},
+                                      {Method::Partial, "coupled_quarter"}});
+    } else {
+        methods.insert(methods.end(), {{Method::Gram, "gram"}, {Method::JumpTime, "jump_time"},
+                                      {Method::GramTime, "gram_time"}});
+    }
+    for (const auto &base : methods) {
         if (base.method != Method::Kernel) {
             trials.push_back(base);
         }
@@ -244,7 +257,8 @@ bool benchmark(const std::string &label, const Request &hard, int rounds, Suite 
         budget.iterations = extended_iterations;
         budget.evaluations = extended_evaluations;
     }
-    const auto baseline = suite == Suite::Metric
+    const bool matched = suite == Suite::Metric || suite == Suite::Joint;
+    const auto baseline = matched
         ? solve(soft, hard, {Method::Guided, "scalar"}, {}, budget)
         : previous(soft, hard, std::nullopt, budget);
     Objective<degree> judge(soft);
@@ -286,8 +300,8 @@ bool benchmark(const std::string &label, const Request &hard, int rounds, Suite 
         };
     }
 
-    if (suite == Suite::Metric) {
-        trials = metricTrials();
+    if (matched) {
+        trials = metricTrials(suite);
     }
 
     // 单独热身，轮换首个执行方法以降低处理器频率漂移的影响。
@@ -333,10 +347,12 @@ int main(int argc, char **argv) {
         suite = Suite::Guide;
     } else if (flag == "--metric" || flag == "--metric-check") {
         suite = Suite::Metric;
+    } else if (flag == "--coupled" || flag == "--coupled-check") {
+        suite = Suite::Joint;
     } else if (flag != "--benchmark") {
         return 2;
     }
-    const int rounds = argc == Count && flag != "--metric-check" ? timed_rounds : 1;
+    const int rounds = argc == Count && flag != "--metric-check" && flag != "--coupled-check" ? timed_rounds : 1;
     std::cout << std::setprecision(12)
               << "degree,case,pieces,method,protocol,iterations,evaluations,stop,rounds,p50_us,p95_us,"
                  "solver_cost,cost,time_s,length_m,energy,max_plane_m,speed_m_s,acc_m_s2,jerk_m_s3,check,"
@@ -348,7 +364,7 @@ int main(int argc, char **argv) {
         }
         const auto compare = [&](const std::string &label, const Request &problem) {
             const bool passed = benchmark(label, problem, rounds, suite);
-            if (suite != Suite::Metric) {
+            if (suite != Suite::Metric && suite != Suite::Joint) {
                 return passed;
             }
             // 从几何路径独立分配一次，各方法共用完全相同的物理初值，计时不含路径转换。

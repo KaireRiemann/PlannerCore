@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
     using namespace motion_planner::optimization;
     enum Argument { Executable, File, Evaluation, Source, Metric, Count };
     if (argc < Source || argc > Count) {
-        std::cerr << "usage: " << argv[Executable] << " INPUT dense|full|tree [guide|path [scalar|jump|gram|jump_time|gram_time]]\n";
+        std::cerr << "usage: " << argv[Executable] << " INPUT dense|full|tree [guide|path [scalar|jump|gram|jump_time|gram_time|coupled|coupled_cached|coupled_quarter]]\n";
         return 1;
     }
     try {

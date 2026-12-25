@@ -4,6 +4,7 @@
 #include "verified.hpp"
 #include "guide.hpp"
 #include "metric.hpp"
+#include "coupled.hpp"
 #include <iostream>
 
 namespace motion_planner::optimization::comparison {
@@ -148,6 +149,7 @@ int main() {
         compareTrees();
         solveCases();
         require(checkScaling(), "coordinate scaling");
+        require(checkCoupling(), "coupled metric");
         require(checkMetric(), "structured metric");
         require(checkTiming(), "timing");
         require(checkWolfe(), "weak Wolfe expansion");

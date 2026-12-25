@@ -31,6 +31,16 @@ inline MetricOptions parseMetric(const std::string &name) {
     if (name == "scalar") {
         return options;
     }
+    if (name == "coupled" || name == "coupled_cached" || name == "coupled_quarter") {
+        options.mode = MetricMode::Coupled;
+        options.form = trajectory::EnergyForm::Jump;
+        options.reuse_coupling = name != "coupled";
+        if (name == "coupled_quarter") {
+            constexpr double quarter = 0.25;
+            options.coupling = quarter;
+        }
+        return options;
+    }
     if (name == "jump" || name == "jump_time") {
         options.form = trajectory::EnergyForm::Jump;
     } else if (name != "gram" && name != "gram_time") {

@@ -2,10 +2,11 @@
 
 #include "optimization/solver/lbfgs.hpp"
 #include <motion_planner/trajectory/spatial_hessian.hpp>
+#include <motion_planner/trajectory/energy_hessian.hpp>
 
 namespace motion_planner::optimization {
 
-enum class MetricMode { Scalar, Spatial, SpatialAndTime };
+enum class MetricMode { Scalar, Spatial, SpatialAndTime, Coupled };
 
 struct MetricOptions {
     MetricMode mode = MetricMode::Scalar;
@@ -14,6 +15,9 @@ struct MetricOptions {
     double refresh_ratio = 0.25;
     double spatial_gain = 4.0;
     double time_floor = 0.1;
+    double coupling = 1.0;
+    bool reuse_coupling = false;
+    double shape_drift = 1.0;
 
     /** @brief 校验两类因子、刷新阈值和无量纲正则化参数。
      * @return 刷新阈值非负且其余尺度严格正且有限时为真。
@@ -22,7 +26,10 @@ struct MetricOptions {
         const auto positive = [](double value) {
             return std::isfinite(value) && value > 0.0;
         };
-        return (mode == MetricMode::Scalar || mode == MetricMode::Spatial || mode == MetricMode::SpatialAndTime)
+        const bool spatial = mode == MetricMode::Spatial || mode == MetricMode::SpatialAndTime;
+        const bool coupled = mode == MetricMode::Coupled && form == trajectory::EnergyForm::Jump;
+        return (mode == MetricMode::Scalar || spatial || coupled)
+            && coupling >= 0.0 && coupling <= 1.0 && positive(shape_drift)
             && (form == trajectory::EnergyForm::Jump || form == trajectory::EnergyForm::Gram)
             && positive(relative_shift) && positive(spatial_gain) && positive(time_floor)
             && refresh_ratio >= 0.0 && std::isfinite(refresh_ratio);
@@ -51,17 +58,44 @@ class EnergyInverse {
     const MetricOptions options_;
     const Weights weights_;
     trajectory::SpatialHessian<dimension, Degree> matrix_;
+    trajectory::EnergyHessian<dimension, Degree> joint_;
+    Decision shape_;
     Decision grid_s_;
     double shift_ = 0.0;
 
+    /** @brief 判断是否需要实际构建混合块。
+     * @return 零强度严格沿用原空间缓存和单次回代。
+     */
+    bool coupled() const {
+        return options_.mode == MetricMode::Coupled && options_.coupling > 0.0;
+    }
+
+    /** @brief 同时限制冻结网格和无量纲空间点偏移，防止混用不同线性化点。
+     * @param times 当前段时长，秒。
+     * @param step 本次已接受的求解点。
+     * @return 未超过两项阈值且有成功分解的完整缓存时为真。
+     */
+    bool reusable(const Decision &times, const Solution &step) const {
+        if (times.size() != grid_s_.size()
+            || ((times - grid_s_).array().abs() / grid_s_.array()).maxCoeff() > options_.refresh_ratio) {
+            return false;
+        }
+        if (!coupled()) {
+            return true;
+        }
+        const Index coordinates = step.decision.size() - times.size();
+        return options_.reuse_coupling && shape_.size() == coordinates
+            && (shape_ - step.decision.tail(coordinates)).cwiseAbs().maxCoeff() <= options_.shape_drift;
+    }
+
     /** @brief 网格相对漂移超过阈值时按空间高频曲率的量纲刷新正定度量。
      * @param curve 当前被接受的 NUBS，串行借用。
+     * @param step 当前无量纲接受点，用于形状变化检查。
      * @param[in,out] stats 单请求累计的重建次数。
      */
-    void refresh(const Curve &curve, MetricStats &stats) {
+    void refresh(const Curve &curve, const Solution &step, MetricStats &stats) {
         const auto &times = curve.durations();
-        if (times.size() == grid_s_.size()
-            && ((times - grid_s_).array().abs() / grid_s_.array()).maxCoeff() <= options_.refresh_ratio) {
+        if (reusable(times, step)) {
             return;
         }
 
@@ -76,7 +110,72 @@ class EnergyInverse {
         matrix_.assemble(curve, {options_.form, weights_.energy, shift});
         matrix_.factor();
         shift_ = shift;
+        if (coupled()) {
+            joint_.linearize(curve);
+            shape_ = step.decision.tail(step.decision.size() - times.size());
+        }
         grid_s_ = times;
+    }
+
+    /** @brief 在首次 Jump 解上消去空间载荷，用第二次回代计算时长引起的空间补偿。
+     * @param force 已转换为物理单位的空间对偶方向。
+     * @param diagonal 物理变量对求解坐标的一阶导数。
+     * @param beta 空间归一化系数，时间 Schur 补取 beta 乘时间雅可比逆平方。
+     * @param[in,out] response 第一次空间解，全部有限性检查通过后提交补偿。
+     * @param[in,out] result 初始为输入向量，更新无量纲时间块。
+     */
+    void compensate(const Rows &force, const Decision &diagonal, double beta,
+                    Rows &response, Decision &result) const {
+        const Index count = grid_s_.size();
+        const auto time_scale = diagonal.head(count);
+        const double strength = options_.coupling;
+        const double energy = weights_.energy;
+
+        // Pᵀr = Kᵀ(w a) + Uᵀ(λa-r)，先合并同一位置上的对偶载荷。
+        const Decision mixed = joint_.transpose(response, 0.0, energy)
+            + joint_.transpose(shift_ * response - force, 1.0, 0.0);
+        const Decision time = result.head(count) - strength * time_scale.cwiseProduct(mixed);
+        const Decision seconds = time_scale.cwiseProduct(time) / beta;
+        if (!seconds.allFinite()) {
+            throw std::runtime_error("invalid Schur solution");
+        }
+
+        // 解 B⁻¹(wK+λU)v，保留同一分解与同一接受点的 U、K。
+        const Rows adjusted = matrix_.solve(joint_.multiply(seconds, shift_, energy));
+        const Rows combined = response + strength * (joint_.multiply(seconds, 1.0, 0.0) - adjusted);
+        if (!combined.allFinite() || !time.allFinite()) {
+            throw std::runtime_error("invalid coupled correction");
+        }
+        response = combined;
+        result.head(count) = time;
+    }
+
+    /** @brief 计算空间和可选的混合逆作用，第二次求解失败时保留第一次有效方向。
+     * @param curve 当前真实目标的接受点。
+     * @param step 已接受决策及真实梯度。
+     * @param diagonal 时间和位置对求解坐标的对角导数。
+     * @param[in,out] result 第一轮递推输出，成功后替换为初始逆度量作用。
+     * @param[in,out] stats 单请求组装和回退计数。
+     */
+    void scaleSpace(const Curve &curve, const Solution &step, const Decision &diagonal,
+                    Decision &result, MetricStats &stats) {
+        refresh(curve, step, stats);
+        const Index pieces = curve.durations().size();
+        const Eigen::Map<const Rows> scale(diagonal.data() + pieces, pieces - 1, dimension);
+        Eigen::Map<Rows> points(result.data() + pieces, pieces - 1, dimension);
+        const Rows force = points.cwiseQuotient(scale);
+        Rows response = matrix_.solve(force);
+        const double normalization = shift_ * scale.squaredNorm() / scale.size();
+        const double beta = options_.spatial_gain * normalization;
+        if (coupled()) {
+            try {
+                compensate(force, diagonal, beta, response, result);
+            } catch (const std::runtime_error &) {
+                ++stats.fallbacks;
+                grid_s_.resize(0);
+            }
+        }
+        points = beta * response.cwiseQuotient(scale);
     }
 
     /** @brief 按固定段形状估算时间曲率，对数时间比取 Gauss-Newton 对角。
@@ -121,6 +220,7 @@ public:
     std::optional<Decision> apply(const Curve &curve, const Coordinates &coordinates, const Solution &step,
                                   const Decision &input, MetricStats &stats) {
         ++stats.attempts;
+        const int previous_fallbacks = stats.fallbacks;
         const Index pieces = curve.durations().size();
         Decision physical;
         Decision diagonal;
@@ -132,13 +232,7 @@ public:
         Decision result = input;
         try {
             if (pieces > 1 && weights_.energy > 0.0) {
-                refresh(curve, stats);
-                const Eigen::Map<const Rows> scale(diagonal.data() + pieces, pieces - 1, dimension);
-                const Eigen::Map<const Rows> force(input.data() + pieces, pieces - 1, dimension);
-                const Rows response = matrix_.solve(force.cwiseQuotient(scale));
-                const double normalization = shift_ * scale.squaredNorm() / scale.size();
-                Eigen::Map<Rows> points(result.data() + pieces, pieces - 1, dimension);
-                points = (options_.spatial_gain * normalization) * response.cwiseQuotient(scale);
+                scaleSpace(curve, step, diagonal, result, stats);
             }
             if (options_.mode == MetricMode::SpatialAndTime) {
                 scaleTime(curve, diagonal, result);
@@ -151,7 +245,7 @@ public:
             // 分解或回代失败不得复用部分写入的因子，保留 L-BFGS 的标量方向。
             grid_s_.resize(0);
         }
-        ++stats.fallbacks;
+        stats.fallbacks = previous_fallbacks + 1;
         return std::nullopt;
     }
 };
