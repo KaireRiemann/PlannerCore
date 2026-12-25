@@ -91,6 +91,9 @@ struct Solution {
 // 只在初值与线搜索接受点调用，返回退出原因或空值。回调不可重入求解器。
 using Accepted = std::function<std::optional<Stop>(const Solution &)>;
 
+// 接受点上冻结的初始逆度量。输入输出均为无量纲方向，失败返回空并沿用标量缩放。
+using InitialInverse = std::function<std::optional<Decision>(const Solution &, const Decision &)>;
+
 namespace detail {
 
 struct Update {
@@ -109,22 +112,29 @@ struct Update {
 };
 
 /** @brief 用有限记忆双循环计算下降方向。
- * @param gradient 当前无量纲梯度。
+ * @param current 当前已接受的决策和无量纲梯度。
+ * @param inverse 可选的正定逆度量，在线搜索试探期间不调用。
  * @param[in,out] history 按时间升序记录的校正对，借用 alpha 作临时量。
  * @return 负预条件梯度，失去下降性时清空历史并退回最速下降。
  */
-inline Decision direction(const Decision &gradient, std::deque<Update> &history) {
+inline Decision direction(const Solution &current, const InitialInverse &inverse, std::deque<Update> &history) {
+    const auto &gradient = current.gradient;
     Decision result = gradient;
-    if (history.empty()) {
-        return -result;
-    }
     for (auto iter = history.rbegin(); iter != history.rend(); ++iter) {
         iter->alpha = iter->step.dot(result) / iter->curvature;
         result -= iter->alpha * iter->difference;
     }
 
-    // 以最新割线确定标量初始逆 Hessian，再按正序恢复各步校正。
-    result *= history.back().curvature / history.back().difference.squaredNorm();
+    // 在双循环中间仅作用一次归一化逆度量，首步也可用。割线与真实目标梯度保持原坐标。
+    if (inverse) {
+        const auto mapped = inverse(current, result);
+        if (mapped && mapped->size() == result.size() && mapped->allFinite() && mapped->dot(result) > 0.0) {
+            result = *mapped;
+        }
+    }
+    if (!history.empty()) {
+        result *= history.back().curvature / history.back().difference.squaredNorm();
+    }
     for (const auto &update : history) {
         const double beta = update.difference.dot(result) / update.curvature;
         result += (update.alpha - beta) * update.step;
@@ -239,11 +249,12 @@ bool search(const Coordinates &coordinates, const Budget &budget, const Decision
  * @param budget 单调时间及迭代预算。
  * @param[in,out] evaluate 物理变量目标函数，按时长、逐点 xyz 返回物理梯度。
  * @param accepted 可选的已接受点观察器，借用仅在回调期间有效。
+ * @param inverse 可选的初始逆度量，仅在当前接受点构造方向时调用。
  * @return 独立拥有最后接受的解和明确退出原因，初值无效时不返回可用候选。
  */
 template<typename Evaluate>
 Solution minimize(const Coordinates &coordinates, const Decision &initial, const Budget &budget,
-                  Evaluate &&evaluate, const Accepted &accepted = {}) {
+                  Evaluate &&evaluate, const Accepted &accepted = {}, const InitialInverse &inverse = {}) {
     Solution current;
     if (!budget.isValid()) {
         return current;
@@ -295,9 +306,9 @@ Solution minimize(const Coordinates &coordinates, const Decision &initial, const
         costs.push_back(current.cost);
 
         // 非下降方向或试探失败时至多重置一次，不丢失已接受状态。
-        const Decision direction = detail::direction(current.gradient, history);
+        const Decision direction = detail::direction(current, inverse, history);
         if (!detail::search(coordinates, budget, direction, history.empty(), evaluate, current, trial)) {
-            const bool retry = !history.empty() && budget.search == Search::WeakWolfe
+            const bool retry = (!history.empty() || inverse) && budget.search == Search::WeakWolfe
                 && (current.stop == Stop::Stalled || current.stop == Stop::LineSearch);
             if (!retry) {
                 break;

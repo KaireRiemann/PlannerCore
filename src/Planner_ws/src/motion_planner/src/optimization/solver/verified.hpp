@@ -3,6 +3,7 @@
 #include "optimization/cost/objective.hpp"
 #include "optimization/geometry/verify.hpp"
 #include "optimization/solver/termination.hpp"
+#include "optimization/solver/preconditioner.hpp"
 
 namespace motion_planner::optimization {
 
@@ -10,6 +11,7 @@ enum class Timing { Preserve, ArcIfShorter };
 
 struct SolveOptions {
     Budget budget;
+    MetricOptions metric;
     Conditioning scales;
     Stability stability;
     Timing timing = Timing::Preserve;
@@ -24,7 +26,7 @@ struct SolveOptions {
      * @return 所有预算、物理尺度及可选目标合法时为真。
      */
     bool isValid() const {
-        return budget.isValid() && scales.isValid() && stability.isValid()
+        return budget.isValid() && metric.isValid() && scales.isValid() && stability.isValid()
             && (timing == Timing::Preserve || timing == Timing::ArcIfShorter)
             && minimum_s > 0.0 && std::isfinite(minimum_s)
             && cruise_fraction > 0.0 && cruise_fraction <= 1.0
@@ -49,6 +51,7 @@ struct Candidate {
 
 struct VerifiedResult {
     std::optional<Candidate> best;
+    MetricStats metric;
     Stop stop = Stop::Invalid;
     int iterations = 0;
     int evaluations = 0;
@@ -62,7 +65,8 @@ struct VerifiedResult {
      * @return 已完成至少一次独立复核且保留了物理快照时为真。
      */
     bool isValid() const {
-        return best && best->isValid() && checks > 0 && evaluations > 0 && (!first_cost || std::isfinite(*first_cost));
+        return metric.isValid() && best && best->isValid() && checks > 0 && evaluations > 0
+            && (!first_cost || std::isfinite(*first_cost));
     }
 };
 
@@ -296,7 +300,16 @@ public:
         const auto objective = [this](const Decision &point, Decision &gradient) {
             return evaluate(point, gradient);
         };
-        const auto solution = minimize(coordinates, initial, remaining, objective, accepted);
+
+        // 只在主目标的接受点更新逆度量，质量拉伸使用独立工作区，不污染这里的网格。
+        EnergyInverse<Degree> metric(options_.metric, soft_.policy.weights);
+        InitialInverse inverse;
+        if (options_.metric.mode != MetricMode::Scalar) {
+            inverse = [&](const Solution &step, const Decision &input) {
+                return metric.apply(objective_.curve(), coordinates, step, input, result.metric);
+            };
+        }
+        const auto solution = minimize(coordinates, initial, remaining, objective, accepted, inverse);
         result.iterations = solution.iterations;
         result.evaluations += solution.evaluations;
         result.stop = solution.stop;

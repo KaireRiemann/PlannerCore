@@ -56,6 +56,18 @@ struct Legendre {
 
 }  // namespace detail
 
+/** @brief 计算单段在单位相位上的最小能量导数平方积分。
+ * @param trajectory 已生成的只读轨迹，可并发读取。
+ * @param piece 从零开始的有效段号，越界抛异常。
+ * @return 单位为空间量平方，乘该段时长（秒）的负 Degree 次幂得到物理积分。
+ */
+template<int Dim, int Degree>
+double normalizedPieceEnergy(const NUBSTrajectory<Dim, Degree> &trajectory, Eigen::Index piece) {
+    constexpr int derivative = NUBSTrajectory<Dim, Degree>::derivative_order;
+    const auto &block = trajectory.normalizedCoefficients().at(piece);
+    return detail::Legendre<derivative>::square(block);
+}
+
 /** @brief 奇数次 p=2s−1 夹持插值的最小 s 阶导数平方积分与全输入梯度。
  * @param trajectory 已成功生成的只读轨迹，可并发读取。
  * @param[out] gradient 对内点、端点物理导数及各独立段时长的偏导，由调用方持有。
@@ -85,7 +97,7 @@ double minimumEnergy(const NUBSTrajectory<Dim, Degree> &trajectory,
             time_factor *= inverse;
             jet[rank] = scale * coefficients[piece].row(rank).transpose();
         }
-        energy += time_factor * detail::Legendre<derivative>::square(coefficients[piece]);
+        energy += time_factor * normalizedPieceEnergy(trajectory, piece);
 
         double hamiltonian = -jet[derivative].squaredNorm();
         for (int rank = 1; rank < derivative; ++rank) {

@@ -1,4 +1,5 @@
 #include "config/offline.hpp"
+#include "config/replay_options.hpp"
 #include "io/offline/forest.hpp"
 #include "optimization/geometry/verify.hpp"
 #include "optimization/solver/verified.hpp"
@@ -8,35 +9,20 @@
 
 namespace motion_planner::optimization {
 
-/** @brief 解析命令行显式给出的评价模式。
- * @param name 稠密、固定叶或分层凸包模式名。
- * @return 对应枚举，非法名称抛参数异常。
- */
-Mode parseMode(const std::string &name) {
-    if (name == "dense") {
-        return Mode::Dense;
-    }
-    if (name == "full") {
-        return Mode::FullHull;
-    }
-    if (name == "tree") {
-        return Mode::Hierarchical;
-    }
-    throw std::invalid_argument("expected dense, full or tree");
-}
-
 /** @brief 回放固定离线请求，标准输出仅包含通过物理复核的归一化升幂系数。
  * @param path 森林轨迹格式文件。
  * @param mode 求解目标模式。
  * @param source guide 沿用输入时长，path 忽略时长并按折线几何重分配。
+ * @param metric 本次求解独占的初始逆度量设置。
  * @return 通过离线检查为零，未通过为非零，不提供真实地图或执行许可。
  */
-int replay(const std::string &path, Mode mode, const std::string &source) {
+int replay(const std::string &path, Mode mode, const std::string &source, const MetricOptions &metric) {
     if (source != "guide" && source != "path") {
         throw std::invalid_argument("expected guide or path");
     }
     constexpr int degree = BACKEND_DEGREE;
-    const SolveOptions options;
+    SolveOptions options;
+    options.metric = metric;
     auto policy = replayPolicy<degree>();
     policy.mode = mode;
     const auto hard = readForest<degree>(path, policy);
@@ -66,6 +52,8 @@ int replay(const std::string &path, Mode mode, const std::string &source) {
     const auto check = verify(hard, blocks, candidate.durations_s, options.verification_depth);
     std::cerr << "source=" << source << " initial_s=" << seed.durations_s.sum()
               << " iterations=" << result.iterations << " evaluations=" << result.evaluations
+              << " metric_attempts=" << result.metric.attempts << " builds=" << result.metric.builds
+              << " fallbacks=" << result.metric.fallbacks
               << " checks=" << result.checks << " used_arc=" << result.used_arc
               << " selected_step=" << result.best->iteration << " original=" << result.best->original
               << " stop=" << stopName(result.stop) << " cost=" << cost.total()
@@ -98,13 +86,15 @@ int replay(const std::string &path, Mode mode, const std::string &source) {
  */
 int main(int argc, char **argv) {
     using namespace motion_planner::optimization;
-    enum Argument { Executable, File, Evaluation, Source, Count };
-    if (argc != Source && argc != Count) {
-        std::cerr << "usage: " << argv[Executable] << " INPUT dense|full|tree [guide|path]\n";
+    enum Argument { Executable, File, Evaluation, Source, Metric, Count };
+    if (argc < Source || argc > Count) {
+        std::cerr << "usage: " << argv[Executable] << " INPUT dense|full|tree [guide|path [scalar|jump|gram|jump_time|gram_time]]\n";
         return 1;
     }
     try {
-        return replay(argv[File], parseMode(argv[Evaluation]), argc == Count ? argv[Source] : "guide");
+        const auto metric = parseMetric(argc == Count ? argv[Metric] : "scalar");
+        const auto source = argc > Source ? argv[Source] : "guide";
+        return replay(argv[File], parseMode(argv[Evaluation]), source, metric);
     } catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;
         return 1;

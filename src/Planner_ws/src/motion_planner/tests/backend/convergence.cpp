@@ -36,7 +36,7 @@ Outcome previous(const Request &soft, const Request &hard, const std::optional<Q
 
 enum class Method {
     Previous, Fast, Dense, Kernel, Phase, Preserve, UnitSpace, UnitTime, Armijo, NoStretch, WideRange,
-    Guided, Path, GuidedArmijo
+    Guided, Path, GuidedArmijo, Jump, Gram, JumpTime, GramTime
 };
 
 struct Trial {
@@ -63,6 +63,13 @@ struct Trial {
 SolveOptions configure(Method method, const std::optional<QualityGoal> &goal) {
     SolveOptions options;
     options.goal = goal;
+    if (method == Method::Jump || method == Method::Gram || method == Method::JumpTime || method == Method::GramTime) {
+        const bool time = method == Method::JumpTime || method == Method::GramTime;
+        const bool jump = method == Method::Jump || method == Method::JumpTime;
+        options.metric.mode = time ? MetricMode::SpatialAndTime : MetricMode::Spatial;
+        options.metric.form = jump ? trajectory::EnergyForm::Jump : trajectory::EnergyForm::Gram;
+        return options;
+    }
     if (method == Method::Guided || method == Method::Path || method == Method::GuidedArmijo) {
         if (method == Method::GuidedArmijo) {
             options.budget.search = Search::Armijo;
@@ -129,7 +136,7 @@ Outcome solve(const Request &soft, const Request &hard, const Trial &trial, cons
         throw std::runtime_error(trial.name + " no verified solution");
     }
     return {result.best->physical, result.best->terms.total(), result.iterations, result.evaluations,
-            stopName(result.stop), result.stretched, result.used_arc};
+            stopName(result.stop), result.stretched, result.used_arc, std::nullopt, result.metric};
 }
 
 /** @brief 在计时之外，按各自的真实多项式重算连续验证与峰值。
@@ -189,23 +196,43 @@ bool report(const std::string &label, const Trial &trial, const Request &hard, c
               << ',' << out.cost << ',' << cost << ',' << time_s << ',' << quality.length_m << ',' << quality.energy
               << ',' << quality.max_plane_m << ',' << quality.peaks[Velocity] << ',' << quality.peaks[Acceleration]
               << ',' << quality.peaks[Jerk] << ',' << check << ',' << goal.max_cost << ',' << goal.max_duration_s
-              << ',' << goal.max_energy << ',' << qualified << ',' << out.used_arc << ',' << out.stretched << '\n';
+              << ',' << goal.max_energy << ',' << qualified << ',' << out.used_arc << ',' << out.stretched
+              << ',' << out.metric.attempts << ',' << out.metric.builds << ',' << out.metric.fallbacks << '\n';
     const bool claimed = out.reason == "target" || out.reason == "observed";
     return trial.isValid() && quality.isValid() && std::isfinite(cost) && (!claimed || qualified)
         && ((trial.method != Method::Phase && trial.method != Method::Guided && trial.method != Method::Path)
             || quality.check == Check::Clear);
 }
 
+enum class Suite { Standard, Extended, Guide, Metric };
+
+/** @brief 针对同一物理初值生成自然终止、工程门槛和严格等质量三组对照。
+ * @return 包括实际上游求解器及结构化度量的独立计时记录。
+ */
+std::vector<Trial> metricTrials() {
+    std::vector<Trial> trials{{Method::Dense, "real_dense"}};
+    for (const auto &base : std::vector<Trial>{{Method::Guided, "scalar"}, {Method::Fast, "real_fast"},
+                                             {Method::Kernel, "real_kernel"}, {Method::Jump, "jump"},
+                                             {Method::Gram, "gram"}, {Method::JumpTime, "jump_time"},
+                                             {Method::GramTime, "gram_time"}}) {
+        if (base.method != Method::Kernel) {
+            trials.push_back(base);
+        }
+        trials.push_back({base.method, base.name, true});
+        trials.push_back({base.method, base.name, true, true});
+    }
+    return trials;
+}
+
 /** @brief 固定基线质量后轮换各方法的执行顺序，预热轮不计时。
  * @param label 场景标识。
  * @param hard 固定的场景请求。
  * @param rounds 正计时轮数。
- * @param extended 是否启用森林长预算，仅保留空间范围消融。
- * @param guide_only 是否单独比较新的引导策略与历史设置。
+ * @param suite 固定测试组，度量组以未预条件的当前版本作基准。
  * @return 原基线可行且所有达标声明真实时为真。
  */
-bool benchmark(const std::string &label, const Request &hard, int rounds, bool extended = false,
-               bool guide_only = false) {
+bool benchmark(const std::string &label, const Request &hard, int rounds, Suite suite) {
+    const bool extended = suite == Suite::Extended;
     constexpr double cost_ratio = 1.05;
     constexpr double time_ratio = 1.05;
     constexpr double energy_ratio = 1.10;
@@ -217,7 +244,9 @@ bool benchmark(const std::string &label, const Request &hard, int rounds, bool e
         budget.iterations = extended_iterations;
         budget.evaluations = extended_evaluations;
     }
-    const auto baseline = previous(soft, hard, std::nullopt, budget);
+    const auto baseline = suite == Suite::Metric
+        ? solve(soft, hard, {Method::Guided, "scalar"}, {}, budget)
+        : previous(soft, hard, std::nullopt, budget);
     Objective<degree> judge(soft);
     Curve::Gradient gradient;
     const double cost = judge.evaluate(baseline.physical, gradient).total();
@@ -246,7 +275,7 @@ bool benchmark(const std::string &label, const Request &hard, int rounds, bool e
         });
     }
 
-    if (guide_only) {
+    if (suite == Suite::Guide) {
         trials = {
             {Method::Guided, "guided"}, {Method::Path, "path"}, {Method::Phase, "phase1"},
             {Method::GuidedArmijo, "guided_armijo"}, {Method::Preserve, "fixed_exterior"},
@@ -255,6 +284,10 @@ bool benchmark(const std::string &label, const Request &hard, int rounds, bool e
             {Method::GuidedArmijo, "guided_armijo", true}, {Method::Preserve, "fixed_exterior", true},
             {Method::Guided, "guided", true, true}, {Method::Path, "path", true, true}
         };
+    }
+
+    if (suite == Suite::Metric) {
+        trials = metricTrials();
     }
 
     // 单独热身，轮换首个执行方法以降低处理器频率漂移的影响。
@@ -289,23 +322,41 @@ int main(int argc, char **argv) {
     using namespace motion_planner::optimization::comparison;
     enum Argument { Program, Flag, Count };
     constexpr int timed_rounds = 21;
-    const bool extended = argc == Count && std::string(argv[Flag]) == "--extended";
-    const bool guide_only = argc == Count && std::string(argv[Flag]) == "--guide";
-    if (argc > Count || (argc == Count && !guide_only && !extended && std::string(argv[Flag]) != "--benchmark")) {
+    if (argc > Count) {
         return 2;
     }
-    const int rounds = argc == Count ? timed_rounds : 1;
+    Suite suite = Suite::Standard;
+    const std::string flag = argc == Count ? argv[Flag] : "--benchmark";
+    if (flag == "--extended") {
+        suite = Suite::Extended;
+    } else if (flag == "--guide") {
+        suite = Suite::Guide;
+    } else if (flag == "--metric" || flag == "--metric-check") {
+        suite = Suite::Metric;
+    } else if (flag != "--benchmark") {
+        return 2;
+    }
+    const int rounds = argc == Count && flag != "--metric-check" ? timed_rounds : 1;
     std::cout << std::setprecision(12)
               << "degree,case,pieces,method,protocol,iterations,evaluations,stop,rounds,p50_us,p95_us,"
                  "solver_cost,cost,time_s,length_m,energy,max_plane_m,speed_m_s,acc_m_s2,jerk_m_s3,check,"
-                 "cost_limit,time_limit_s,energy_limit,qualified,used_arc,stretched\n";
+                 "cost_limit,time_limit_s,energy_limit,qualified,used_arc,stretched,attempts,builds,fallbacks\n";
     try {
-        if (extended) {
+        if (suite == Suite::Extended) {
             const auto forest = readForest<degree>(FOREST_FILE, replayPolicy<degree>());
-            return benchmark("extended_forest", forest, rounds, true) ? 0 : 1;
+            return benchmark("extended_forest", forest, rounds, suite) ? 0 : 1;
         }
         const auto compare = [&](const std::string &label, const Request &problem) {
-            return benchmark(label, problem, rounds, false, guide_only);
+            const bool passed = benchmark(label, problem, rounds, suite);
+            if (suite != Suite::Metric) {
+                return passed;
+            }
+            // 从几何路径独立分配一次，各方法共用完全相同的物理初值，计时不含路径转换。
+            auto geometric = problem;
+            const SolveOptions defaults;
+            geometric.guide = retimePolyline(reserveForReplay(problem), defaults.minimum_s,
+                                             defaults.cruise_fraction).value();
+            return benchmark("path_" + label, geometric, rounds, suite) && passed;
         };
         bool pass = compare("single", zigzag(1, 0.0));
         pass = compare("gate", zigzag(4, 0.5)) && pass;

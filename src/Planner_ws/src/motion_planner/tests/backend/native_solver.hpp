@@ -1,6 +1,7 @@
 #pragma once
 
 #include "quality.hpp"
+#include "optimization/solver/preconditioner.hpp"
 #include "optimization/solver/termination.hpp"
 #include "reference.hpp"
 #include <traj_opt/costfunctional/temporalmap/quad_inv_time_map.hpp>
@@ -46,12 +47,13 @@ struct Outcome {
     bool stretched = false;
     bool used_arc = false;
     std::optional<Timer::time_point> observed_at{};
+    MetricStats metric{};
 
     /** @brief 检查本次独立运行的计数及候选。
      * @return 保留有限物理量和退出原因时为真，不代表通过复核。
      */
     bool isValid() const {
-        return physical.isValid() && std::isfinite(cost) && steps >= 0 && calls > 0 && !reason.empty();
+        return metric.isValid() && physical.isValid() && std::isfinite(cost) && steps >= 0 && calls > 0 && !reason.empty();
     }
 };
 
