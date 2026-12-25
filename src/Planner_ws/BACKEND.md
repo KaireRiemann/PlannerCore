@@ -1,6 +1,6 @@
 # 离线 NUBS 后端与原版对照
 
-[第一阶段收敛实测](CONVERGENCE.md)记录新版回放、质量门槛、实际 FastLbfgs 对照及长预算结果。本文保留统一求解器下的代价和梯度基线。
+[第一阶段收敛实测](CONVERGENCE.md)记录首次阶段设置、质量门槛、实际 FastLbfgs 对照及长预算结果。本文保留统一求解器下的代价和梯度基线。
 
 ## 交付范围
 
@@ -21,7 +21,7 @@ cmake --build /tmp/planner-offline -j2
 /tmp/planner-offline/planner_replay_7 "$src/forest.txt" tree > /tmp/preview7.csv
 ```
 
-模式可选 `dense`、`full`、`tree`。输入采用原 `NUBSTrajectory_ws/results/global_nubs/trajectory.txt` 的导出格式，仓库保存[固定副本](src/motion_planner/tests/backend/forest.txt)，只规整空白。每段首行存单元号、正时长（秒）、面数，随后为六行五次控制点 xyz，最后为各面 nx ny nz b。取每段首点与最后一段尾点重构路点，统一归一化半空间，保留原始走廊绑定。两种次数都以静止端点重新插值。七次回放使用同一组位置与时长。固定文件没有时间变化的障碍、任务世代或新鲜地图数据。
+模式可选 `dense`、`full`、`tree`。最后一个可选参数为 `guide` 或 `path`，默认保留文件段时长。详见[引导时间、线搜索和空间尺度](GUIDE_TIMING.md)。输入采用原 `NUBSTrajectory_ws/results/global_nubs/trajectory.txt` 的导出格式，仓库保存[固定副本](src/motion_planner/tests/backend/forest.txt)，只规整空白。每段首行存单元号、正时长（秒）、面数，随后为六行五次控制点 xyz，最后为各面 nx ny nz b。取每段首点与最后一段尾点重构路点，统一归一化半空间，保留原始走廊绑定。两种次数都以静止端点重新插值。七次回放使用同一组位置与时长。固定文件没有时间变化的障碍、任务世代或新鲜地图数据。
 
 [回放配置](src/motion_planner/src/config/offline.hpp)对软目标预留 0.02 m 和 2% 运动学余量，以原始硬限复核。输出仅含通过走廊与运动学复核的升幂系数，段内相位 u 从 0 到 1，位置单位米。返回 2 表示违反或无法证实，返回 1 表示输入、求解或 I/O 异常。标准错误记录计算量、复核次数、是否重分配时间、最终采用的接受步和[文本停止原因](src/motion_planner/src/optimization/solver/lbfgs.hpp)。通过复核的预算退出点也可供分析。CSV 不携带地图许可。
 
