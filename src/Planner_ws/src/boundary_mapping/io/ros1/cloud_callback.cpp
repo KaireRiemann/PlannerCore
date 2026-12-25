@@ -45,6 +45,8 @@ void publish(ros::Publisher &pub, const std_msgs::Header &header,
 class MappingRuntime::Impl {
     Sink sink_;
     bool has_body_velocity_ = false;
+    bool retain_static_evidence_ = false;
+    std::shared_ptr<const planning::MapView> previous_static_;
     std::string map_id_;
     ros::NodeHandle nh, priv{"~"};
     static constexpr size_t axis_x = 0, axis_y = 1, axis_z = 2;
@@ -129,10 +131,10 @@ class MappingRuntime::Impl {
         publish(fine_occ, header, cells, fine.resolution());
     }
 
-    /** @brief 交付同一次融合的不可变副本，独立建图不承担快照开销。
+    /** @brief 单写线程交付融合快照，静态模式只保留上次快照，不链接整条历史。
      * @param odom 与扫描同戳的机体位姿，世界系米及单位四元数。
      */
-    void submit(const Odom &odom) const {
+    void submit(const Odom &odom) {
         if (!sink_) {
             return;
         }
@@ -147,7 +149,10 @@ class MappingRuntime::Impl {
             const auto &body = odom.twist.twist.linear;
             sample.velocity_m_s = sample.orientation * planning::Position(body.x, body.y, body.z);
         }
-        sample.view = std::make_shared<const planning::MapView>(*map);
+        sample.view = std::make_shared<const planning::MapView>(*map, previous_static_.get());
+        if (retain_static_evidence_) {
+            previous_static_ = sample.view;
+        }
         if (!sample.isValid()) {
             throw std::runtime_error("invalid synchronized map sample");
         }
@@ -351,6 +356,10 @@ public:
         }
 
         // 配置发布与地图存储，随后注册单写回调。
+        retain_static_evidence_ = priv.param("retain_static_evidence", false);
+        if (retain_static_evidence_ && cfg.fine_grid) {
+            throw std::invalid_argument("static evidence requires a single resolution");
+        }
         has_body_velocity_ = priv.param("has_body_velocity", false);
         if (priv.param("publish_forest_tf", false)) {
             forest_tf = std::make_unique<tf2_ros::TransformBroadcaster>();

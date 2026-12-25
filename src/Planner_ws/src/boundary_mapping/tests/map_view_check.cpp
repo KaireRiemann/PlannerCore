@@ -108,6 +108,33 @@ void checkHistory() {
     require(original.checkSegment(start_m, end_m, fresh) == Verdict::Clear, "stable copy");
 }
 
+/** @brief 静态模式仅跨连续帧保留原实测时间，新命中或滑出窗口必须立即撤销。 */
+void checkStaticEvidence() {
+    auto config = testConfig();
+    config.observation_frames = 1;
+    mapping::Mapper mapper(config, ":memory:", "static");
+    mapper.integrate(origin_m, std::vector<mapping::Point>(10, background_m), stamp_ns);
+    const MapView first(mapper);
+    mapper.integrate(origin_m, {}, stamp_ns + 1);
+    const MapView current(mapper);
+    const MapView retained(mapper, &first);
+    const Query next{stamp_ns + 1, age_ns, 0};
+    const Query expired{stamp_ns + age_ns + 1, age_ns, 0};
+    require(current.inspect({3, 0, 0}, next) == Cell::Unverified, "default evidence ring");
+    require(retained.inspect({3, 0, 0}, next) == Cell::Free, "retained measurement");
+    require(retained.inspect({3, 0, 0}, expired) == Cell::Expired, "timestamp refreshed");
+
+    // 命中优先级不受旧的强空闲概率影响，滑出后再载入的先验不能继承时刻。
+    mapper.integrate(origin_m, {{3.5, 0.5, 0.5}}, stamp_ns + 2);
+    const MapView changed(mapper, &retained);
+    require(changed.inspect({3, 0, 0}, {stamp_ns + 2, age_ns, 0}) == Cell::RecentHit, "stale free");
+    mapper.integrate({80, 0, 0}, {}, stamp_ns + 3);
+    const MapView away(mapper, &changed);
+    mapper.integrate(origin_m, {}, stamp_ns + 4);
+    const MapView restored(mapper, &away);
+    require(restored.inspect({1, 0, 0}, {stamp_ns + 4, age_ns, 0}) != Cell::Free, "restored prior");
+}
+
 /** @brief 确认强空闲后的新命中立即阻挡，并且细层不完整时不能通行。 */
 void checkHits() {
     for (bool fine : {false, true}) {
@@ -137,6 +164,7 @@ int main() {
     try {
         checkHistory();
         checkHits();
+        checkStaticEvidence();
     } catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;
         return 1;

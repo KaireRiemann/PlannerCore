@@ -72,7 +72,7 @@ bool childHit(const FineMap &fine, const GridIndex &parent, std::uint64_t stamp_
 
 } // namespace
 
-MapView::MapView(const Mapper &source) {
+MapView::MapView(const Mapper &source, const MapView *previous_static) {
     // 仅捕获已完成同帧融合的视图，拒绝无时钟和失败的地图。
     const auto *frame = source.observations().frame();
     if (!frame || !frame->stampNs() || !source.contains(frame->window().lo)) {
@@ -86,12 +86,24 @@ MapView::MapView(const Mapper &source) {
 
     // 在写线程复制证据，不把可变的环槽或观测历史交给规划线程。
     const GridIndex size = upper_ - lower_;
+    const bool retain = previous_static && !source.fineMap() && revision_ == previous_static->revision_ + 1 &&
+                        stamp_ns_ > previous_static->stamp_ns_ && resolution_m_ == previous_static->resolution_m_;
     cells_.resize(static_cast<std::size_t>(size.x()) * size.y() * size.z());
     for (int z = lower_.z(); z < upper_.z(); ++z) {
         for (int y = lower_.y(); y < upper_.y(); ++y) {
             for (int x = lower_.x(); x < upper_.x(); ++x) {
                 const GridIndex grid{x, y, z};
-                cells_[offset(grid)] = capture(source, grid);
+                auto &cell = cells_[offset(grid)];
+                cell = capture(source, grid);
+
+                // 观测环换出不等于证据过期。新命中、移窗和未知分类均中断继承。
+                if (!retain || cell.state != Cell::Unverified || !previous_static->contains(grid)) {
+                    continue;
+                }
+                const auto &prior = previous_static->cells_[previous_static->offset(grid)];
+                if (prior.state == Cell::Free) {
+                    cell = prior;
+                }
             }
         }
     }

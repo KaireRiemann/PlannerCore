@@ -50,9 +50,11 @@ class MapView {
 public:
     /** @brief 在写线程冻结粗细分类和连续在窗期间的最近有效观测。
      * @param source 已成功融合带时间戳扫描的地图，仅构造时借用，期间禁止写入。
+     * @param previous_static 仅静态、单层场景可选的同一 Mapper 上一帧，非所有权借用至构造结束。
+     * 仅连续在窗且仍严格空闲的体素可保留原始观测时刻，不延长证据寿命。
      * @throws std::invalid_argument 未启用观测、无有效采样时间或窗口不可用。
      */
-    explicit MapView(const Mapper &source);
+    explicit MapView(const Mapper &source, const MapView *previous_static = nullptr);
 
     /** @brief 获取当前 Mapper 生命周期内的扫描序号。
      * @return 观测帧递增序号，重建地图后重新计数。
