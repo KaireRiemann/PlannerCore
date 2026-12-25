@@ -1,8 +1,10 @@
 # Perdictor_ws · 轻量级三维目标轨迹预测
 
-[森林时序检测与遮挡重捕获](RECOVERY.md) · [新旧前端 144 秒回放](src/trajectory_predictor/results/recovery/flight.mp4) · [遮挡恢复慢放](src/trajectory_predictor/results/recovery/return.mp4)
+[极稀疏检测、IMM 与长遮挡保号](SPARSE.md) · [双种子对照](src/trajectory_predictor/results/sparse/benchmark.png) · [144 秒完整视频](src/trajectory_predictor/results/sparse/flight.mp4) · [连续遮挡慢放](src/trajectory_predictor/results/sparse/return.mp4)
 
-[上一版移动无人机检测、预测网络与双场地飞行实测](FLIGHT.md) · [飞行版 ROS 入口](src/trajectory_predictor/launch/mobile.launch) · [144 秒同帧视频](src/trajectory_predictor/results/flight/flight.mp4)
+[上版森林时序检测与遮挡重捕获](RECOVERY.md) · [新旧前端 144 秒回放](src/trajectory_predictor/results/recovery/flight.mp4) · [遮挡恢复慢放](src/trajectory_predictor/results/recovery/return.mp4)
+
+[移动无人机检测、预测网络与双场地飞行实测](FLIGHT.md) · [飞行版 ROS 入口](src/trajectory_predictor/launch/mobile.launch) · [144 秒同帧视频](src/trajectory_predictor/results/flight/flight.mp4)
 
 [独立点云前端、跟踪对比和 144 秒视频](CLOUD_FRONTEND.md) · [固定视点部署入口](src/trajectory_predictor/launch/cloud.launch)
 

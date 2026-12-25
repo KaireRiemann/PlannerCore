@@ -1,5 +1,7 @@
 # 森林移动雷达的稀疏检测与遮挡恢复
 
+本页保留上版结果。当前 mobile.launch 默认启用[跨帧累积、IMM 和几何重关联](SPARSE.md)。复现本页结果需关闭三项新增功能。
+
 [144 秒同帧回放](src/trajectory_predictor/results/recovery/flight.mp4) · [第 8 场三倍慢放](src/trajectory_predictor/results/recovery/return.mp4) · [双种子指标](src/trajectory_predictor/results/recovery/benchmark.json) · [逐束遮挡复核](src/trajectory_predictor/results/recovery/occlusion.json) · [串行测速与扰动](src/trajectory_predictor/results/recovery/stress.json) · [主种子逐帧数据](src/trajectory_predictor/results/recovery)
 
 合并两组森林随机目标，有回波时的匹配由 930/2389 提升至 1618/2389。改善集中在 7 个及以上回波。遮挡前双方均跟踪的 88 次事件中，前后身份一致从 51 次增至 58 次。长遮挡和极稀疏回波仍是明显短板。
@@ -84,7 +86,7 @@ ADE 为未来 12 步平均三维误差，FDE 为末步误差，单位米，仅�
 ```bash
 cd /root/ws/diff_core
 source devel/setup.bash
-roslaunch trajectory_predictor mobile.launch device:=cuda python:=/root/yopo_train/bin/python
+roslaunch trajectory_predictor mobile.launch accumulate:=false imm:=false reidentify:=false device:=cuda python:=/root/yopo_train/bin/python
 # 指定 learned:=false 回到原移动前端。仿真可另加 rviz:=true
 roslaunch trajectory_predictor random_scene.launch flight:=true frontend:=cloud learned:=true environment:=forest seed:=2301 episodes:=12 device:=cuda python:=/root/yopo_train/bin/python report:=/tmp/recovery.json.gz
 ```
