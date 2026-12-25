@@ -13,6 +13,10 @@ source devel/setup.bash
 
 [森林仿真](FOREST_MAPPING.md)使用的本地录包位于 `src/Planner_ws/runs/forest`。该目录不纳入版本控制。渲染器为可选依赖，缺少时仍可构建建图与录包回放。
 
+## State2State 闭环仿真
+
+执行 `roslaunch motion_planner click_demo.launch`，等到 `WAIT_GOAL` 后用 RViz 的 **2D Nav Goal** 点击 (14, 0) m。系统保留远端目标，边飞边建图、绕障并接续局部轨迹，到达后自动悬停。启动依赖、状态机和单次发点测试见[闭环导航说明](NAVIGATION.md)。
+
 ## 自主探索设计
 
 [探索闭环方案](EXPLORATION.md)对照 FUEL、RACER、EPIC 和 FALCON，说明如何从[全局前沿历史](FRONTIER_HISTORY.md)生成区域路线和观测视点，如何接入在线轨迹复核、回访和任务收尾。建议先看[森林起点与连通性回放](results/exploration/README.md)。联合节点提供手动目标预览，森林仿真还可以自动加载首个示例目标。
@@ -27,7 +31,7 @@ source devel/setup.bash
 
 ## 森林仿真和 RViz
 
-在独立 ROS master 和已加载 devel 环境的 Noetic 容器里启动[联合森林仿真](src/motion_planner/launch/planner_forest.launch)。此入口会设置全局 /use_sim_time，已有实机环境请另用单独的 master。
+本节是静态轨迹预览。在独立 ROS master 和已加载 devel 环境的 Noetic 容器里启动[联合森林仿真](src/motion_planner/launch/planner_forest.launch)。此入口会设置全局 /use_sim_time，已有实机环境请另用单独的 master。
 
 ```bash
 roslaunch motion_planner planner_forest.launch
@@ -43,7 +47,7 @@ roslaunch motion_planner planner_forest.launch
 
 ## 联合运行
 
-普通入口沿用机体到目标的静态直线及余量盒检查。两种模式均只输出预览，不发布飞控指令。
+普通入口沿用机体到目标的静态直线及余量盒检查。`planner.launch` 和 `planner_forest.launch` 均只输出预览，不发布飞控指令。
 
 在定位使用的 ROS master 上，从上面已加载环境的终端执行
 

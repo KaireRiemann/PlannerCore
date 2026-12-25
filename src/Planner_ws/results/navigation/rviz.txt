@@ -1,0 +1,54 @@
+clicked x: 13.865748405456543
+y: -0.18010759353637695
+z: 0.0
+EXECUTING 1 1 0 0.05 -0.01 2.0
+EXECUTING 1 2 0 0.9 -0.01 2.0
+EXECUTING 1 4 0 2.12 0.17 2.0
+EXECUTING 1 4 0 3.38 0.33 2.0
+EXECUTING 1 7 0 4.53 0.34 1.99
+EXECUTING 1 8 0 4.95 0.31 1.85
+EXECUTING 1 9 0 5.33 0.21 1.6
+STOPPING 1 11 0 6.28 0.0 1.6
+EXECUTING 1 14 0 6.89 -0.06 1.66
+EXECUTING 1 15 0 6.81 -0.24 1.55
+EXECUTING 1 17 0 7.36 -0.79 1.55
+EXECUTING 1 18 0 8.25 -1.18 1.67
+EXECUTING 1 21 0 8.56 -1.32 1.62
+EXECUTING 1 22 0 8.73 -1.58 1.53
+EXECUTING 1 23 0 9.14 -1.83 1.29
+EXECUTING 1 25 0 9.66 -1.86 1.05
+EXECUTING 1 26 0 10.71 -1.67 0.79
+EXECUTING 1 27 0 11.86 -1.23 1.04
+EXECUTING 1 28 0 12.84 -0.67 1.61
+EXECUTING 1 28 0 13.66 -0.27 1.95
+EXECUTING 1 28 0 13.87 -0.18 2.0
+SETTLING 1 28 0 13.87 -0.18 2.0
+ARRIVED 1 28 0 13.87 -0.18 2.0
+header:
+  seq: 165
+  stamp:
+    secs: 1798190922
+    nsecs: 691443346
+  frame_id: "world"
+phase: "ARRIVED"
+outcome: "READY"
+generation: 1
+sequence: 29
+map_revision: 171
+has_goal: True
+goal:
+  x: 13.865748405456543
+  y: -0.18010759353637695
+  z: 2.0
+planning: False
+joins: 28
+searches: 25
+brakes: 4
+revoked: 0
+rejected: 2
+max_join_error: 1.1294964963326493e-11
+planning_ms: 1.076022
+iterations: 0
+expanded: 0
+final_leg: False
+remaining_s: 0.0

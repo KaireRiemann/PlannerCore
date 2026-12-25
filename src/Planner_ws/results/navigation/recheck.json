@@ -1,0 +1,24 @@
+{
+    "goal_m": [
+        14.0,
+        0.0,
+        2.0
+    ],
+    "distance_m": 14.0,
+    "elapsed_s": 9.82396674156189,
+    "measured_frames": 99,
+    "length_m": 15.274930217609134,
+    "min_clearance_lower_m": 0.44475413871035774,
+    "direct_sample_distance_m": 0.010061766020953655,
+    "max_speed_m_s": 2.548514352831597,
+    "final_speed_m_s": 0.0,
+    "final_error_m": 1.1209893895871518e-13,
+    "settled_s": 0.7999889850616455,
+    "committed": 21,
+    "joined": 20,
+    "max_join_error": 1.9666934747419873e-11,
+    "searches": 19,
+    "brakes": 2,
+    "revoked": 0,
+    "rejected": 3
+}
