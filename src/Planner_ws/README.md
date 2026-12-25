@@ -13,6 +13,10 @@ source devel/setup.bash
 
 [森林仿真](FOREST_MAPPING.md)使用的本地录包位于 `src/Planner_ws/runs/forest`。该目录不纳入版本控制。渲染器为可选依赖，缺少时仍可构建建图与录包回放。
 
+## 自主探索设计
+
+[探索闭环方案](EXPLORATION.md)对照 FUEL、RACER、EPIC 和 FALCON，说明如何从[全局前沿历史](FRONTIER_HISTORY.md)生成区域路线和观测视点，如何接入在线轨迹复核、回访和任务收尾。建议先看[森林起点与连通性回放](results/exploration/README.md)。当前联合节点仍只提供手动目标预览。
+
 ## 离线轨迹优化
 
 [离线后端、回放命令及原版对照](BACKEND.md)覆盖五次与七次 NUBS 的内点、时长联合优化，提供稠密积分、全量 Bézier 和分层凸包模式。独立入口为 `planner_replay_5` 和 `planner_replay_7`。物理约束复核、地图复核与求解器退出状态分别报告。[当前时间初始化与尺度对照](GUIDE_TIMING.md)说明如何选择带时引导、几何折线及热启动。[第一阶段收敛测试](CONVERGENCE.md)比较旧版、原生 FastLbfgs 和新版首次满足同等质量所需的工作量。
@@ -60,7 +64,7 @@ rosservice call /planner/cancel
 
 ### 地图接口
 
-[MapView](src/boundary_mapping/include/boundary_mapping/map_view.hpp) 在每个读版本内提供位置量化、格心、时效分类、线段、闭盒、单段五次 Bernstein 曲线和折线余量盒查询。所有查询只读取副本。静态判碰使用与世界轴对齐的机体外包立方体。与障碍接触算阻挡，未知或窗外不放行。曲线使用控制点包围盒与有预算的中点细分，控制点越界本身不能证明碰撞。走廊当前只验证每条边的扩展盒，未做最大体积扩张。
+[MapView](src/boundary_mapping/include/boundary_mapping/map_view.hpp) 在每个读版本内提供位置量化、格心、时效分类、线段、闭盒、单段五次或七次 Bernstein 曲线和折线余量盒查询。所有查询只读取副本。静态判碰使用与世界轴对齐的机体外包立方体。与障碍接触算阻挡，未知或窗外不放行。曲线使用控制点包围盒与有预算的中点细分，控制点越界本身不能证明碰撞。走廊当前只验证每条边的扩展盒，未做最大体积扩张。
 
 [默认配置](src/motion_planner/config/preview.yaml) 仅用于预览。修改时将独立 YAML 通过 `config:=` 传入。监督周期需小于地图超时，证据时限需覆盖地图超时。预览查询用扫描时刻加地图超时作为证据需覆盖的最晚时刻，同时检查 ROS 数据年龄与单调接收时钟。证据只统计仍保留在观测环内且连续在窗的帧，先达到的限制生效。联合模式要求 `observation_frames` 为 1 至 8。细层打开时还要求八个子格均有足够证据。
 
