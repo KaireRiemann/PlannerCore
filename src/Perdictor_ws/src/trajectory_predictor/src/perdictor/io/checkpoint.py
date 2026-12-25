@@ -69,3 +69,39 @@ def load_sparse(path: Path):
     if not all(torch.isfinite(value).all() for value in model.parameters()):
         raise ValueError("Invalid sparse classifier weights")
     return model.eval()
+
+
+def load_quality(path: Path):
+    """@brief 导入带分组校准系数和可靠度阈值的预测器。
+    @param path 本地可信权重路径。
+    @return 已校验 CPU 模型，版本、结构或分位数尺度不合法则拒绝启动。
+    """
+    from perdictor.core.quality import QualityNet, VERSION as QUALITY_VERSION
+
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if state.get("version") != QUALITY_VERSION:
+        raise ValueError("Quality model version mismatch")
+    network = QualityNet()
+    network.load_state_dict(state["model"])
+    if not all(torch.isfinite(value).all() for value in network.state_dict().values()):
+        raise ValueError("Nonfinite quality parameters")
+    if not (network.scale > 0).all():
+        raise ValueError("Nonpositive calibration scale")
+    return network.eval()
+
+
+def load_center(path: Path):
+    """@brief 读取可信的当前中心校正网络。
+    @param path 本地模型文件。
+    @return CPU 上的独立网络，版本错误或权重损坏时抛异常。
+    """
+    from perdictor.core.quality import CenterNet, VERSION as CENTER_VERSION
+
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if state.get("version") != CENTER_VERSION:
+        raise ValueError("Center model version mismatch")
+    network = CenterNet()
+    network.load_state_dict(state["model"])
+    if not all(torch.isfinite(value).all() for value in network.state_dict().values()):
+        raise ValueError("Nonfinite center parameters")
+    return network.eval()

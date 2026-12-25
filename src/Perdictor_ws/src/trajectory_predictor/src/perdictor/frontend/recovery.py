@@ -80,6 +80,7 @@ class RecoveryTracks(Tracks):
         super().__init__(cfg)
         self.policy = policy
         self.blocked = set()
+        self.restored = set()
 
     def create(self, item: Detection, stamp_ns: int) -> Filter:
         """@brief 仅给启用运动或几何记忆的轨迹分配对应滤波状态。
@@ -229,17 +230,22 @@ class RecoveryTracks(Tracks):
         ratio = self.policy.reference_m / max(self.policy.reference_m, distance_m)
         return max(self.policy.min_birth, math.ceil(self.cfg.birth_points * ratio ** 2))
 
-    def classify(self, points: Tensor, origin: Tensor, selected: Tensor, high: Tensor):
+    def classify(self, points: Tensor, origin: Tensor, selected: Tensor, high: Tensor,
+                 scores: Tensor, sparse: Optional[Tensor]):
         """@brief 由点级局部分类恢复强弱检测，未通过独立起跟门限的簇仅可续跟。
         @param points 当前扫描世界系端点（米）。
         @param origin 世界系雷达光心（米）。
         @param selected 参与聚类的回波掩码。
         @param high 可独立支持起跟的强证据掩码。
+        @param scores 与完整点云对齐的原始前景分数。
+        @param sparse 运动补偿分数，关闭时可为空。
         @return 强簇和弱簇两组检测，各自带真实回波和测量噪声倍率。
         """
         # 保存逐点证据标志，防止仅依靠补点建立新 ID。
         cloud = points[selected].cpu().numpy().astype(np.float64)
         flags = high[selected].cpu().numpy()
+        patch_values = scores[selected].cpu().numpy()
+        sparse_values = sparse[selected].cpu().numpy() if sparse is not None else None
         indices = cluster_indices(cloud, self.cfg)
         groups = [cloud[group] for group in indices]
         sensor_m = origin.cpu().numpy().astype(np.float64)
@@ -252,6 +258,9 @@ class RecoveryTracks(Tracks):
             if not item.isValid():
                 raise ValueError("Invalid recovery geometry")
             count = np.count_nonzero(flags[group])
+            if self.policy.imm and sparse_values is not None:
+                item = replace(item, strong=int(count), patch_score=float(patch_values[group].mean()),
+                               sparse_score=float(sparse_values[group].mean()))
             if self.policy.accumulate and len(group) < MIN_FIT:
                 # 少点时由观测极值中点沿视线补足部分厚度，避免直接取近侧表面。
                 center = item.center_m.copy()
@@ -299,6 +308,7 @@ class RecoveryTracks(Tracks):
             raise ValueError("Missing or unaligned sparse evidence")
 
         # 原检测和跨帧补充共享量程边界，弱点只能被预测邻域接纳。
+        previous_blocks = self.blocked.copy()
         centers = self.prepare(stamp_ns, points, origin)
         ranges = (points - origin).norm(dim=1)
         valid = ranges <= self.cfg.extent_m
@@ -314,8 +324,9 @@ class RecoveryTracks(Tracks):
         selected = high.clone()
         selected[weak] = self.local(stamp_ns, points[weak], centers)
 
-        strong, secondary = self.classify(points, origin, selected, high)
+        strong, secondary = self.classify(points, origin, selected, high, scores, sparse)
         measured = self.assign(stamp_ns, strong, secondary)
+        self.restored = previous_blocks.intersection(measured)
         self.blocked.difference_update(measured)
         return measured
 
@@ -387,3 +398,13 @@ class RecoveryDetector:
             refined[indices] = self.refiner(context).sigmoid()
         self.last_ns = stamp_ns
         return self.tracks.recover(stamp_ns, points, origin, scores, refined)
+
+    def evidence(self, measured: Positions, origin_m: np.ndarray) -> dict:
+        """@brief 在当前 update 返回后立即采集质量，单写者调用。
+        @param measured 同一帧刚完成关联的世界系中心，米。
+        @param origin_m 当前帧的雷达光心，米。
+        @return 实测 ID 到对应质量快照，未启用 IMM 时拒绝调用。
+        """
+        if not self.tracks.policy.imm:
+            raise ValueError("Missing IMM")
+        return {key: self.tracks.active[key].evidence(origin_m, key in self.tracks.restored) for key in measured}

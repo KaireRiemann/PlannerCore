@@ -65,6 +65,9 @@ class Detection:
     fitted: bool
     sphere: bool = False
     noise_scale: float = 1.
+    strong: int = 0
+    patch_score: float = 0.
+    sparse_score: float = 0.
 
     def isValid(self) -> bool:
         """@brief 验证点簇与几何估计，供单帧算法边界检查。
@@ -72,4 +75,5 @@ class Detection:
         """
         return (len(self.points_m) > 0 and self.points_m.shape[1:] == (XYZ,)
                 and self.center_m.shape == (XYZ,) and bool(np.isfinite(self.center_m).all())
+                and 0 <= self.strong <= len(self.points_m) and 0 <= self.patch_score <= 1 and 0 <= self.sparse_score <= 1
                 and np.isfinite(self.noise_scale) and self.noise_scale >= 1.)

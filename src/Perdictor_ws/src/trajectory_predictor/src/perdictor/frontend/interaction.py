@@ -3,6 +3,7 @@ import math
 
 import numpy as np
 
+from perdictor.core.evidence import Evidence
 from perdictor.core.tracking import NS_PER_S
 from perdictor.frontend.geometry import MIN_FIT
 from perdictor.frontend.tracks import Filter
@@ -149,6 +150,8 @@ class MemoryFilter(Filter):
         @param imm 是否启用交互多模型。
         """
         super().__init__(item, stamp_ns, cfg)
+        self.item = item
+        self.gap_s = 0.
         self.profile = Profile(item)
         self.bank = Interaction(self) if imm else None
 
@@ -157,7 +160,26 @@ class MemoryFilter(Filter):
         @param item 匹配到当前身份的实测，世界系米。
         @param stamp_ns 当前实测纳秒，严格递增。
         """
+        self.gap_s = (stamp_ns - self.stamp_ns) / NS_PER_S
+        self.item = item
         if self.bank is not None:
             self.bank.update((stamp_ns - self.stamp_ns) / NS_PER_S, item, self.cfg)
         self.profile.observe(item)
         super().correct(item, stamp_ns)
+
+    def evidence(self, origin_m: np.ndarray, recovered: bool) -> Evidence:
+        """@brief 在实测更新后快照该身份的动态质量，不持有点云跨线程引用。
+        @param origin_m 当前雷达光心，世界系米。
+        @param recovered 实测前是否存在遮挡证据且跨过正常采样间隔。
+        @return 同一 ID 的几何、概率和滤波协方差对角线，缺失 IMM 则拒绝构造。
+        """
+        if self.bank is None:
+            raise ValueError("Quality inference requires IMM")
+        item = self.item
+        variance = np.diag(self.cov).copy()
+        return Evidence(len(item.points_m), item.strong, item.patch_score, item.sparse_score,
+                        self.bank.weights[CV], self.bank.weights[BRAKE], self.gap_s, recovered,
+                        item.fitted, item.sphere, self.state[VELOCITY].copy(),
+                        self.bank.weights @ self.bank.states[:, VELOCITY], variance[POSITION], variance[VELOCITY],
+                        item.center_m - self.state[POSITION], np.ptp(item.points_m, axis=0),
+                        item.center_m - origin_m)
