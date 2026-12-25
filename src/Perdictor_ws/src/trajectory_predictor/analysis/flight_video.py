@@ -10,6 +10,7 @@ from cloud_video import bodies, draw
 from scene_metrics import ENVIRONMENTS, load
 from scene_view import AMBER, BAG, DISPLAY_HALF_M, ENV, GREEN, MUTED, RESULTS, SHAPE, configure
 from perdictor.io.scene import flight_scans
+from perdictor.simulation.evaluation import visible_match
 from perdictor.simulation.flight import FOREST_CYCLE
 from perdictor.simulation.rays import arena, render
 from perdictor.simulation.scene import EVALUATION_FRAMES, SENSOR_STEP_S, WARMUP, Z
@@ -17,6 +18,8 @@ from perdictor.simulation.scene import EVALUATION_FRAMES, SENSOR_STEP_S, WARMUP,
 OUTPUT = RESULTS.parent / "flight"
 PREVIEW_EPISODE = 2
 PREVIEW_FRAME = 38
+SPARSE_EPISODE = 2
+SPARSE_FRAME = 57
 RETURN_EPISODE = 7
 RETURN_FRAME = 54
 LIMITS = {"arena": ((-2., 7.), (-4.5, 4.5)), "forest": ((-2., 7.), (-7., 2.))}
@@ -42,14 +45,19 @@ def reconstruct(background: list, run: dict, frame: int) -> np.ndarray:
     return scan.points_m[np.abs(scan.points_m[:, Z] - sensor[Z]) < DISPLAY_HALF_M]
 
 
-def playback(encode: bool, recovery: bool = False):
+def playback(encode: bool, recovery: bool = False, sparse: bool = False):
     """@brief 并排导出两路同帧检测、缺测和预测，覆盖所有可评估帧。
     @param encode 真时生成十赫兹无声视频，假时仅输出预览图。
     @param recovery 启用移动前端与时序重捕获的对照。
+    @param sparse 启用稀疏目标方案对照，底部标出两路各自的匹配 ID。
     """
     folder = OUTPUT.parent / "recovery" if recovery else OUTPUT
     methods = ("previous", "full") if recovery else ("mapping", "mobile")
     titles = ("原移动前端", "时序分类与遮挡重捕获") if recovery else ("建图观测", "移动视点前端")
+    if sparse:
+        folder = OUTPUT.parent / "sparse"
+        methods = ("baseline", "full")
+        titles = ("上版时序分类与遮挡恢复", "运动补偿累积 + IMM + 几何重关联")
     fig, axes = plt.subplots(1, 2, figsize=(12.8, 8))
     fig.subplots_adjust(left=.055, right=.975, top=.81, bottom=.135, wspace=.1)
     title = fig.text(.065, .925, "", fontsize=19, weight="bold")
@@ -75,14 +83,31 @@ def playback(encode: bool, recovery: bool = False):
                 raise ValueError("Episode count mismatch")
             for episode, run in enumerate(mobile):
                 draw_episode(episode, env, background, run, baseline[episode], axes, title, footer,
-                             writer if encode else None, folder, recovery)
+                             writer if encode else None, folder, recovery, sparse)
     finally:
         if encode:
             writer.finish()
         plt.close(fig)
 
 
-def draw_episode(episode, env, background, run, reference, axes, title, footer, writer, folder, recovery):
+def identity_caption(reference: dict, run: dict, frame: int) -> str:
+    """@brief 逐目标显示实测匹配，空缺和外推均用横线，ID 仅可在同一侧跨帧比较。
+    @param reference 基线同场记录。
+    @param run 完整方案同场记录。
+    @param frame 从零起计的动态帧号。
+    @return 同一真值顺序的回波数和两路独立 ID。
+    """
+    row = run["frames"][frame + WARMUP]
+    measurements = [visible_match(data["objects"], data["frames"][frame + WARMUP]) for data in (reference, run)]
+    labels = []
+    for body in run["objects"]:
+        key = body["id"]
+        ids = [f"#{match[key]['id']}" if key in match else "—" for match in measurements]
+        labels.append(f"{SHAPE[body['shape']]}  {row['echoes'][str(key)]} 束   " + " / ".join(ids))
+    return "实测 ID（左 / 右）     " + "          ".join(labels)
+
+
+def draw_episode(episode, env, background, run, reference, axes, title, footer, writer, folder, recovery, sparse):
     """@brief 对同一段飞行同步绘制建图及移动前端的观测结果。
     @param episode 从零开始的独立轨迹序号。
     @param env 环境名称。
@@ -95,6 +120,7 @@ def draw_episode(episode, env, background, run, reference, axes, title, footer, 
     @param[in,out] writer 已开启的视频流，为空时只导出预览。
     @param folder 当前对照的图像输出目录。
     @param recovery 选择重捕获对照的固定预览帧。
+    @param sparse 显示稀疏实测及身份对照。
     """
     if reference["objects"] != run["objects"]:
         raise ValueError("Mismatched truth")
@@ -102,6 +128,8 @@ def draw_episode(episode, env, background, run, reference, axes, title, footer, 
         preview = episode == PREVIEW_EPISODE and frame == PREVIEW_FRAME
         if recovery and env == "forest":
             preview = episode == RETURN_EPISODE and frame == RETURN_FRAME
+        if sparse and env == "forest":
+            preview = episode == SPARSE_EPISODE and frame == SPARSE_FRAME
         if writer is None and not preview:
             continue
         row = run["frames"][frame + WARMUP]
@@ -111,6 +139,8 @@ def draw_episode(episode, env, background, run, reference, axes, title, footer, 
         title.set_text(f"{ENV[env]}     /     移动雷达与随机障碍物       ·       第 {episode + 1:02d} 场      {frame * SENSOR_STEP_S:.1f} s")
         caption = "       ".join(f"{SHAPE[obj['shape']]}  {row['echoes'][str(obj['id'])]} 束" for obj in run["objects"])
         footer.set_text("当帧回波      " + caption + "          /          灰点仅显示雷达上下 1.3 m")
+        if sparse:
+            footer.set_text(identity_caption(reference, run, frame))
         cloud = reconstruct(background, run, frame)
         for axis, data, color in zip(axes, (reference, run), (AMBER, GREEN)):
             draw(axis, data, frame, cloud, color, flight=True)
@@ -124,7 +154,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--font", required=True)
     parser.add_argument("--video", action="store_true")
-    parser.add_argument("--recovery", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--recovery", action="store_true")
+    group.add_argument("--sparse", action="store_true")
     options = parser.parse_args()
     configure(options.font)
-    playback(options.video, options.recovery)
+    playback(options.video, options.recovery, options.sparse)
