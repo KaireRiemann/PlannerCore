@@ -10,6 +10,7 @@ set(REAL_PLANNER_DIR "" CACHE PATH "Optional upstream general_planner source dir
 foreach(degree IN ITEMS 5 7)
   set(target backend_check_${degree})
   add_test(NAME planner_replay_${degree} COMMAND planner_replay_${degree} "${CMAKE_CURRENT_SOURCE_DIR}/forest.txt" tree)
+  add_test(NAME planner_path_${degree} COMMAND planner_replay_${degree} "${CMAKE_CURRENT_SOURCE_DIR}/forest.txt" tree path)
   add_executable(${target} check.cpp)
   target_compile_definitions(${target} PRIVATE BACKEND_DEGREE=${degree})
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)

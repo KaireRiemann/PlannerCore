@@ -15,6 +15,7 @@ inline bool checkFallback() {
     hard.guide.durations_s.setConstant(safe_s);
     const auto soft = reserveForReplay(hard);
     SolveOptions options;
+    options.timing = Timing::ArcIfShorter;
     options.budget.evaluations = 2;
     const auto fallback = VerifiedSolver<degree>(soft, hard, options).solve(hard.guide);
     if (!fallback.isValid() || !fallback.used_arc || !fallback.best->original

@@ -2,6 +2,7 @@
 #include "conditioning.hpp"
 #include "continuation.hpp"
 #include "verified.hpp"
+#include "guide.hpp"
 #include <iostream>
 
 namespace motion_planner::optimization::comparison {
@@ -148,6 +149,9 @@ int main() {
         require(checkScaling(), "coordinate scaling");
         require(checkTiming(), "timing");
         require(checkWolfe(), "weak Wolfe expansion");
+        require(checkTimedGuide(), "timed guide");
+        require(checkUntimedGuide(), "path allocation");
+        require(checkWarmTime(), "warm timing");
         require(checkFallback(), "verified fallback");
         require(checkEnergyGoal(), "energy goal");
         require(checkStability(), "stable exit");

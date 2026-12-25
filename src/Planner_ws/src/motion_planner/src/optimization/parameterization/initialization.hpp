@@ -11,7 +11,8 @@ struct Conditioning {
     // 参考网格存在短弦和贴面内点，限制各内部轴的尺度比，避免长期冻结局部形状。
     double min_length_m = 0.2;
     double max_length_m = 0.3;
-    double exterior_length_m = 1.0;
+    // 只有固定尺度消融指定该值，正常请求从邻接折线的各轴跨度求尺度。
+    std::optional<double> fixed_exterior_m;
     double time_exponent = 0.5;
     double max_time_gain = 2.0;
 
@@ -21,7 +22,7 @@ struct Conditioning {
     bool isValid() const {
         return std::isfinite(length_fraction) && length_fraction > 0.0 && min_length_m > 0.0
             && max_length_m >= min_length_m && std::isfinite(max_length_m)
-            && exterior_length_m > 0.0 && std::isfinite(exterior_length_m)
+            && (!fixed_exterior_m || (*fixed_exterior_m > 0.0 && std::isfinite(*fixed_exterior_m)))
             && time_exponent >= 0.0 && time_exponent <= 1.0
             && max_time_gain >= 1.0 && std::isfinite(max_time_gain);
     }
@@ -87,16 +88,22 @@ template<int Degree>
 Points spatialScales(const Problem<Degree> &problem, const Conditioning &config) {
     Points scales = problem.guide.points_m;
     for (Index row = 0; row < scales.rows(); ++row) {
-        // 越界点需要足够的空间修正步长，不使用无意义的局部净空。
+        const Vector center = guideKnot(problem, row + 1);
+        const Vector before = center - guideKnot(problem, row);
+        const Vector after = guideKnot(problem, row + 2) - center;
+        const double length_m = config.length_fraction * std::min(before.norm(), after.norm());
+        Vector local = Vector::Constant(std::min(length_m, config.max_length_m));
+
+        // 越界时没有可用净空，按相邻弦在各轴的最大投影允许回到交叠区域。
         if (!insideOverlap(problem, row)) {
-            scales.row(row).setConstant(config.exterior_length_m);
+            const Vector spans = before.cwiseAbs().cwiseMax(after.cwiseAbs());
+            const Vector correction = spans.cwiseMax(local).cwiseMax(config.min_length_m);
+            scales.row(row) = correction.transpose();
+            if (config.fixed_exterior_m) {
+                scales.row(row).setConstant(*config.fixed_exterior_m);
+            }
             continue;
         }
-        const Vector center = guideKnot(problem, row + 1);
-        const double before_m = (center - guideKnot(problem, row)).norm();
-        const double after_m = (guideKnot(problem, row + 2) - center).norm();
-        const double length_m = config.length_fraction * std::min(before_m, after_m);
-        Vector local = Vector::Constant(std::min(length_m, config.max_length_m));
         limitAxes(problem.corridors[row], center, local);
         limitAxes(problem.corridors[row + 1], center, local);
         scales.row(row) = local.cwiseMax(config.min_length_m).transpose();

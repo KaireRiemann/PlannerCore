@@ -1,4 +1,5 @@
 #include "native_solver.hpp"
+#include "optimization/parameterization/guide.hpp"
 #include "optimization/solver/verified.hpp"
 #include <iomanip>
 #include <iostream>
@@ -33,7 +34,10 @@ Outcome previous(const Request &soft, const Request &hard, const std::optional<Q
             solution.evaluations, stopName(solution.stop)};
 }
 
-enum class Method { Previous, Fast, Dense, Kernel, Phase, Preserve, UnitSpace, UnitTime, Armijo, NoStretch, WideRange };
+enum class Method {
+    Previous, Fast, Dense, Kernel, Phase, Preserve, UnitSpace, UnitTime, Armijo, NoStretch, WideRange,
+    Guided, Path, GuidedArmijo
+};
 
 struct Trial {
     Method method;
@@ -59,6 +63,16 @@ struct Trial {
 SolveOptions configure(Method method, const std::optional<QualityGoal> &goal) {
     SolveOptions options;
     options.goal = goal;
+    if (method == Method::Guided || method == Method::Path || method == Method::GuidedArmijo) {
+        if (method == Method::GuidedArmijo) {
+            options.budget.search = Search::Armijo;
+        }
+        return options;
+    }
+
+    // 固定首次阶段报告的设置，独立记录后续变更的引导时间与自适应尺度。
+    options.timing = Timing::ArcIfShorter;
+    options.scales.fixed_exterior_m = scale_m;
     if (method == Method::Preserve) {
         options.timing = Timing::Preserve;
     }
@@ -109,7 +123,8 @@ Outcome solve(const Request &soft, const Request &hard, const Trial &trial, cons
     options.budget.iterations = budget.iterations;
     options.budget.evaluations = budget.evaluations;
     VerifiedSolver<degree> solver(soft, hard, options);
-    const auto result = solver.solve(soft.guide);
+    const auto result = trial.method == Method::Path
+        ? solver.solve(retimePolyline(soft, options.minimum_s, options.cruise_fraction).value()) : solver.solve();
     if (!result.isValid()) {
         throw std::runtime_error(trial.name + " no verified solution");
     }
@@ -177,7 +192,8 @@ bool report(const std::string &label, const Trial &trial, const Request &hard, c
               << ',' << goal.max_energy << ',' << qualified << ',' << out.used_arc << ',' << out.stretched << '\n';
     const bool claimed = out.reason == "target" || out.reason == "observed";
     return trial.isValid() && quality.isValid() && std::isfinite(cost) && (!claimed || qualified)
-        && (trial.method != Method::Phase || quality.check == Check::Clear);
+        && ((trial.method != Method::Phase && trial.method != Method::Guided && trial.method != Method::Path)
+            || quality.check == Check::Clear);
 }
 
 /** @brief 固定基线质量后轮换各方法的执行顺序，预热轮不计时。
@@ -185,9 +201,11 @@ bool report(const std::string &label, const Trial &trial, const Request &hard, c
  * @param hard 固定的场景请求。
  * @param rounds 正计时轮数。
  * @param extended 是否启用森林长预算，仅保留空间范围消融。
+ * @param guide_only 是否单独比较新的引导策略与历史设置。
  * @return 原基线可行且所有达标声明真实时为真。
  */
-bool benchmark(const std::string &label, const Request &hard, int rounds, bool extended = false) {
+bool benchmark(const std::string &label, const Request &hard, int rounds, bool extended = false,
+               bool guide_only = false) {
     constexpr double cost_ratio = 1.05;
     constexpr double time_ratio = 1.05;
     constexpr double energy_ratio = 1.10;
@@ -228,6 +246,17 @@ bool benchmark(const std::string &label, const Request &hard, int rounds, bool e
         });
     }
 
+    if (guide_only) {
+        trials = {
+            {Method::Guided, "guided"}, {Method::Path, "path"}, {Method::Phase, "phase1"},
+            {Method::GuidedArmijo, "guided_armijo"}, {Method::Preserve, "fixed_exterior"},
+            {Method::Previous, "previous", true}, {Method::Fast, "real_fast", true},
+            {Method::Guided, "guided", true}, {Method::Path, "path", true}, {Method::Phase, "phase1", true},
+            {Method::GuidedArmijo, "guided_armijo", true}, {Method::Preserve, "fixed_exterior", true},
+            {Method::Guided, "guided", true, true}, {Method::Path, "path", true, true}
+        };
+    }
+
     // 单独热身，轮换首个执行方法以降低处理器频率漂移的影响。
     for (int round = 0; round <= rounds; ++round) {
         for (auto &trial : trials) {
@@ -261,7 +290,8 @@ int main(int argc, char **argv) {
     enum Argument { Program, Flag, Count };
     constexpr int timed_rounds = 21;
     const bool extended = argc == Count && std::string(argv[Flag]) == "--extended";
-    if (argc > Count || (argc == Count && !extended && std::string(argv[Flag]) != "--benchmark")) {
+    const bool guide_only = argc == Count && std::string(argv[Flag]) == "--guide";
+    if (argc > Count || (argc == Count && !guide_only && !extended && std::string(argv[Flag]) != "--benchmark")) {
         return 2;
     }
     const int rounds = argc == Count ? timed_rounds : 1;
@@ -274,11 +304,14 @@ int main(int argc, char **argv) {
             const auto forest = readForest<degree>(FOREST_FILE, replayPolicy<degree>());
             return benchmark("extended_forest", forest, rounds, true) ? 0 : 1;
         }
-        bool pass = benchmark("single", zigzag(1, 0.0), rounds);
-        pass = benchmark("gate", zigzag(4, 0.5), rounds) && pass;
-        pass = benchmark("turns", zigzag(16, 0.65), rounds) && pass;
-        pass = benchmark("smooth", zigzag(32, 0.04), rounds) && pass;
-        pass = benchmark("forest", readForest<degree>(FOREST_FILE, replayPolicy<degree>()), rounds) && pass;
+        const auto compare = [&](const std::string &label, const Request &problem) {
+            return benchmark(label, problem, rounds, false, guide_only);
+        };
+        bool pass = compare("single", zigzag(1, 0.0));
+        pass = compare("gate", zigzag(4, 0.5)) && pass;
+        pass = compare("turns", zigzag(16, 0.65)) && pass;
+        pass = compare("smooth", zigzag(32, 0.04)) && pass;
+        pass = compare("forest", readForest<degree>(FOREST_FILE, replayPolicy<degree>())) && pass;
         return pass ? 0 : 1;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

@@ -67,8 +67,9 @@ inline bool checkTiming() {
     }
     const auto outside = zigzag(4, 0.5);
     const Conditioning config;
-    if (arcSeed(outside, 1.0, minimum_s)
-        || !spatialScales(outside, config).isConstant(config.exterior_length_m)) {
+    const auto scales = spatialScales(outside, config);
+    if (arcSeed(outside, 1.0, minimum_s) || scales.maxCoeff() == scales.minCoeff()
+        || scales.minCoeff() < config.min_length_m) {
         return false;
     }
     auto repeated = zigzag(3, 0.2);

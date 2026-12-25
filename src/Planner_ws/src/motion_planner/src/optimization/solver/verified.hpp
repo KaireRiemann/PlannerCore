@@ -12,7 +12,7 @@ struct SolveOptions {
     Budget budget;
     Conditioning scales;
     Stability stability;
-    Timing timing = Timing::ArcIfShorter;
+    Timing timing = Timing::Preserve;
     double minimum_s = 0.01;
     double cruise_fraction = 0.85;
     int verification_depth = 10;
@@ -75,7 +75,6 @@ class VerifiedSolver {
     Request hard_;
     SolveOptions options_;
     Request soft_;
-    Coordinates coordinates_;
     typename Curve::Gradient gradient_;
     Variables state_;
     Breakdown terms_;
@@ -230,15 +229,21 @@ public:
      * @param options 预条件、时长下界、独立预算和可选质量要求，非法时抛参数异常。
      */
     VerifiedSolver(const Request &soft, const Request &hard, const SolveOptions &options)
-        : objective_(soft), hard_(hard), options_(options), soft_(soft),
-          coordinates_(soft, options.minimum_s, options.scales) {
+        : objective_(soft), hard_(hard), options_(options), soft_(soft) {
         if (!options.isValid() || !hard.isValid() || soft.head != hard.head || soft.tail != hard.tail
             || soft.guide.durations_s.size() != hard.guide.durations_s.size()) {
             throw std::invalid_argument("incompatible offline verification request");
         }
     }
 
-    /** @brief 先保留原始可行轨迹，再从较短的时间种子求解。热启动可显式保留已有时长。
+    /** @brief 使用引导轨迹的段时长和内点作为物理初值。
+     * @return 已验证候选及实际退出原因。默认不压缩引导时间。
+     */
+    VerifiedResult solve() {
+        return solve(soft_.guide);
+    }
+
+    /** @brief 热启动以输入物理种子建立固定坐标，正则引导中心保留在原请求中。
      * @param seed 初始内点和各段秒数，形状须与请求一致且严格大于下界。
      * @return 最佳已验证轨迹及实际退出原因。无候选或超时不能推断执行许可。
      */
@@ -249,17 +254,19 @@ public:
             result.stop = Stop::Deadline;
             return result;
         }
-        Decision initial = coordinates_.encode(seed);
+        // 时间雅可比、空间尺度和坐标原点必须与本次热启动一致。旧坐标系的历史不复用。
+        auto timing_request = soft_;
+        timing_request.guide = seed;
+        const Coordinates coordinates(timing_request, options_.minimum_s, options_.scales);
+        Decision initial = coordinates.encode(seed);
         if (options_.timing == Timing::ArcIfShorter && remaining.evaluations > 1) {
-            auto timing_request = soft_;
-            timing_request.guide = seed;
             const auto proposal = arcSeed(timing_request, options_.cruise_fraction, options_.minimum_s);
             if (proposal && proposal->durations_s.sum() < seed.durations_s.sum()) {
                 if (preserve(seed, result)) {
                     result.stop = Stop::Target;
                     return result;
                 }
-                initial = coordinates_.encode(*proposal);
+                initial = coordinates.encode(*proposal);
                 remaining.evaluations -= result.evaluations;
                 result.used_arc = true;
             }
@@ -289,7 +296,7 @@ public:
         const auto objective = [this](const Decision &point, Decision &gradient) {
             return evaluate(point, gradient);
         };
-        const auto solution = minimize(coordinates_, initial, remaining, objective, accepted);
+        const auto solution = minimize(coordinates, initial, remaining, objective, accepted);
         result.iterations = solution.iterations;
         result.evaluations += solution.evaluations;
         result.stop = solution.stop;
