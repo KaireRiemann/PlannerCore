@@ -2,6 +2,7 @@
 #include <marsim_render/marsim_render.hpp>
 #include <ros/ros.h>
 #include "beam_scene.hpp"
+#include "ideal_vehicle.hpp"
 #include <geometry_msgs/Twist.h>
 #include <nav_msgs/Odometry.h>
 #include <sensor_msgs/point_cloud2_iterator.h>
@@ -156,13 +157,18 @@ int main(int argc, char **argv) try {
         throw std::invalid_argument("lidar must be 2 or 3");
     }
     Vehicle vehicle;
-    auto cmd = nh.subscribe("cmd_vel", 1, &Vehicle::control, &vehicle);
+    const bool tracking = nh.param("ideal_tracking", false);
+    forest_simulation::IdealVehicle ideal(nh, tracking);
+    ros::Subscriber cmd;
+    if (!tracking) {
+        cmd = nh.subscribe("cmd_vel", 1, &Vehicle::control, &vehicle);
+    }
     auto odom = nh.advertise<nav_msgs::Odometry>("odom", 2);
     auto cloud = nh.advertise<sensor_msgs::PointCloud2>("cloud", 2);
     const bool demo = nh.param("beam_demo", false);
     const bool publish_beams = nh.param("publish_beams", false);
-    if (demo && !publish_beams) {
-        throw std::invalid_argument("demo requires beams");
+    if (demo && (tracking || !publish_beams)) {
+        throw std::invalid_argument("demo requires beams and exclusive pose control");
     }
     ros::Publisher beams;
     if (publish_beams) {
@@ -189,7 +195,9 @@ int main(int argc, char **argv) try {
         }
         ros::spinOnce();
         auto now = ros::WallTime::now();
-        auto od = vehicle.step(now, std::clamp((now - prev).toSec(), 1e-6, 0.2));
+        // 手控和理想轨迹执行互斥，渲染和里程计共享同一次采样。
+        const double dt_s = std::clamp((now - prev).toSec(), 1e-6, 0.2);
+        auto od = tracking ? ideal.observe() : vehicle.step(now, dt_s);
         prev = now;
         std::optional<unsigned> scenario;
         double time_s = (now - start).toSec();
