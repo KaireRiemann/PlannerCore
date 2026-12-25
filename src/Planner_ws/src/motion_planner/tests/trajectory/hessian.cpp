@@ -1,6 +1,5 @@
 #include "dense.hpp"
 #include <motion_planner/trajectory/spatial_hessian.hpp>
-#include <chrono>
 #include <iomanip>
 
 namespace checks {
@@ -8,7 +7,6 @@ namespace checks {
 using namespace motion_planner::trajectory;
 using Operator = SpatialHessian<dimension, degree>;
 using Rows = Trajectory::Rows;
-using Clock = std::chrono::steady_clock;
 
 /** @brief 独立求解全约束幂基系统，再由界面两侧的最高阶物理导数求能量梯度。
  * @param data 非均匀网格下的插值数据。
@@ -72,31 +70,6 @@ Rows inverseReference(const Eigen::VectorXd &times_s, const Rows &load) {
         }
     }
     return result.cast<double>();
-}
-
-/** @brief 统计多次预热后的单次中位耗时。
- * @param count 每批运行次数。
- * @param operation 返回一个可观察标量的同步计算。
- * @return 九批计时的单次微秒中位数。
- */
-template<class Function>
-double measure(int count, Function operation) {
-    constexpr int batches = 9;
-    std::vector<double> times;
-    volatile double sink = operation();
-    for (int batch = 0; batch < batches; ++batch) {
-        const auto start = Clock::now();
-        for (int repetition = 0; repetition < count; ++repetition) {
-            sink = operation();
-        }
-        const auto end = Clock::now();
-        times.push_back(std::chrono::duration<double, std::micro>(end - start).count() / count);
-    }
-    if (!std::isfinite(sink)) {
-        throw std::runtime_error("invalid timing");
-    }
-    std::sort(times.begin(), times.end());
-    return times.at(batches / 2);
 }
 
 /** @brief 检查两种算子的解析精度、梯度差分、受力响应和正则化残差。

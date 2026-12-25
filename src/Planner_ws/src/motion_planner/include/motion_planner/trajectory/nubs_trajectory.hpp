@@ -28,6 +28,8 @@ private:
     // 能量算子复制本次网格的插值因子与局部提取行，不向调用方暴露可变工作区。
     template<int, int>
     friend class SpatialHessian;
+    template<int, int>
+    friend class EnergyHessian;
     using Extraction = detail::Extraction<Degree>;
     static constexpr int order = Degree + 1;
     static constexpr int storage = Dim == 1 ? Eigen::ColMajor : Eigen::RowMajor;
@@ -95,8 +97,11 @@ public:
 
         // 消除端点后解内点，再提取归一化多项式供采样和反传。
         controls_.resize(pieces + Degree, Dim);
-        start_.apply(head, padded_s_, controls_);
-        end_.apply(tail, padded_s_, controls_);
+        // 保留指定的物理边界，时间微分时不能把夹持控制点误当作常量。
+        head_ = head;
+        tail_ = tail;
+        start_.apply(head_, padded_s_, controls_);
+        end_.apply(tail_, padded_s_, controls_);
         interpolate(points);
         ready_ = true;
     }
@@ -377,6 +382,8 @@ private:
     Eigen::VectorXd padded_s_;
     Blocks local_;
     detail::InterfaceMotion<Dim, Degree> motion_;
+    Endpoint head_;
+    Endpoint tail_;
     Rows controls_;
     Rows adjoint_;
     Blocks coefficients_;

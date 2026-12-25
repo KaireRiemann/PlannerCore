@@ -3,6 +3,7 @@
 #include <motion_planner/trajectory/minimum_energy.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <random>
@@ -112,6 +113,31 @@ inline void require(const char *label, double value, double limit) {
         std::cerr << label << " = " << value << " > " << limit << '\n';
         throw std::runtime_error(label);
     }
+}
+
+/** @brief 统计多次预热后的单次中位耗时。
+ * @param count 每批运行次数。
+ * @param operation 返回一个可观察标量的同步计算。
+ * @return 九批计时的单次微秒中位数。
+ */
+template<class Function>
+double measure(int count, Function operation) {
+    constexpr int batches = 9;
+    std::vector<double> times;
+    volatile double sink = operation();
+    for (int batch = 0; batch < batches; ++batch) {
+        const auto start = std::chrono::steady_clock::now();
+        for (int repetition = 0; repetition < count; ++repetition) {
+            sink = operation();
+        }
+        const auto end = std::chrono::steady_clock::now();
+        times.push_back(std::chrono::duration<double, std::micro>(end - start).count() / count);
+    }
+    if (!std::isfinite(sink)) {
+        throw std::runtime_error("invalid timing");
+    }
+    std::sort(times.begin(), times.end());
+    return times.at(batches / 2);
 }
 
 }  // namespace checks

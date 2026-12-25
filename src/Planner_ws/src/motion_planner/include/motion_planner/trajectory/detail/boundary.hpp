@@ -49,6 +49,34 @@ public:
         }
     }
 
+    /** @brief 对夹持端的三角递推逐列解析微分，保持物理边界不动。
+     * @param jet 从位置起的物理端点导数，每列一阶。
+     * @param padded_s 两侧各补 degree 个零的时长，单位秒。
+     * @param[out] blocks 按离端点的控制点距离排列，各块行是离端点的时长偏导。
+     */
+    template<class Jet, class Blocks>
+    void differentiate(const Jet &jet, const Eigen::VectorXd &padded_s, Blocks &blocks) const {
+        for (auto &block : blocks) {
+            block.setZero();
+        }
+
+        // 尾端使用反向时钟，偏移及其微分同时改变符号。
+        for (int slot = 0; slot < Count - 1; ++slot) {
+            double offset_s = 0.0;
+            Triangle tangent = Triangle::Zero();
+            for (int row = 1; row < Count; ++row) {
+                offset_s += direction * padded_s(index(padded_s.size(), degree + row - 1));
+                const double rate = slot < row ? direction : 0.0;
+                for (int rank = 1; rank <= row; ++rank) {
+                    const double product = rate * transform_(row - 1, rank - 1)
+                        + offset_s * tangent(row - 1, rank - 1);
+                    tangent(row, rank) = tangent(row - 1, rank) + product / (degree + 1 - rank);
+                }
+                blocks[row].row(slot).noalias() = tangent.row(row) * jet.transpose();
+            }
+        }
+    }
+
     /** @brief 固定物理时长，将已知控制点的伴随量传回端点各阶导数。
      * @param adjoint 消除内部方程后的控制点伴随量。
      * @param[out] gradient 对应物理端点的偏导，列序与输入保持一致。
