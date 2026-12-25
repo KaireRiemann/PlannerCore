@@ -20,6 +20,7 @@ foreach(degree IN ITEMS 5 7)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
   target_link_libraries(${target} PRIVATE offline_backend)
   add_test(NAME ${target} COMMAND ${target})
+  add_test(NAME backend_stress_${degree} COMMAND ${target} --stress)
 endforeach()
 
 if(REAL_PLANNER_DIR)

@@ -15,6 +15,8 @@ struct MetricOptions {
     double refresh_ratio = 0.25;
     double spatial_gain = 4.0;
     double time_floor = 0.1;
+    // 两次逆作用的联合舍入误差预算，仅用于推导短段阻尼下限。
+    static constexpr double joint_roundoff_budget = 1e-6;
     double coupling = 1.0;
     bool reuse_coupling = false;
     double shape_drift = 1.0;
@@ -102,7 +104,15 @@ class EnergyInverse {
         // 频率 π/h 的单位幅值模式提供参考尺度，阻尼只改变搜索度量，不进入目标。
         const double pi = std::acos(-1.0);
         const double reference = 2.0 * weights_.energy * pi * std::pow(pi / times.mean(), Degree);
-        const double shift = options_.relative_shift * reference + weights_.attraction;
+        double relative = options_.relative_shift;
+        if (coupled()) {
+            // 能量按 h^(-p) 缩放，连续两次回代的相对放大量可能达到该比值的平方。
+            const double contrast = std::pow(times.mean() / times.minCoeff(), Degree);
+            constexpr double epsilon = std::numeric_limits<double>::epsilon();
+            const double floor = contrast * std::sqrt(epsilon / MetricOptions::joint_roundoff_budget);
+            relative = std::max(relative, floor);
+        }
+        const double shift = relative * reference + weights_.attraction;
         if (!(shift > 0.0 && std::isfinite(shift))) {
             throw std::runtime_error("invalid spatial damping");
         }

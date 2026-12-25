@@ -6,6 +6,7 @@
 #include "metric.hpp"
 #include "coupled.hpp"
 #include <iostream>
+#include <iomanip>
 
 namespace motion_planner::optimization::comparison {
 
@@ -133,15 +134,43 @@ void solveCases() {
     require(!problem.isValid(), "zero duration");
 }
 
+/** @brief 扫描交替长短段，记录两次回代合成后的独立时空残差。
+ * @return 所有非空网格均未回退且满足相对误差上限时为真。
+ */
+bool stressCoupling() {
+    std::cout << std::setprecision(12)
+              << "degree,pieces,ratio,relative_shift,symmetry,spatial,temporal\n";
+    for (Index pieces : {8, 64, 256, 1024}) {
+        for (double ratio : {1.0, 4.0, 16.0, 40.0, 160.0}) {
+            const auto error = coupledResidual(pieces, 1.0, ratio);
+            if (!error || !error->isValid()) {
+                return false;
+            }
+            std::cout << degree << ',' << pieces << ',' << ratio << ',' << error->damping << ','
+                      << error->symmetry << ',' << error->spatial << ',' << error->temporal << '\n';
+        }
+    }
+    return true;
+}
+
 }  // namespace motion_planner::optimization::comparison
 
 /** @brief 执行无 ROS 的完整离线后端数值回归。
+ * @param argc 包含进程名的参数数目。
+ * @param argv 进程持有的非空参数，仅读取到测试结束。
  * @return 全部断言通过返回零，其余返回非零。
  */
-int main() {
+int main(int argc, char **argv) {
     using namespace motion_planner::optimization;
     using namespace motion_planner::optimization::comparison;
     try {
+        enum Argument { Program, Flag, Count };
+        if (argc == Count && std::string(argv[Flag]) == "--stress") {
+            return stressCoupling() ? 0 : 1;
+        }
+        if (argc != Flag) {
+            return 2;
+        }
         for (Mode mode : {Mode::Dense, Mode::FullHull, Mode::Hierarchical}) {
             differentiate(mode, 1);
             differentiate(mode, 5);
