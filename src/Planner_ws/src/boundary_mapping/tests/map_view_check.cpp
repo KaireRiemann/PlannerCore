@@ -51,6 +51,11 @@ void checkSpace(const MapView &view) {
     require(view.checkSegment(start_m, end_m, fresh) == Verdict::Clear, "line");
     const Query touching{stamp_ns, age_ns, 0.5};
     require(view.checkSegment(start_m, end_m, touching) == Verdict::Indeterminate, "touch");
+    // 比单行证据更宽的扩张请求应被裁剪，不能吞掉未知邻格。
+    const auto box = view.inflateSeed(start_m, end_m, 1.0, fresh);
+    require(box && box->upper_m.y() > start_m.y() && box->upper_m.y() < 1.0 &&
+            view.checkRegion(*box, fresh) == Verdict::Clear, "adaptive corridor");
+    require(!view.inflateSeed(start_m, end_m, 1.0, touching), "unverified seed");
     const Query expired{stamp_ns + age_ns + 1, age_ns, 0};
     require(view.inspect({1, 0, 0}, expired) == Cell::Expired, "static expiry");
     require(view.corridor({start_m, end_m}, 0.1, fresh).has_value(), "corridor");

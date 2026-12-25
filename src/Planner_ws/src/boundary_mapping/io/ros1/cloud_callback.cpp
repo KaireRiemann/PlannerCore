@@ -44,6 +44,7 @@ void publish(ros::Publisher &pub, const std_msgs::Header &header,
 
 class MappingRuntime::Impl {
     Sink sink_;
+    bool has_body_velocity_ = false;
     std::string map_id_;
     ros::NodeHandle nh, priv{"~"};
     static constexpr size_t axis_x = 0, axis_y = 1, axis_z = 2;
@@ -142,6 +143,10 @@ class MappingRuntime::Impl {
         sample.frame_id = frame;
         sample.position_m = {position.x, position.y, position.z};
         sample.orientation = Eigen::Quaterniond(rotation.w, rotation.x, rotation.y, rotation.z).normalized();
+        if (has_body_velocity_) {
+            const auto &body = odom.twist.twist.linear;
+            sample.velocity_m_s = sample.orientation * planning::Position(body.x, body.y, body.z);
+        }
         sample.view = std::make_shared<const planning::MapView>(*map);
         if (!sample.isValid()) {
             throw std::runtime_error("invalid synchronized map sample");
@@ -346,6 +351,7 @@ public:
         }
 
         // 配置发布与地图存储，随后注册单写回调。
+        has_body_velocity_ = priv.param("has_body_velocity", false);
         if (priv.param("publish_forest_tf", false)) {
             forest_tf = std::make_unique<tf2_ros::TransformBroadcaster>();
         }

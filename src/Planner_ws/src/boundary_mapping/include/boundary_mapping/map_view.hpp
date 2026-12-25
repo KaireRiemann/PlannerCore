@@ -136,6 +136,16 @@ public:
     std::optional<std::vector<Box>> corridor(const std::vector<Position> &guide_m,
                                              double padding_m, const Query &query) const;
 
+    /** @brief 验证种子边外包盒并在已知空闲区按六个面分别扩张。
+     * @param start_m 世界系线段起点（米）。
+     * @param end_m 世界系线段终点（米）。
+     * @param expansion_m 每个面的扩张上限（米），不足时保留非对称余量。
+     * @param query 指定机体包络和最晚使用时刻的只读查询。
+     * @return 包含种子边的参考点闭盒，种子本身未证实或上限非法时为空。
+     */
+    std::optional<Box> inflateSeed(const Position &start_m, const Position &end_m,
+                                   double expansion_m, const Query &query) const;
+
 private:
     struct Evidence {
         Cell state = Cell::Unknown;

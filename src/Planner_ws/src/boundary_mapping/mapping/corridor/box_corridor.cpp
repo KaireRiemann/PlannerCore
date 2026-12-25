@@ -1,5 +1,6 @@
 #include <boundary_mapping/map_view.hpp>
 #include <cmath>
+#include <cmath>
 
 namespace mapping::planning {
 
@@ -27,6 +28,42 @@ std::optional<std::vector<Box>> MapView::corridor(const std::vector<Position> &g
         boxes.push_back(box);
     }
     return boxes;
+}
+
+std::optional<Box> MapView::inflateSeed(const Position &start_m, const Position &end_m,
+                                        double expansion_m, const Query &query) const {
+    if (!start_m.allFinite() || !end_m.allFinite() || !std::isfinite(expansion_m) || expansion_m < 0.0) {
+        return std::nullopt;
+    }
+    Box region{start_m.cwiseMin(end_m), start_m.cwiseMax(end_m)};
+    if (checkRegion(region, query) != Verdict::Clear) {
+        return std::nullopt;
+    }
+
+    // 沿每个面单调二分到格宽的 1/32，始终只保留已验证的整盒。
+    constexpr double subdivisions = 32.0;
+    for (Eigen::Index axis = 0; axis < start_m.size(); ++axis) {
+        for (const double sign : {-1.0, 1.0}) {
+            const Box seed = region;
+            double lower_m = 0.0;
+            double upper_m = expansion_m;
+            double step_m = expansion_m;
+            do {
+                Box trial = seed;
+                auto &face = sign > 0 ? trial.upper_m : trial.lower_m;
+                face(axis) += sign * step_m;
+                if (checkRegion(trial, query) == Verdict::Clear) {
+                    region = trial;
+                    lower_m = step_m;
+                } else {
+                    upper_m = step_m;
+                }
+                step_m = lower_m + (upper_m - lower_m) / 2.0;
+            } while (upper_m - lower_m > resolution_m_ / subdivisions &&
+                     step_m > lower_m && step_m < upper_m);
+        }
+    }
+    return region;
 }
 
 } // namespace mapping::planning

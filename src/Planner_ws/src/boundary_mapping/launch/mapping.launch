@@ -10,6 +10,7 @@
   <arg name="map_id" />
   <arg name="cloud" default="/cloud_registered" />
   <arg name="odom" default="/Odometry" />
+  <arg name="has_body_velocity" default="false"/>
   <arg name="publish_forest_tf" default="false" />
   <arg name="lidar_translation" default="[0.02268, -0.02329, 0.06687]" />
   <arg name="resolution" default="0.25" />
@@ -36,6 +37,7 @@
     <param name="ray_updates" type="str" value="$(arg ray_updates)"/>
     <remap from="cloud" to="$(arg cloud)" />
     <remap from="odom" to="$(arg odom)" />
+    <param name="has_body_velocity" value="$(arg has_body_velocity)" type="bool"/>
     <param name="publish_forest_tf" type="bool" value="$(arg publish_forest_tf)" />
     <param name="database" type="str" value="$(arg database)" />
     <param name="map_id" type="str" value="$(arg map_id)" />
