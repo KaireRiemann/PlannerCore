@@ -85,12 +85,12 @@ ros1_noetic，RTX 5070 Ti。主种子 2301 每个场地 4 组动态对照、2 �
 
 ## 在 ros1_noetic 复现
 
-容器内已有工作区构建结果。以下部署和仿真命令分开运行。mobile.launch 默认启用新方案，回到上版加 `accumulate:=false imm:=false reidentify:=false`。random_scene.launch 继续显式指定开关。运行时参数见[配置](src/trajectory_predictor/config/recovery.yaml)。
+容器内已有工作区构建结果。以下部署和仿真命令分开运行。mobile.launch 现默认启用[质量感知预测](QUALITY.md)，复现本页方案加 `quality:=false screen:=false refine:=false`，回到更早的重捕获方案加 `accumulate:=false imm:=false reidentify:=false`。random_scene.launch 继续显式指定开关。运行时参数见[配置](src/trajectory_predictor/config/recovery.yaml)。
 
 ```bash
 cd /root/ws/diff_core
 source devel/setup.bash
-roslaunch trajectory_predictor mobile.launch device:=cuda python:=/root/yopo_train/bin/python
+roslaunch trajectory_predictor mobile.launch quality:=false screen:=false refine:=false device:=cuda python:=/root/yopo_train/bin/python
 roslaunch trajectory_predictor random_scene.launch flight:=true frontend:=cloud learned:=true accumulate:=true imm:=true reidentify:=true environment:=forest seed:=2301 episodes:=12 device:=cuda python:=/root/yopo_train/bin/python report:=/tmp/sparse.json.gz rviz:=true
 ```
 

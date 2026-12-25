@@ -1,5 +1,7 @@
 # Perdictor_ws · 轻量级三维目标轨迹预测
 
+[质量感知物理残差预测和误差半径](QUALITY.md) · [森林对照与校准](src/trajectory_predictor/results/quality/benchmark.png) · [完整回放](src/trajectory_predictor/results/quality/flight.mp4) · [筛选得失慢放](src/trajectory_predictor/results/quality/screening.mp4)
+
 [极稀疏检测、IMM 与长遮挡保号](SPARSE.md) · [双种子对照](src/trajectory_predictor/results/sparse/benchmark.png) · [144 秒完整视频](src/trajectory_predictor/results/sparse/flight.mp4) · [连续遮挡慢放](src/trajectory_predictor/results/sparse/return.mp4)
 
 [上版森林时序检测与遮挡重捕获](RECOVERY.md) · [新旧前端 144 秒回放](src/trajectory_predictor/results/recovery/flight.mp4) · [遮挡恢复慢放](src/trajectory_predictor/results/recovery/return.mp4)
@@ -16,7 +18,7 @@
 
 本目录按工作空间名称组织，沿用 diff_core 根目录的 catkin 构建。预测器独立运行，可以直接接收外部跟踪器的世界系目标，也可以从 [建图模块](../Planner_ws/MAPPING.md) 的观测话题提取候选。它不修改静态概率、SQLite、Frontier 或飞控。
 
-**推荐用具有稳定 ID 的外部目标做轨迹预测。** 建图旁路提供实验性候选提取，尚有漏检、断轨和静态误候选。输出是一条点预测，不能保证覆盖其他运动方向。无轨迹、消息过期、低速目标被过滤和遮挡都不能作为通行许可。
+**推荐用具有稳定 ID 的外部目标做轨迹预测。** 建图旁路提供实验性候选提取，尚有漏检、断轨和静态误候选。移动前端默认给出单条预测和逐步中心误差半径。外部纯中心输入仍提供单条点预测。两者都不能保证覆盖其他运动方向。无轨迹、消息过期、低速目标被过滤和遮挡都不能作为通行许可。
 
 ## 1. Noetic 中运行
 

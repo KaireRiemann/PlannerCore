@@ -1,0 +1,176 @@
+{
+  "gpu": "NVIDIA GeForce RTX 5070 Ti",
+  "torch": "2.11.0",
+  "arena": {
+    "cpu": {
+      "baseline": {
+        "frontend": {
+          "count": 60,
+          "median_ms": 44.347828,
+          "p95_ms": 54.395859550000004,
+          "over_period": 0
+        },
+        "prediction": {
+          "count": 60,
+          "median_ms": 0.5680525000000001,
+          "p95_ms": 0.60610505,
+          "over_period": 0
+        },
+        "total": {
+          "count": 60,
+          "median_ms": 44.921366,
+          "p95_ms": 54.9203696,
+          "over_period": 0
+        }
+      },
+      "full": {
+        "frontend": {
+          "count": 60,
+          "median_ms": 39.027108,
+          "p95_ms": 47.84373195,
+          "over_period": 0
+        },
+        "prediction": {
+          "count": 60,
+          "median_ms": 0.822654,
+          "p95_ms": 0.868853,
+          "over_period": 0
+        },
+        "total": {
+          "count": 60,
+          "median_ms": 39.853836,
+          "p95_ms": 48.68123945,
+          "over_period": 0
+        }
+      }
+    },
+    "cuda": {
+      "baseline": {
+        "frontend": {
+          "count": 60,
+          "median_ms": 18.765687,
+          "p95_ms": 22.22561144999999,
+          "over_period": 1
+        },
+        "prediction": {
+          "count": 60,
+          "median_ms": 0.9509920000000001,
+          "p95_ms": 1.41165905,
+          "over_period": 0
+        },
+        "total": {
+          "count": 60,
+          "median_ms": 19.926583,
+          "p95_ms": 26.74434539999998,
+          "over_period": 1
+        }
+      },
+      "full": {
+        "frontend": {
+          "count": 60,
+          "median_ms": 18.868464,
+          "p95_ms": 21.356342,
+          "over_period": 0
+        },
+        "prediction": {
+          "count": 60,
+          "median_ms": 1.1876015,
+          "p95_ms": 1.4341075499999998,
+          "over_period": 0
+        },
+        "total": {
+          "count": 60,
+          "median_ms": 20.137018,
+          "p95_ms": 22.7874011,
+          "over_period": 0
+        }
+      }
+    }
+  },
+  "forest": {
+    "cpu": {
+      "baseline": {
+        "frontend": {
+          "count": 60,
+          "median_ms": 43.999793499999996,
+          "p95_ms": 57.675654599999994,
+          "over_period": 0
+        },
+        "prediction": {
+          "count": 60,
+          "median_ms": 0.5368120000000001,
+          "p95_ms": 0.61147205,
+          "over_period": 0
+        },
+        "total": {
+          "count": 60,
+          "median_ms": 44.2815945,
+          "p95_ms": 57.6897901,
+          "over_period": 0
+        }
+      },
+      "full": {
+        "frontend": {
+          "count": 60,
+          "median_ms": 41.973833,
+          "p95_ms": 58.325373899999995,
+          "over_period": 0
+        },
+        "prediction": {
+          "count": 60,
+          "median_ms": 0.7198515000000001,
+          "p95_ms": 0.8415975,
+          "over_period": 0
+        },
+        "total": {
+          "count": 60,
+          "median_ms": 42.7596305,
+          "p95_ms": 58.70926479999999,
+          "over_period": 0
+        }
+      }
+    },
+    "cuda": {
+      "baseline": {
+        "frontend": {
+          "count": 60,
+          "median_ms": 17.5093585,
+          "p95_ms": 20.3085092,
+          "over_period": 0
+        },
+        "prediction": {
+          "count": 60,
+          "median_ms": 0.91143,
+          "p95_ms": 1.019297,
+          "over_period": 0
+        },
+        "total": {
+          "count": 60,
+          "median_ms": 18.1210725,
+          "p95_ms": 20.7142649,
+          "over_period": 0
+        }
+      },
+      "full": {
+        "frontend": {
+          "count": 60,
+          "median_ms": 17.804309500000002,
+          "p95_ms": 19.91807965,
+          "over_period": 0
+        },
+        "prediction": {
+          "count": 60,
+          "median_ms": 1.066154,
+          "p95_ms": 1.2976850999999998,
+          "over_period": 0
+        },
+        "total": {
+          "count": 60,
+          "median_ms": 18.7704115,
+          "p95_ms": 20.721106799999998,
+          "over_period": 0
+        }
+      }
+    }
+  }
+}
