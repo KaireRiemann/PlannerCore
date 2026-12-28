@@ -56,6 +56,11 @@ std::optional<double> clearance(const nav::MapView &map, nav::Query query, const
 }
 }
 
+std::optional<double> sweptMargin(const nav::MapView &map, const nav::Query &query,
+                                  const Problem::Curve &curve) {
+    return clearance(map, query, extract(curve));
+}
+
 void writeQuality(std::ostream &stream, const Trial &trial, const Problem &bound,
                   const nav::MapView &map, const nav::Query &query) {
     if (!trial.isValid()) {
@@ -66,7 +71,7 @@ void writeQuality(std::ostream &stream, const Trial &trial, const Problem &bound
     const auto &state = best.physical;
     Problem::Curve curve;
     curve.generate(state.points_m, bound.head, bound.tail, state.durations_s);
-    const auto margin = clearance(map, query, extract(curve));
+    const auto margin = sweptMargin(map, query, curve);
     if (!margin) {
         stream << "map_reject,,,,,,,,,,\n";
         return;

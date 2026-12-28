@@ -13,7 +13,7 @@ set(search_source ../../src/frontend/search/local_route.cpp)
 set_source_files_properties(${search_source} PROPERTIES COMPILE_OPTIONS -ffunction-sections)
 add_library(forest_solver STATIC curvature/woodbury.cpp frontend/guide.cpp curvature/inverse.cpp
     certification/schedule.cpp core/solve.cpp core/prepare.cpp geometry/field.cpp routing/graph.cpp routing/atlas.cpp
-    ${search_source})
+    refinement/mesh.cpp ${search_source})
 target_compile_features(forest_solver PUBLIC cxx_std_17)
 target_include_directories(forest_solver PUBLIC . ../../include ../../src ../../../boundary_mapping/mapping)
 target_include_directories(forest_solver SYSTEM PUBLIC "${DIFF_CORRIDOR_ROOT}/include")
@@ -29,7 +29,7 @@ target_link_libraries(field_numerics PRIVATE forest_solver)
 add_test(NAME field_numerics COMMAND field_numerics)
 
 # 只链接所需搜索入口。在线 local_route.cpp 同时定义的走廊膨胀函数不可带入原生程序。
-add_library(forest_replay STATIC runtime/experiment.cpp runtime/quality.cpp io/replay.cpp)
+add_library(forest_replay STATIC runtime/experiment.cpp runtime/polish.cpp runtime/quality.cpp io/replay.cpp)
 target_link_libraries(forest_replay PUBLIC forest_solver)
 add_executable(forest_native runtime/native.cpp)
 add_executable(forest_compare runtime/control.cpp)
@@ -42,3 +42,7 @@ endforeach()
 add_test(NAME native_link_check COMMAND ${CMAKE_COMMAND}
     -DNM=${CMAKE_NM} -DNATIVE=$<TARGET_FILE:forest_native> -DUPDATES=$<TARGET_FILE:forest_updates>
     -DCONTROL=$<TARGET_FILE:forest_compare> -P ${CMAKE_CURRENT_SOURCE_DIR}/checks/isolation.cmake)
+
+add_executable(field_mesh checks/mesh.cpp)
+target_link_libraries(field_mesh PRIVATE forest_solver)
+add_test(NAME field_mesh COMMAND field_mesh)
