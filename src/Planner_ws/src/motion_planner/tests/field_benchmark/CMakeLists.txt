@@ -46,3 +46,7 @@ add_test(NAME native_link_check COMMAND ${CMAKE_COMMAND}
 add_executable(field_mesh checks/mesh.cpp)
 target_link_libraries(field_mesh PRIVATE forest_solver)
 add_test(NAME field_mesh COMMAND field_mesh)
+
+add_executable(forest_global runtime/global.cpp)
+target_link_libraries(forest_global PRIVATE forest_replay)
+target_link_options(forest_global PRIVATE -Wl,--gc-sections)
