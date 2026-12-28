@@ -134,7 +134,7 @@ struct Flight {
     Forecast forecast(const MapView &map, const Settings &settings, double now_s) const;
 };
 
-enum class Outcome { Ready, SearchFailed, SeedFailed, Infeasible, Unverified, Late, Error };
+enum class Outcome { Ready, KeptActive, SearchFailed, SeedFailed, Infeasible, Unverified, Late, Error };
 
 /** 单个后台作业内累计的各阶段墙钟耗时，含失败和冷启动重试。 */
 struct Stages {
@@ -148,6 +148,9 @@ struct Stages {
     double guide_length_m = 0.0;
     double reused_m = 0.0;
     int backup_pieces = 0;
+    int comparisons = 0;
+    int reroutes = 0;
+    int pruned = 0;
     int evaluations = 0;
     int iterations = 0;
     int solves = 0;
@@ -159,6 +162,7 @@ struct Stages {
         const double sum = reuse_ms + search_ms + corridor_ms + guide_ms + solve_ms + verify_ms + backup_ms;
         return std::isfinite(sum) && reuse_ms >= 0 && search_ms >= 0 && corridor_ms >= 0 &&
                guide_ms >= 0 && solve_ms >= 0 && verify_ms >= 0 &&
+               comparisons >= reroutes && reroutes >= 0 && pruned >= 0 &&
                backup_ms >= 0 && backup_pieces >= 0 && std::isfinite(guide_length_m) &&
                guide_length_m >= reused_m && reused_m >= 0 && evaluations >= 0 && iterations >= 0 && solves >= 0;
     }

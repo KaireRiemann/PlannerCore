@@ -76,6 +76,13 @@ struct Route {
 std::optional<SearchPath> search(const MapView &map, const Query &query, const Position &start_m,
                             const Position &goal_m, const SearchOptions &options, Clock::time_point deadline);
 
+/** @brief 对已认证凸域链剪枝，首尾不变，修改后必须重新分时。
+ * @param[in,out] route 世界系折线与一一绑定的凸域，非法输入保持原样。
+ * @param radius_m 新接点的公共净空半径（米），仅对正值执行。
+ * @param edge_m 允许的最大新边长（米）。
+ */
+void shortcutCorridors(Route &route, double radius_m, double edge_m);
+
 /** @brief 从已检路径提取引导边并构造凸走廊。
  * @param map 本次规划的冻结地图。
  * @param query 包络与时效约束。

@@ -162,7 +162,7 @@ std::shared_ptr<Flight> bake(const Request &request, Route route, const Problem 
     flight->iterations = iterations;
     flight->braking = braking;
     flight->reused_edges = static_cast<int>(prefix.regions.size());
-    flight->reused_boxes = prefix.retained;
+    flight->reused_boxes = static_cast<int>(prefix.retained_indices.size());
 
     // 保存相对秒数，避免从两个大时间戳相减恢复小段时长。
     Problem::Curve curve;
@@ -183,6 +183,56 @@ std::shared_ptr<Flight> bake(const Request &request, Route route, const Problem 
     return flight;
 }
 
+/** @brief 估计从同一切换时刻飞到局部末端再直达任务目标的总路程。
+ * @param flight 已通过连续复核的世界系曲线。
+ * @param job 任务目标和 ROS 切换秒。
+ * @return 单位米，按七次多项式各段采样，仅用于择优，不能作为安全依据。
+ */
+double remainingDistance(const Flight &flight, const Request &job) {
+    Position previous = job.head.col(Location);
+    double distance_m = 0;
+    double begin_s = job.switch_s;
+
+    // 跳过已执行段，按次数的两倍均分各剩余参数区间，避免只看端点漏掉段内绕行。
+    constexpr int intervals = 2 * degree;
+    for (const double offset_s : flight.ends_s) {
+        const double end_s = flight.start_s + offset_s;
+        if (end_s <= begin_s) {
+            continue;
+        }
+        for (int index = 1; index <= intervals; ++index) {
+            const double stamp_s = begin_s + (end_s - begin_s) * index / intervals;
+            const Position point = flight.evaluate(stamp_s).col(Location);
+            distance_m += (point - previous).norm();
+            previous = point;
+        }
+        begin_s = end_s;
+    }
+    return distance_m + (job.goal_m - previous).norm();
+}
+
+/** @brief 同目标旧轨还能覆盖下一次接续时，避免为有限进展接管大幅绕行的新轨。
+ * @param candidate 通过当前地图复核的新轨。
+ * @param job 只读请求，旧轨与新轨共享切换状态。
+ * @param settings 周期（秒）和引导段长度（米）。
+ * @return 仅当保留原轨能显著减少路程且原轨仍全程安全时为真。
+ */
+bool preferActive(const Flight &candidate, const Request &job, const Settings &settings) {
+    const auto &active = job.previous;
+    if (!active || active->generation != job.generation || active->braking || job.reuse_until_s ||
+        active->start_s + active->ends_s.back() <= job.switch_s + settings.replan_s + handoff_guard_s) {
+        return false;
+    }
+
+    // 为绕开遮挡保留两个引导段的绕行余地。若代价明显劣化，还须确认旧轨没有预警。
+    const double allowance_m = 2 * settings.search.edge_m;
+    const double candidate_m = remainingDistance(candidate, job);
+    if (candidate_m <= remainingDistance(*active, job) + allowance_m) {
+        return false;
+    }
+    return active->review(*job.sample->view, settings, job.switch_s) == Verdict::Clear;
+}
+
 /** @brief 在给定前缀上完成一次普通 L-BFGS 求解，保留物理时间与 PVAJ 的关联。
  * @param job 冻结规划请求。
  * @param settings 本次仿真策略。
@@ -190,7 +240,7 @@ std::shared_ptr<Flight> bake(const Request &request, Route route, const Problem 
  * @param[in,out] result 累计各阶段耗时，只有完全通过的候选才会写入。
  * @return 失败时注明所在阶段，成功时为 Ready。
  */
-Outcome generate(const Request &job, const Settings &settings, const Prefix &prefix, Result &result) {
+Outcome generate(const Request &job, const Settings &settings, Prefix prefix, Result &result) {
     auto &stages = result.stages;
     auto route = extend(job, settings, prefix, stages);
     if (!route) {
@@ -210,9 +260,10 @@ Outcome generate(const Request &job, const Settings &settings, const Prefix &pre
     // 仅软问题预留数值余量，硬验证仍采用原始物理限制。
     const auto optimize = Clock::now();
     constexpr double reserve = 0.97;
-    constexpr double margin_m = 0.035;
     auto soft = *problem;
-    soft.policy.soft_margin_m = margin_m;
+    // 引导绕开了未证实格，平滑时也应尽量保留这部分余量，避免贴着体素边缘切弯。
+    constexpr double minimum_soft_margin_m = 0.035;
+    soft.policy.soft_margin_m = std::max(minimum_soft_margin_m, settings.search_margin_m);
     soft.policy.speed_m_s = std::min(reserve * settings.max_speed_m_s, settings.cruise_m_s);
     soft.policy.acceleration_m_s2 *= reserve;
     soft.policy.jerk_m_s3 *= reserve;
@@ -234,6 +285,14 @@ Outcome generate(const Request &job, const Settings &settings, const Prefix &pre
     if (!valid) {
         return Outcome::Unverified;
     }
+    // 先通过连续安全复核，再比较实际曲线，复核开销归入验证阶段。
+    const auto compare = Clock::now();
+    const bool keep = preferActive(*flight, job, settings);
+    stages.verify_ms += elapsedMs(compare);
+    if (keep) {
+        return Outcome::KeptActive;
+    }
+
     // 主轨本身已有完整停车证明；额外预制近端分支，后续地图改变时仍须复核。
     const auto prepare = Clock::now();
     const double separation_s = settings.lead_s + settings.replan_s + handoff_guard_s;

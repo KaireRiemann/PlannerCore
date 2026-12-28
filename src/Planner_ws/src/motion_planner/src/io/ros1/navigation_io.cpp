@@ -37,6 +37,7 @@ const char *name(Phase phase) {
 const char *outcome(Outcome result) {
     switch (result) {
         case Outcome::Ready: return "READY";
+        case Outcome::KeptActive: return "KEPT_ACTIVE";
         case Outcome::SearchFailed: return "NO_ROUTE";
         case Outcome::SeedFailed: return "NO_TIMING";
         case Outcome::Infeasible: return "INFEASIBLE";
@@ -106,6 +107,7 @@ void Interface::acceptGoal(const geometry_msgs::PoseStamped &message, bool plana
     } else if (generation == status.generation) {
         ROS_WARN("[FSM] Ignored duplicate active goal or invalid coordinates");
     } else {
+        trail_.clear();
         ROS_INFO_STREAM("[FSM] goal #" << status.generation << " world=(" << goal.transpose() << ") m");
     }
 }
@@ -192,16 +194,30 @@ void Interface::report(const Sample &sample, double now_s) {
     std::ostringstream line;
     line << std::fixed << std::setprecision(2) << "[FSM] " << name(status.phase)
          << " goal=" << status.generation;
-    if (sample && status.goal_m) {
+    if (sample && sample->velocity_m_s && status.goal_m) {
         line << " distance=" << (*status.goal_m - sample->position_m).norm()
              << "m speed=" << sample->velocity_m_s->norm() << "m/s";
     }
+    // 直接查询当帧目标包络，便于区分已知命中、观测不足和求解失败。
+    const bool seeking = status.phase == Phase::Planning || status.phase == Phase::Recovery;
+    if (seeking && status.goal_m && sample && sample->view) {
+        const Query query{static_cast<std::uint64_t>(std::ceil((now_s + settings_.lead_s) * ns_per_s)),
+                          static_cast<std::uint64_t>(settings_.evidence_s * ns_per_s), settings_.half_extent_m};
+        const auto &goal = *status.goal_m;
+        const auto verdict = sample->view->checkSegment(goal, goal, query);
+        if (verdict == Verdict::Blocked) {
+            line << " goal_area=BLOCKED";
+        } else if (verdict == Verdict::Indeterminate) {
+            line << " goal_area=UNVERIFIED";
+        }
+    }
     if (status.goal_m && status.plan_ms > 0) {
-        line << " last=" << outcome(status.last) << " " << status.plan_ms << "ms"
+        line << " last_solve=" << outcome(status.last) << " " << status.plan_ms << "ms"
              << " joins=" << status.replacements << "/" << status.replans
              << " brakes=" << status.brakes << " revoked=" << status.revoked;
     }
     if (hazard) {
+        line << (status.hazard->verdict == Verdict::Blocked ? " blocked" : " unverified");
         line << " clear_prefix=" << status.hazard->clear_until_s - now_s << "s";
     }
     if (status.backup) {
@@ -267,6 +283,9 @@ void Interface::publishCycle(ros::Time stamp, const Sample &sample, double contr
         message.guide_ms = stages.guide_ms;
         message.solve_ms = stages.solve_ms;
         message.verify_ms = stages.verify_ms;
+        message.comparisons = stages.comparisons;
+        message.reroutes = stages.reroutes;
+        message.pruned = stages.pruned;
         message.backup_ms = stages.backup_ms;
         message.backup_pieces = stages.backup_pieces;
         message.guide_length_m = stages.guide_length_m;

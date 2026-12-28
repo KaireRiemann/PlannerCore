@@ -49,6 +49,71 @@ Sample scene(double stamp_s, bool hit = false, bool measured = true) {
     return std::make_shared<const mapping::planning::MapSample>(std::move(map));
 }
 
+/** @brief 验证视线剪枝不受种子边长截断，且障碍命中不能被直连跨越。 */
+void testSightline() {
+    const auto settings = narrowLimits();
+    const Query query{static_cast<std::uint64_t>(start_s * ns_per_s),
+                      static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
+    const auto sample = scene(start_s);
+    Route route;
+    route.raw_m = {sample->position_m, Position(2.5, 0.65, 0.5), Position(3.5, 0.35, 0.5), target_m};
+    require(buildCorridor(*sample->view, query, settings.search, route, settings.half_extent_m), "sightline");
+    const Position midpoint = (sample->position_m + target_m) / 2;
+    require(route.regions.size() == 2 && route.guide_m.at(1).isApprox(midpoint), "seed limited shortcut");
+
+    // 同一条折线加入单帧障碍，禁止直接穿越。
+    const auto blocked = scene(start_s, true);
+    require(!buildCorridor(*blocked->view, query, settings.search, route, settings.half_extent_m), "cut through hit");
+}
+
+/** @brief 跨凸域只允许具有正净空的直通交叠，必须同时检查切面与包围盒。 */
+void testShortcut() {
+    const auto settings = narrowLimits();
+    constexpr double radius_m = 0.1;
+    Route route;
+    route.raw_m = {Position(1.5, 0.5, 0.5), Position(2.5, 0.5, 0.5),
+                   Position(3.5, 0.5, 0.5), target_m};
+    route.guide_m = route.raw_m;
+    route.regions = {{{Position(1, 0, 0), Position(3.3, 1, 1)}, {}},
+                     {{Position(2.4, 0, 0), Position(3.6, 1, 1)}, {}},
+                     {{Position(2.7, 0, 0), Position(5, 1, 1)}, {}}};
+    auto touching = route;
+    touching.regions.front().cuts.push_back({Position::UnitX(), 2.7});
+    shortcutCorridors(touching, radius_m, settings.search.edge_m);
+    require(touching.guide_m == route.guide_m && touching.regions.size() == route.regions.size(), "touching");
+
+    // 内缩后仍有可用区间时，应保留首尾两域以及公共接点。
+    shortcutCorridors(route, radius_m, settings.search.edge_m);
+    require(route.isValid() && route.regions.size() == 2, "redundant corridor");
+    const Position joint = route.guide_m.at(1);
+    require(route.regions.front().contains(joint) && route.regions.back().contains(joint), "joint outside");
+}
+
+/** @brief 构造旧引导先向后再直达目标的拼接，在同一切换点择优且丢弃不再匹配的时长。 */
+void testRouteChoice() {
+    const auto settings = narrowLimits();
+    Request job;
+    job.sample = scene(start_s);
+    job.goal_m = target_m;
+    job.head.col(Location) = Position(2.5, 0.5, 0.5);
+    job.switch_s = start_s + settings.lead_s;
+    job.generation = 1;
+    job.deadline = Clock::now() + std::chrono::seconds(2);
+
+    // 旧前缀退回一格，接续搜索将再次穿过原点。
+    Prefix prefix;
+    prefix.points_m = {job.head.col(Location), job.sample->position_m};
+    prefix.regions.push_back({{Position(1, 0, 0), Position(3, 1, 1)}, {}});
+    prefix.length_m = 1.0;
+    prefix.durations_s.push_back(1.0);
+    prefix.retained_indices.push_back(0);
+    Stages stages;
+    const auto route = extend(job, settings, prefix, stages);
+    require(route && route->final && stages.comparisons == 1 && stages.reroutes == 1, "kept U-turn");
+    require(prefix.isValid() && prefix.durations_s.empty() && prefix.retained_indices.empty(), "stale timing");
+    require(route->guide_m.at(1).x() > job.head.col(Location).x(), "first edge retreats");
+}
+
 /** @brief 在窄通道中验证轨迹接续、静止末端与新增障碍的扫掠复核。 */
 void testTrajectory() {
     auto settings = narrowLimits();
@@ -77,7 +142,7 @@ void testTrajectory() {
     const Query query{static_cast<std::uint64_t>(join_s * ns_per_s),
                       static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
     const auto reused = continuation(job, settings, query);
-    require(reused.isValid() && reused.retained > 0 && !reused.durations_s.empty(), "no reusable guide");
+    require(reused.isValid() && !reused.retained_indices.empty() && !reused.durations_s.empty(), "no reusable guide");
     const double knot_s = flight.start_s + flight.ends_s.front();
     require(std::abs(reused.durations_s.front() - (knot_s - join_s)) < 1e-9 &&
             (reused.points_m.back() - flight.evaluate(knot_s).col(Location)).norm() < 1e-9, "timing lost");
@@ -286,6 +351,9 @@ void testSupervisor() {
  */
 int main() {
     try {
+        testSightline();
+        testShortcut();
+        testRouteChoice();
         testTrajectory();
         testCruiseStop();
         testSupervisor();

@@ -10,16 +10,16 @@ struct Prefix {
     std::vector<Polytope> regions;
     std::vector<double> durations_s;
     double length_m = 0;
-    int retained = 0;
+    std::vector<std::size_t> retained_indices;
     Position exit_velocity_m_s = Position::Zero();
 
     /** @brief 验证前缀的一一绑定，无可重用边时只含切换点。
      * @return 走廊、结点与段数相容且长度有效时为真。
      */
     bool isValid() const {
-        return exit_velocity_m_s.allFinite() && points_m.size() == regions.size() + 1 && regions.size() == durations_s.size() &&
-               std::isfinite(length_m) && length_m >= 0 && retained >= 0 &&
-               static_cast<std::size_t>(retained) <= regions.size();
+        return exit_velocity_m_s.allFinite() && points_m.size() == regions.size() + 1 &&
+               regions.size() == durations_s.size() && std::isfinite(length_m) && length_m >= 0 &&
+               (retained_indices.empty() || retained_indices.back() < regions.size());
     }
 };
 
@@ -34,12 +34,12 @@ Prefix continuation(const Request &job, const Settings &settings, Query query);
 /** @brief 从已验证前缀末端搜索剩余路程，生成新增走廊。
  * @param job 有效规划请求。
  * @param settings 搜索限制和包络。
- * @param prefix 起于切换点的引导，可仅含起点。
+ * @param[in,out] prefix 剪枝后仅保留未变的前缀，起于切换点的引导，可仅含起点。
  * @param[in,out] stages 累计搜索和走廊耗时，单位毫秒。
  * @return 已绑定的完整引导，未取得可行后缀时为空。
  */
 std::optional<Route> extend(const Request &job, const Settings &settings,
-                            const Prefix &prefix, Stages &stages);
+                            Prefix &prefix, Stages &stages);
 
 /** @brief 统计一段单调计时的毫秒数。
  * @param start 阶段开始的单调时钟。

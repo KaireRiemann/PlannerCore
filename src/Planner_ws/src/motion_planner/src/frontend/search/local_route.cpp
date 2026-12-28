@@ -89,6 +89,9 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
     GridIndex best = root;
     double closest_m = distance_m;
 
+    // 本次冻结证据下，终点包络本身未通过就不可能连通。按局部接力处理，
+    // 仍允许下次新地图或真实机体查询重新判断，不能将这里的结果缓存为永久障碍。
+    const bool partial_only = distance_m > options.horizon_m || !connects(map, query, goal, goal);
 
     // 每次只延伸已知空间，只有真实目标连接成功才允许结束任务。
     while (!pending.empty() && route.expanded < options.nodes) {
@@ -112,10 +115,10 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
 
         // 前方观测边界无法继续延伸时，保留已有足够长度的接力路径。
         if (route.expanded - last_progress > plateau_budget && from.cost_m > options.edge_m &&
-            visits.at(best).cost_m >= options.edge_m && distance_m > options.horizon_m) {
+            visits.at(best).cost_m >= options.edge_m && partial_only) {
             break;
         }
-        if (remaining_m <= options.edge_m && from.cost_m + remaining_m <= options.horizon_m &&
+        if (!partial_only && remaining_m <= options.edge_m && from.cost_m + remaining_m <= options.horizon_m &&
             connects(map, query, from.point_m, goal)) {
             best = current;
             route.final = true;
@@ -123,7 +126,7 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
         }
         if (from.cost_m >= options.horizon_m - spacing) {
             // 离目标较近时继续寻找可绕过障碍的完整路线。
-            if (distance_m > options.horizon_m && closest_m < distance_m - spacing) {
+            if (partial_only && closest_m < distance_m - spacing) {
                 break;
             }
             continue;
@@ -176,7 +179,7 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
 
 }  // namespace
 
-/** @brief 贪心保留最长可扩张种子线，所有交点同时属于相邻凸域。
+/** @brief 按整段机体视线剪枝，再按最大边长分段构造共享交点的凸域。
  * @param map 冻结局部地图。
  * @param query 机体及证据约束。
  * @param options 边长限制和扩张量。
@@ -186,28 +189,40 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
  */
 bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &options, Route &route,
                    double body_m) {
-    if (route.raw_m.size() < 2 || !(body_m >= 0 && body_m <= query.half_extent_m)) {
+    if (!options.isValid() || route.raw_m.size() < 2 || !(body_m >= 0 && body_m <= query.half_extent_m)) {
         return false;
     }
     // 简化时仍留搜索净空，扩张时只扣真实机体。两相邻凸域各自保留种子周围的公共球。
     auto physical = query;
     physical.half_extent_m = body_m;
+    route.guide_m.clear();
+    route.regions.clear();
     route.guide_m.push_back(route.raw_m.front());
     std::size_t first = 0;
     while (first + 1 < route.raw_m.size()) {
-        const auto &start = route.raw_m[first];
+        const Position start = route.raw_m[first];
+
+        // 整个视距内先找可扫掠的最远点，再均分为 CIRI 种子。种子长度不限制视距。
         std::size_t last = route.raw_m.size() - 1;
-        while (last > first + 1 && ((start - route.raw_m[last]).norm() > options.edge_m ||
-               !connects(map, query, start, route.raw_m[last]))) {
+        while (last > first && !connects(map, query, start, route.raw_m[last])) {
             --last;
         }
-        const auto box = map.inflatePolytope(start, route.raw_m[last], options.expansion_m, physical,
-                                              options.ciri_iterations);
-        if (!box) {
+        const Position delta = route.raw_m[last] - start;
+        const int count = static_cast<int>(std::ceil(delta.norm() / options.edge_m));
+        if (count <= 0) {
             return false;
         }
-        route.regions.push_back(*box);
-        route.guide_m.push_back(route.raw_m[last]);
+        for (int index = 1; index <= count; ++index) {
+            const double fraction = static_cast<double>(index) / count;
+            const Position end = index == count ? route.raw_m[last] : Position(start + delta * fraction);
+            const auto region = map.inflatePolytope(route.guide_m.back(), end, options.expansion_m,
+                                                    physical, options.ciri_iterations);
+            if (!region) {
+                return false;
+            }
+            route.regions.push_back(*region);
+            route.guide_m.push_back(end);
+        }
         first = last;
     }
     return route.isValid();

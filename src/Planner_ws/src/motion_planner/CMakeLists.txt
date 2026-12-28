@@ -16,6 +16,7 @@ include(cmake/OfflineBackend.cmake)
 
 add_library(motion_runtime STATIC
   src/frontend/search/local_route.cpp
+  src/frontend/search/shortcut.cpp
   src/planning/plan.cpp
   src/planning/continuation.cpp
   src/execution/flight.cpp

@@ -26,6 +26,7 @@ void Navigation::setGoal(const Position &goal_m) {
     ++status_.generation;
     invalidate();
     status_.goal_m = goal_m;
+    status_.plan_ms = 0.0;
 }
 
 bool Navigation::resetFault(const Sample &sample, double now_s) {

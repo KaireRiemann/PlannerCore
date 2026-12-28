@@ -28,3 +28,7 @@ float64 backup_ms
 int32 backup_pieces
 float64 guide_length_m
 float64 reused_m
+# 同一作业内整路比较次数、换路次数和删去的冗余凸域数（含重试）。
+int32 comparisons
+int32 reroutes
+int32 pruned

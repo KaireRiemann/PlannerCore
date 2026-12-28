@@ -20,6 +20,7 @@ from click_forest import SETTLE_S, TIMEOUT_S, WORLD, clearance, load_scene, xyz
 
 GOALS_M = [(14.0, 0.0, 2.0), (16.0, 0.0, 2.3), (17.0, 0.0, 2.0), (13.0, -5.0, 2.0)]
 LONG_GOALS_M = [(36.0, 0.0, 2.0), (-18.0, -3.0, 2.0), (36.0, -9.0, 2.3)]
+REPEAT_GOALS_M = [(14.0, 0.0, 2.0), (14.0, 0.0, 2.0), (0.0, 0.0, 2.0)]
 POSITION_M = 0.15
 SPEED_M_S = 0.10
 
@@ -90,7 +91,12 @@ def visit(publisher, reports, samples, generation, target_m):
             duration_s = inside_s - message.header.stamp.to_sec()
             if duration_s <= 0 or not motion:
                 raise RuntimeError("missing motion interval")
-            summary = dict(duration_s=duration_s, length_m=length_m, mean_speed_m_s=length_m / duration_s,
+            # 距离增量统计真实倒退，最大值按本段迄今最接近目标的位置计算。
+            distances_m = np.linalg.norm(np.asarray(positions) - target_m, axis=1)
+            retreat_m = float(np.maximum(np.diff(distances_m), 0).sum())
+            max_retreat_m = float(np.max(distances_m - np.minimum.accumulate(distances_m)))
+            summary = dict(retreat_m=retreat_m, max_retreat_m=max_retreat_m,
+                           duration_s=duration_s, length_m=length_m, mean_speed_m_s=length_m / duration_s,
                            median_speed_m_s=float(np.median(motion)), peak_speed_m_s=max(motion),
                            frames=len(motion), above_five=sum(speed >= 5.0 for speed in motion),
                            max_odom_gap_s=float(max(np.diff(stamps))))
@@ -123,15 +129,18 @@ def summarize(events):
             values = [getattr(row, key) for row in rows]
             metrics[key] = dict(count=len(values), mean=float(np.mean(values)),
                                 p50_p95_p99_max=np.percentile(values, [50, 95, 99, 100]).tolist())
-    return dict(metrics=metrics, outcomes=Counter(event.outcome for event in jobs),
+    frontend = {key: sum(getattr(event, key) for event in jobs)
+                for key in ("comparisons", "reroutes", "pruned")}
+    return dict(metrics=metrics, frontend=frontend, outcomes=Counter(event.outcome for event in jobs),
                 replans=Counter(event.outcome for event in jobs if event.replan),
                 prepared=Counter(event.backup_pieces for event in jobs if event.outcome == "READY"))
 
 
-def run(goals=GOALS_M, cycles_path=None):
+def run(goals=GOALS_M, cycles_path=None, planar=False):
     """@brief 在未接收过目标的会话中依次飞往给定目的地。
     @param goals 按顺序下发的世界系米制目标。
     @param cycles_path 可选的逐作业 CSV 文件路径。
+    @param planar 是否用 RViz 点击话题，所有目标的验证高度必须与仿真设置相同。
     @return 各段累计状态及独立森林点云净空下界，失败抛异常。
     """
     scene = load_scene()
@@ -141,7 +150,8 @@ def run(goals=GOALS_M, cycles_path=None):
     samples = Queue()
     rospy.Subscriber("/planner/navigation", NavigationStatus, reports.put)
     rospy.Subscriber("/Odometry", Odometry, samples.put)
-    publisher = rospy.Publisher("/move_base_simple/goal", PoseStamped, queue_size=1)
+    goal_topic = "/planner/click" if planar else "/move_base_simple/goal"
+    publisher = rospy.Publisher(goal_topic, PoseStamped, queue_size=1)
     deadline = time.monotonic() + TIMEOUT_S
     while time.monotonic() < deadline:
         status = reports.get(timeout=TIMEOUT_S)
@@ -193,8 +203,14 @@ def run(goals=GOALS_M, cycles_path=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--long", action="store_true", help="连续三段跨雷达量程的长航程任务")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--repeat-click", action="store_true", help="按默认高度重复点击同一点后返回起点")
+    mode.add_argument("--long", action="store_true", help="连续三段跨雷达量程的长航程任务")
     parser.add_argument("--cycles", help="输出每个诊断周期的 CSV 文件")
     arguments = parser.parse_args(rospy.myargv()[1:])
     rospy.init_node("forest_mission_check")
-    print(json.dumps(run(LONG_GOALS_M if arguments.long else GOALS_M, arguments.cycles), allow_nan=False))
+    goals_m = LONG_GOALS_M if arguments.long else GOALS_M
+    if arguments.repeat_click:
+        goals_m = REPEAT_GOALS_M
+    result = run(goals_m, arguments.cycles, planar=arguments.repeat_click)
+    print(json.dumps(result, allow_nan=False))
