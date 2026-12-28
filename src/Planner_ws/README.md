@@ -23,6 +23,8 @@ source devel/setup.bash
 
 ## 离线轨迹优化
 
+[森林联合优化第三阶段](FIELD_STAGE3.md)拆分原生场与 CIRI 入口，比较多区域曲率、Woodbury、信赖域、增量建场和跨帧复证，讨论多通道规划与探索。
+
 [森林联合优化第二阶段](FIELD_STAGE2.md)比较分层与延迟认证、可迁移证书、NUBS 时空耦合与解析场曲率，并对照 CIRI 导入和原生 DiffCorridorX 生成。
 
 [森林 NUBS 走廊解绑基准](FIELD_BENCHMARK.md)在冻结的 CIRI 走廊上比较分层绑定、积分绑定、全局场解绑与减段，附逐轮结果和独立复现命令。
