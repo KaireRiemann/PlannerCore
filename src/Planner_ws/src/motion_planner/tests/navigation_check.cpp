@@ -1,6 +1,7 @@
 #include "runtime/navigation.hpp"
 #include "planning/continuation.hpp"
 #include "line_scene.hpp"
+#include <algorithm>
 #include <iostream>
 #include <thread>
 
@@ -47,6 +48,40 @@ Sample scene(double stamp_s, bool hit = false, bool measured = true) {
         map.velocity_m_s = Position::Zero();
     }
     return std::make_shared<const mapping::planning::MapSample>(std::move(map));
+}
+
+/** @brief 在只有下侧能绕行的平面上核对终点搜索、局部接力与可见图的独立解析最短路。 */
+void testLocalOptimum() {
+    const auto map = mapping::fixtures::detourScene(static_cast<std::uint64_t>(start_s * ns_per_s));
+    const Query query{map.stampNs(), static_cast<std::uint64_t>(ns_per_s), 0.2};
+    const Position start_m(1, 0, 0);
+    const Position end_m(6, 0, 0);
+    auto options = narrowLimits().search;
+    options.coarse_stride = 1;
+    options.horizon_m = 6.0;
+    options.forward = Position::UnitY();
+
+    // 障碍要求至少下移再上移一格，理论下界为三条水平边和两条对角边。
+    const double optimum_m = 3 + 2 * std::sqrt(2.0);
+    for (const double target_x_m : {6.0, 21.0}) {
+        const auto deadline = Clock::now() + std::chrono::seconds(1);
+        const auto path = search(map, query, start_m, Position(target_x_m, 0, 0), options, deadline);
+        require(path && path->final == (target_x_m == end_m.x()), "terminal flag");
+        require(path->points_m.back() == end_m && path->expanded <= options.nodes, "relay endpoint");
+        double length_m = 0;
+        for (std::size_t index = 1; index < path->points_m.size(); ++index) {
+            length_m += (path->points_m[index] - path->points_m[index - 1]).norm();
+        }
+        require(std::abs(length_m - optimum_m) < 1e-9, "nonminimal grid path");
+    }
+
+    // 两个中间点均可从起点直达，贪心会选第二个，最短折线应选第一个。
+    Route route;
+    const Position joint_m(3.5, -1, 0);
+    route.raw_m = {start_m, joint_m, Position(4, -1.5, 0), end_m};
+    require(buildCorridor(map, query, options, route, query.half_extent_m), "detour corridor");
+    require(std::find(route.guide_m.begin(), route.guide_m.end(), joint_m) != route.guide_m.end(),
+            "greedy visibility shortcut");
 }
 
 /** @brief 验证视线剪枝不受种子边长截断，且障碍命中不能被直连跨越。 */
@@ -414,6 +449,7 @@ void testSupervisor() {
  */
 int main() {
     try {
+        testLocalOptimum();
         testSightline();
         testShortcut();
         testRouteChoice();

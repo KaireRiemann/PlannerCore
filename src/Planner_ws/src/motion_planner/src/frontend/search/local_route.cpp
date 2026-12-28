@@ -187,6 +187,38 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
     return route.raw_m.size() >= 2;
 }
 
+/** @brief 将前沿搜索选定的接力点固定，使用余下预算按一致启发重新求最短栅格路。
+ * @param map 同一只读快照。
+ * @param query 不放宽原搜索证据和机体边界。
+ * @param options 选中路径的栅格步长和整次搜索展开预算。
+ * @param deadline 整次搜索的单调截止时刻。
+ * @param[in,out] route 保留接力点与非终段语义，精修失败不覆盖已找到的路径。
+ */
+void refineRelay(const MapView &map, const Query &query, SearchOptions options,
+                 Clock::time_point deadline, Route &route) {
+    const auto now = Clock::now();
+    if (route.final || route.expanded >= options.nodes || now >= deadline) {
+        return;
+    }
+    const auto &start_m = route.raw_m.front();
+    const auto &relay_m = route.raw_m.back();
+    if (connects(map, query, start_m, relay_m)) {
+        // 直连已达欧氏下界，后续可见图会直接取弦。
+        return;
+    }
+
+    // 额外搜索至多消耗剩余墙钟预算的四分之一。没有取出完整目标时保持原路径。
+    constexpr int budget_divisor = 4;
+    const auto cutoff = now + (deadline - now) / budget_divisor;
+    options.nodes -= route.expanded;
+    Route candidate;
+    const bool found = trace(map, query, start_m, relay_m, options, cutoff, candidate);
+    route.expanded += candidate.expanded;
+    if (found && candidate.final && candidate.raw_m.back() == relay_m) {
+        route.raw_m = std::move(candidate.raw_m);
+    }
+}
+
 /** @brief 在原始折点有向无环图上求最短可见折线，避免贪心跨到不利折点。
  * @param map 搜索时使用的同一只读地图。
  * @param query 统一机体包络与证据时刻。
@@ -318,6 +350,7 @@ std::optional<SearchPath> search(const MapView &map, const Query &query, const P
                 (!found || (repair.raw_m.back() - goal_m).norm() < (route.raw_m.back() - goal_m).norm())) {
                 repair.expanded += route.expanded;
                 route = std::move(repair);
+                coarse.coarse_stride = fine.coarse_stride;
             } else {
                 route.expanded += repair.expanded;
             }
@@ -325,6 +358,7 @@ std::optional<SearchPath> search(const MapView &map, const Query &query, const P
         if (route.raw_m.empty()) {
             return std::nullopt;
         }
+        refineRelay(map, query, coarse, deadline, route);
     }
     return SearchPath{std::move(route.raw_m), route.expanded, route.final};
 }
