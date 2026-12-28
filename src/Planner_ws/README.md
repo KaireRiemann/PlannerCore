@@ -23,6 +23,8 @@ source devel/setup.bash
 
 ## 离线轨迹优化
 
+[森林联合优化第四阶段](FIELD_STAGE4.md)用 65 个长距任务与 125 条局部引导，比较多种子联合建场、通道代表、时空精修和自适应分段，并实测 CIRI 交叠对内点的限制。
+
 [森林联合优化第三阶段](FIELD_STAGE3.md)拆分原生场与 CIRI 入口，比较多区域曲率、Woodbury、信赖域、增量建场和跨帧复证，讨论多通道规划与探索。
 
 [森林联合优化第二阶段](FIELD_STAGE2.md)比较分层与延迟认证、可迁移证书、NUBS 时空耦合与解析场曲率，并对照 CIRI 导入和原生 DiffCorridorX 生成。
