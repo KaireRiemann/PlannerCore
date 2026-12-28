@@ -1,6 +1,7 @@
 # 仅用于静态森林的理想跟踪，时间为秒，距离为米。
 horizon_m: 15.0
 coarse_stride: 2
+ciri_iterations: 2
 reuse_m: 7.5
 # 仅收紧常规行驶速度软限，制动和提交的物理硬限保持不变。
 cruise_m_s: 5.7

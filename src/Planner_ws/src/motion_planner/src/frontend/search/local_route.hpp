@@ -21,6 +21,7 @@ struct SearchOptions {
     double expansion_m = 1.5;
     int nodes = 4000;
     int coarse_stride = 2;
+    int ciri_iterations = 2;
     Position forward = Position::Zero();
 
     /** @brief 校验局部搜索距离、盒扩张量及展开预算。
@@ -29,7 +30,7 @@ struct SearchOptions {
     bool isValid() const {
         return std::isfinite(horizon_m) && edge_m > 0 && edge_m <= horizon_m &&
                std::isfinite(expansion_m) && expansion_m > 0 && nodes > 0 &&
-               coarse_stride >= 1 && forward.allFinite();
+               coarse_stride >= 1 && ciri_iterations >= 1 && forward.allFinite();
     }
 };
 
@@ -80,8 +81,10 @@ std::optional<SearchPath> search(const MapView &map, const Query &query, const P
  * @param query 包络与时效约束。
  * @param options 边长与扩张量。
  * @param[in,out] route 输入非空搜索结果，成功后逐段绑定走廊，失败时丢弃。
+ * @param body_m 物理机体半边长（米），不重复扣除搜索的重叠余量。
  * @return 每段完整验证才为真。
  */
-bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &options, Route &route);
+bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &options, Route &route,
+                   double body_m);
 
 }  // namespace motion_planner::navigation

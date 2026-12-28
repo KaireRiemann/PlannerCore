@@ -171,14 +171,17 @@ public:
      * @param end_m 世界系种子终点（米）。
      * @param padding_m 各方向最大扩张（米），须为正。
      * @param query 机体外包及最晚使用时刻。
+     * @param iterations CIRI 分离轮数，至少一次。
      * @return 每个非自由格均被严格分离才有值，越窗处裁剪，接触则失败。
      */
     std::optional<Polytope> inflatePolytope(const Position &start_m, const Position &end_m,
-                                           double padding_m, const Query &query) const;
+                                           double padding_m, const Query &query,
+                                           int iterations = 2) const;
 
     /** @brief 逐格重验历史凸域，不能仅验证中心线。
      * @param region 世界系参考点凸域（米）。
      * @param query 当前地图版本的包络与时效。
+     * @param iterations CIRI 分离轮数，至少一次。
      * @return 每个非自由格均有分离面才为真，未知、接触和非法输入均拒绝。
      */
     bool certifies(const Polytope &region, const Query &query) const;

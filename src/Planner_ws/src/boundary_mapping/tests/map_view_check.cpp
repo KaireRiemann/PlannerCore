@@ -1,5 +1,6 @@
 #include <boundary_mapping/map_view.hpp>
 #include "map_manager/map_manager.hpp"
+#include "geometry/inscribed_ellipsoid.hpp"
 
 #include <iostream>
 #include <limits>
@@ -97,6 +98,34 @@ void checkCurve(const MapView &view) {
     require(view.checkMotion(curve, fresh, 8) == Verdict::Blocked, "interior hit");
 }
 
+/** @brief 斜穿两排格，外包盒含未知角，验证斜面、严格内接椭球及旧域失效。 */
+void checkOblique() {
+    mapping::Mapper mapper(testConfig(), ":memory:", "oblique");
+    const mapping::Point diagonal_m{6.5, 2.5, 0.5};
+    mapper.integrate(origin_m, {background_m, diagonal_m, background_m, diagonal_m}, stamp_ns);
+    const MapView map(mapper);
+    const Position target{4.5, 1.5, 0.5};
+    require(map.checkRegion({start_m, target}, fresh) != Verdict::Clear, "fixture includes unknown");
+    const auto region = map.inflatePolytope(start_m, target, 1.0, fresh, 2);
+    require(region && map.certifies(*region, fresh) && region->contains(target) &&
+            region->contains(start_m), "oblique seed");
+
+    // 复核完整椭球支撑，不能仅检查中心。切面必须至少包含一个非轴向面。
+    const Position middle = (start_m + target) / 2;
+    const auto shape = ciri::maximizeVolume(*region, middle);
+    require(shape && shape->isValid(), "invalid ellipsoid");
+    bool diagonal = false;
+    for (const auto &plane : region->cuts) {
+        const double radius_m = (shape->shape_m.transpose() * plane.normal).norm();
+        require(plane.normal.dot(shape->center_m) + radius_m < plane.limit_m, "ellipsoid escaped");
+        diagonal = diagonal || plane.normal.cwiseAbs().maxCoeff() < 1;
+    }
+    require(diagonal, "no separating slant");
+    mapper.integrate(origin_m, {{3.5, 1.5, 0.5}}, stamp_ns + 1);
+    const MapView changed(mapper, &map);
+    require(!changed.certifies(*region, {stamp_ns + 1, age_ns, 0.1}), "stale corridor");
+}
+
 /** @brief 验证滑窗复用、先验恢复和快照独立性。 */
 void checkHistory() {
     mapping::Mapper mapper(testConfig(), ":memory:", "history");
@@ -169,6 +198,7 @@ void checkHits() {
  */
 int main() {
     try {
+        checkOblique();
         checkHistory();
         checkHits();
         checkStaticEvidence();

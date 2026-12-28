@@ -14,6 +14,7 @@ add_library(boundary_core SHARED
   mapping/map_manager/frontier_session.cpp
   mapping/map_manager/map_view.cpp
   mapping/geometry/polytope.cpp
+  mapping/geometry/inscribed_ellipsoid.cpp
   mapping/geometry/collision.cpp
   mapping/corridor/box_corridor.cpp
   mapping/observation_manager/angular/coverage.cpp

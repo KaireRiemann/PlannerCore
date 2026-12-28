@@ -10,6 +10,7 @@ Settings readSettings(const ros::NodeHandle &node) {
         }
     };
     read("horizon_m", settings.search.horizon_m);
+    read("ciri_iterations", settings.search.ciri_iterations);
     read("coarse_stride", settings.search.coarse_stride);
     read("max_speed_m_s", settings.max_speed_m_s);
     read("max_acceleration_m_s2", settings.max_acceleration_m_s2);

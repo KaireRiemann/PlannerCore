@@ -28,9 +28,7 @@ std::optional<Route> tail(const Request &job, const SearchOptions &options, cons
     result.raw_m = std::move(path->points_m);
     result.expanded = path->expanded;
     result.final = path->final;
-    auto physical = query;
-    physical.half_extent_m = body_m;
-    const bool valid = buildCorridor(map, physical, options, result);
+    const bool valid = buildCorridor(map, query, options, result, body_m);
     stages.corridor_ms += elapsedMs(build);
     if (!valid) {
         return std::nullopt;
@@ -95,7 +93,8 @@ Prefix continuation(const Request &job, const Settings &settings, Query query) {
             prefix.regions.push_back(box);
             ++prefix.retained;
         } else {
-            const auto repaired = map.inflatePolytope(from, point, settings.search.expansion_m, query);
+            const auto repaired = map.inflatePolytope(from, point, settings.search.expansion_m, query,
+                                                       settings.search.ciri_iterations);
             if (!repaired) {
                 break;
             }

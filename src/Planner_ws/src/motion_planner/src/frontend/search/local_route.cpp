@@ -181,12 +181,17 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
  * @param query 机体及证据约束。
  * @param options 边长限制和扩张量。
  * @param[in,out] route 将已证实路径简化并绑定走廊。
+ * @param body_m 物理机体半边长（米），不重复扣除搜索的重叠余量。
  * @return 每条引导边均得到完整凸域时为真。
  */
-bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &options, Route &route) {
-    if (route.raw_m.size() < 2) {
+bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &options, Route &route,
+                   double body_m) {
+    if (route.raw_m.size() < 2 || !(body_m >= 0 && body_m <= query.half_extent_m)) {
         return false;
     }
+    // 简化时仍留搜索净空，扩张时只扣真实机体。两相邻凸域各自保留种子周围的公共球。
+    auto physical = query;
+    physical.half_extent_m = body_m;
     route.guide_m.push_back(route.raw_m.front());
     std::size_t first = 0;
     while (first + 1 < route.raw_m.size()) {
@@ -196,7 +201,8 @@ bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &
                !connects(map, query, start, route.raw_m[last]))) {
             --last;
         }
-        const auto box = map.inflatePolytope(start, route.raw_m[last], options.expansion_m, query);
+        const auto box = map.inflatePolytope(start, route.raw_m[last], options.expansion_m, physical,
+                                              options.ciri_iterations);
         if (!box) {
             return false;
         }

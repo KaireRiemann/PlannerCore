@@ -1,6 +1,7 @@
 #include <boundary_mapping/map_view.hpp>
 #include <Eigen/Geometry>
 #include <algorithm>
+#include "geometry/inscribed_ellipsoid.hpp"
 
 namespace mapping::planning {
 namespace {
@@ -58,6 +59,98 @@ bool excluded(const Polytope &region, const Position &center_m, double radius_m)
     return false;
 }
 
+/** @brief 在椭球度量下求膨胀格最近点的分离方向，用坐标下降约束在三轴闭区间。
+ * @param metric 世界坐标下的逆形状平方矩阵。
+ * @param delta_m 障碍格心相对椭球中心的位移，米。
+ * @param radius_m 障碍立方体半边长，米。
+ * @return 指向障碍的法向，退化时由种子分离轴补足。
+ */
+Position tangent(const Eigen::Matrix3d &metric, const Position &delta_m, double radius_m) {
+    Position point = delta_m;
+    constexpr int projection_sweeps = 5;
+    for (int pass = 0; pass < projection_sweeps; ++pass) {
+        for (int axis = 0; axis < point.size(); ++axis) {
+            const double target = point(axis) - metric.row(axis).dot(point) / metric(axis, axis);
+            point(axis) = std::clamp(target, delta_m(axis) - radius_m, delta_m(axis) + radius_m);
+        }
+    }
+    return (metric * point).normalized();
+}
+
+/** @brief CIRI 在椭球坐标中按距离处理风险格，分离面同时保护种子两端。
+ * @param[in,out] region 以上一轮凸域为初始可行解，成功才替换全部切面。
+ * @param risks 膨胀前风险格心，世界系米。
+ * @param radius_m 格子与机体合成半边长（米）。
+ * @param start_m 线段种子起点（米）。
+ * @param end_m 线段种子终点（米）。
+ * @return 椭球退化或无法严格分离时为假。
+ */
+bool refine(Polytope &region, const std::vector<Position> &risks, double radius_m,
+            const Position &start_m, const Position &end_m) {
+    const auto ellipsoid = ciri::maximizeVolume(region, (start_m + end_m) / 2);
+    if (!ellipsoid || !ellipsoid->isValid()) {
+        return false;
+    }
+    const auto &center = ellipsoid->center_m;
+    const Eigen::Matrix3d inverse = ellipsoid->shape_m.inverse();
+    const Eigen::Matrix3d metric = inverse.transpose() * inverse;
+    if (!metric.allFinite()) {
+        return false;
+    }
+
+    // 保留初始走廊在整条种子周围的内切半径，避免迭代侵蚀相邻段的公共球。
+    double overlap_m = std::numeric_limits<double>::infinity();
+    for (const auto &plane : region.cuts) {
+        const double projection = std::max(plane.normal.dot(start_m), plane.normal.dot(end_m));
+        overlap_m = std::min(overlap_m, plane.limit_m - projection);
+    }
+
+    // 由近到远剪裁；已经完全位于外侧的格不再生成冗余面。
+    struct RankedCell {
+        Position point_m;
+        double distance_squared;
+    };
+    std::vector<RankedCell> ordered;
+    ordered.reserve(risks.size());
+    for (const auto &point : risks) {
+        ordered.push_back({point, (inverse * (point - center)).squaredNorm()});
+    }
+    std::sort(ordered.begin(), ordered.end(), [](const RankedCell &left, const RankedCell &right) {
+        return left.distance_squared < right.distance_squared;
+    });
+    Polytope next{region.bounds, {}};
+    for (const auto &cell : ordered) {
+        const auto &point = cell.point_m;
+        if (excluded(next, point, radius_m)) {
+            continue;
+        }
+
+        // 若切面切到种子或上轮椭球，取上轮覆盖该格的支撑方向，向障碍平移至相切。
+        Position normal = tangent(metric, point - center, radius_m);
+        const auto support = [&](const Position &axis) {
+            return point.dot(axis) - radius_m * axis.lpNorm<1>();
+        };
+        const double seed = std::max(normal.dot(start_m), normal.dot(end_m));
+        const double ball = normal.dot(center) + (ellipsoid->shape_m.transpose() * normal).norm();
+        if (!normal.allFinite() || support(normal) <= std::max(seed + overlap_m, ball) + clearance_m) {
+            const auto previous = std::find_if(region.cuts.begin(), region.cuts.end(), [&](const Facet &cut) {
+                return support(cut.normal) > cut.limit_m;
+            });
+            if (previous == region.cuts.end()) {
+                return false;
+            }
+            next.cuts.push_back(*previous);
+            continue;
+        }
+        next.cuts.push_back({normal, support(normal) - clearance_m});
+    }
+    if (!next.contains(start_m) || !next.contains(end_m)) {
+        return false;
+    }
+    region = std::move(next);
+    return true;
+}
+
 }  // namespace
 
 bool Polytope::contains(const Position &point_m) const {
@@ -71,9 +164,9 @@ bool Polytope::contains(const Position &point_m) const {
 }
 
 std::optional<Polytope> MapView::inflatePolytope(const Position &start_m, const Position &end_m,
-                                               double padding_m, const Query &query) const {
+                                               double padding_m, const Query &query, int iterations) const {
     if (!start_m.allFinite() || !end_m.allFinite() || !std::isfinite(padding_m) ||
-        padding_m <= 0 || !query.isValid()) {
+        padding_m <= 0 || iterations < 1 || !query.isValid()) {
         return std::nullopt;
     }
 
@@ -98,7 +191,9 @@ std::optional<Polytope> MapView::inflatePolytope(const Position &start_m, const 
     if (!result.contains(start_m) || !result.contains(end_m)) {
         return std::nullopt;
     }
+    std::vector<Position> risks;
     const auto separate = [&](const Position &center_m, double radius_m) {
+        risks.push_back(center_m);
         if (excluded(result, center_m, radius_m)) {
             return true;
         }
@@ -128,6 +223,15 @@ std::optional<Polytope> MapView::inflatePolytope(const Position &start_m, const 
         return true;
     };
     if (!visitRisks(*this, result.bounds, query, separate)) {
+        return std::nullopt;
+    }
+    // 初始分离给出严格可行的种子凸域，后续按内接椭球交替优化。最终独立整域复核。
+    for (int pass = 1; pass < iterations && !risks.empty(); ++pass) {
+        if (!refine(result, risks, resolution_m_ / 2 + query.half_extent_m, start_m, end_m)) {
+            break;
+        }
+    }
+    if (!certifies(result, query)) {
         return std::nullopt;
     }
     return result;
