@@ -23,6 +23,8 @@ source devel/setup.bash
 
 ## 离线轨迹优化
 
+[森林 NUBS 走廊解绑基准](FIELD_BENCHMARK.md)在冻结的 CIRI 走廊上比较分层绑定、积分绑定、全局场解绑与减段，附逐轮结果和独立复现命令。
+
 [离线后端、回放命令及原版对照](BACKEND.md)覆盖五次与七次 NUBS 的内点、时长联合优化，提供稠密积分、全量 Bézier 和分层凸包模式。独立入口为 `planner_replay_5` 和 `planner_replay_7`。物理约束复核、地图复核与求解器退出状态分别报告。[当前时间初始化与尺度对照](GUIDE_TIMING.md)说明如何选择带时引导、几何折线及热启动。[第一阶段收敛测试](CONVERGENCE.md)比较旧版、原生 FastLbfgs 和新版首次满足同等质量所需的工作量。
 
 [空间能量 Hessian 与 L-BFGS 实测](CURVATURE.md)给出跳跃法、Gram 法、数值回退和同质量对照。离线回放保留标量默认值，追加 `guide jump` 或 `guide gram` 可启用空间预条件。
