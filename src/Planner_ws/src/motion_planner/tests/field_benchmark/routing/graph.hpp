@@ -52,6 +52,23 @@ public:
         return points_m_.size();
     }
 
+    /** @brief 以有向边为搜索状态，让拐角的速度变化参与选路。
+     * @param mission 当前图内的固定起终点。
+     * @param speed_m_s 名义前进速度上限（米每秒）。
+     * @param acceleration_m_s2 参考加速度上限。
+     * @param jerk_m_s3 参考加加速度上限。
+     * @return 世界系格点路径（米），不可达或非法输入抛异常。代理代价不作动力学证明。
+     */
+    nav::Path turningPath(Mission mission, double speed_m_s, double acceleration_m_s2,
+                          double jerk_m_s3) const;
+
+    /** @brief 按精确世界系端点查找对应任务，不向可达点吸附。
+     * @param start_m 原起点（米）。
+     * @param goal_m 原终点（米）。
+     * @return 两点均存在时的任务，任一端点缺失则为空。
+     */
+    std::optional<Mission> locate(const nav::Position &start_m, const nav::Position &goal_m) const;
+
     /** @brief 固定方向配对，从连通分量选取跨局部时域的任务，不看走廊或优化结果。
      * @return 不重复的无向任务，每对端点相距严格大于局部距离上限。
      */
