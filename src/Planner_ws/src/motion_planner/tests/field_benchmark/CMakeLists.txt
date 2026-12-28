@@ -27,3 +27,6 @@ add_test(NAME field_numerics COMMAND field_numerics)
 add_executable(forest_native runtime/native.cpp runtime/quality.cpp io/replay.cpp
     ../../src/frontend/search/local_route.cpp)
 target_link_libraries(forest_native PRIVATE forest_solver)
+add_executable(forest_updates runtime/updates.cpp streaming/session.cpp io/replay.cpp
+    ../../src/frontend/search/local_route.cpp)
+target_link_libraries(forest_updates PRIVATE forest_solver)

@@ -4,7 +4,7 @@
 #include <memory>
 
 namespace forest {
-void replay(const std::string &file, const Visit &visit) {
+void replay(const std::string &file, const Visit &visit, bool every_frame) {
     // 与森林录包回放共用分辨率、量程和静态窗口证据继承规则。
     mapping::Config config;
     config.blind = 0.2;
@@ -41,7 +41,7 @@ void replay(const std::string &file, const Visit &visit) {
         // 每帧刷新 MapView，不能只在评测帧构造，否则会丢失中间观测证据。
         mapper.integrate({origin.x(), origin.y(), origin.z()}, cloud, stamp_ns);
         view = std::make_unique<nav::MapView>(mapper, view.get());
-        if (frame == stationary || frame == outbound || frame == frame_count) {
+        if (every_frame || frame == stationary || frame == outbound || frame == frame_count) {
             visit(frame, *view, origin);
         }
     }
