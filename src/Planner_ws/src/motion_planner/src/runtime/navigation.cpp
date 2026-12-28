@@ -200,7 +200,8 @@ Plan Navigation::reserve(double now_s) const {
             break;
         }
     }
-    return {};
+    // 仅当前分离点仍可用。直停或沿旧轨停车不可行时尝试从障碍侧面停下。
+    return offsetBrake(stop, settings_);
 }
 
 void Navigation::protect(double now_s) {

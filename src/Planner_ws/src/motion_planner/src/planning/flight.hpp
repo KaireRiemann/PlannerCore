@@ -197,4 +197,11 @@ Result plan(const Request &job, const Settings &settings);
  */
 Plan brake(const Request &job, const Settings &settings);
 
+/** @brief 在常规停车分支全部失效后，从当前参考状态尝试有限个偏移停车点。
+ * @param job 同一控制周期的世界系 PVAJ、ROS 切换时间和只读快照。
+ * @param settings 机体、证据和运动硬限制，仅静态仿真。
+ * @return 通过全程复核的停车轨共享所有权，起点缺证或所有候选失败时为空。
+ */
+Plan offsetBrake(const Request &job, const Settings &settings);
+
 }  // namespace motion_planner::navigation

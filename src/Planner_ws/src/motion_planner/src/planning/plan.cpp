@@ -393,6 +393,27 @@ Plan stoppingLeg(const Request &job, const Settings &settings, const Position &s
     }
     return flight;
 }
+
+/** @brief 在名义停车点周围探索两级轴向偏移，仅用于常规分支不可行的当前分离时刻。
+ * @param job 当前 PVAJ 和冻结地图。
+ * @param settings 静态仿真限值。
+ * @param center 世界系匀减速停车点（米）。
+ * @param span_s 正的停车时长（秒）。
+ * @return 首个连续可行的单段停车轨，所有端点失败则为空。
+ */
+Plan probeOffsets(const Request &job, const Settings &settings, const Position &center, double span_s) {
+    // 探索范围同时限制在一格和一个机体直径内。仅移动终点，保持首端全部导数。
+    const double step_m = std::min(job.sample->view->resolutionM(), settings.half_extent_m * 2);
+    for (int axis = 0; axis < Position::RowsAtCompileTime; ++axis) {
+        for (const double scale : {0.5, -0.5, 1.0, -1.0}) {
+            const Position stop = center + (step_m * scale) * Position::Unit(axis);
+            if (auto flight = stoppingLeg(job, settings, stop, std::nullopt, span_s)) {
+                return flight;
+            }
+        }
+    }
+    return {};
+}
 }  // namespace
 
 Plan brake(const Request &job, const Settings &settings) {
@@ -436,6 +457,38 @@ Plan brake(const Request &job, const Settings &settings) {
             return flight;
         }
         if (auto flight = stoppingLeg(job, settings, stop, std::nullopt, span_s)) {
+            return flight;
+        }
+    }
+    return {};
+}
+
+Plan offsetBrake(const Request &job, const Settings &settings) {
+    if (!job.isValid() || !settings.isValid()) {
+        return {};
+    }
+    const auto &map = *job.sample->view;
+    const Query query{static_cast<std::uint64_t>(std::ceil(job.switch_s * ns_per_s)),
+                      static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
+    const Position start = job.head.col(Location);
+    if (map.checkSegment(start, start, query) != Verdict::Clear) {
+        return {};
+    }
+
+    // 以速度变化和加速度建立时间估算停车时域。仅在最后一个分离时刻执行，限制枚举量。
+    const double deceleration_s = job.head.col(Speed).norm() / settings.max_acceleration_m_s2;
+    const double ramp_s = settings.max_acceleration_m_s2 / settings.max_jerk_m_s3;
+    const double first_s = std::max(settings.lead_s, deceleration_s);
+    const double last_s = std::min(settings.evidence_s, 2 * (first_s + ramp_s));
+    if (last_s <= first_s) {
+        return {};
+    }
+    constexpr int intervals = 12;
+    for (int index = 1; index <= intervals; ++index) {
+        const double span_s = first_s + (last_s - first_s) * index / intervals;
+        const Position center = start + job.head.col(Speed) * (span_s / 2);
+
+        if (auto flight = probeOffsets(job, settings, center, span_s)) {
             return flight;
         }
     }

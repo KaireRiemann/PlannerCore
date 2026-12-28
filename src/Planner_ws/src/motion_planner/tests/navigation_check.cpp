@@ -193,6 +193,26 @@ void testCruiseStop() {
     require((backup->evaluate(start_s) - stop.head).norm() < 1e-7, "braking discontinuity");
 }
 
+/** @brief 窄通道中带横向初速时，直线减速越界，偏移终点应能在证实区内停稳。 */
+void testOffsetStop() {
+    const Settings settings;
+    Request stop;
+    stop.sample = scene(start_s);
+    stop.generation = 1;
+    stop.switch_s = start_s;
+    stop.head.col(Location) = Position(1.5, 0.73, 0.5);
+    stop.head.col(Speed) = Position(4.0, 0.25, 0.0);
+    require(!brake(stop, settings), "expected straight stop outside corridor");
+
+    // 只有连续扫掠和端点导数同时符合要求才允许接管。
+    const auto branch = offsetBrake(stop, settings);
+    require(branch && branch->braking && branch->review(*stop.sample->view, settings, start_s) == Verdict::Clear,
+            "no verified offset stop");
+    const State terminal = branch->evaluate(start_s + branch->ends_s.back());
+    require((branch->evaluate(start_s) - stop.head).norm() < 1e-7 &&
+            terminal.rightCols(State::ColsAtCompileTime - Speed).norm() < 1e-7, "offset stop boundary");
+}
+
 /** @brief 冻结仿真时刻等待异步求解返回，不让主机调度决定仿真截止时间。
  * @param[in,out] controller 单线程控制实例。
  * @param sample 同一地图与里程计。
@@ -356,6 +376,7 @@ int main() {
         testRouteChoice();
         testTrajectory();
         testCruiseStop();
+        testOffsetStop();
         testSupervisor();
         testDelayedStop();
         testPendingHandoff();
