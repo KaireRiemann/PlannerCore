@@ -107,6 +107,27 @@ void testTrajectory() {
     require(safe && safe->braking && (safe->evaluate(join_s) - job.head).norm() < tolerance, "brake join");
 }
 
+/** @brief 按真实高速入口检查两段停车分支，验证其能在不足半秒的等速视距内停稳。 */
+void testCruiseStop() {
+    const Settings settings;
+    Request stop;
+    stop.sample = scene(start_s);
+    stop.generation = 1;
+    stop.switch_s = start_s;
+    stop.head.col(Location) = stop.sample->position_m;
+    stop.head.col(Speed) = settings.cruise_m_s * Position::UnitX();
+    const auto backup = brake(stop, settings);
+    require(backup && backup->ends_s.size() == 2, "expected two-piece stopping branch");
+
+    // 复现长距离回程的短预警窗口，距离按恒速运动估计，只用于该直线回归。
+    constexpr double warning_s = 0.47;
+    const auto terminal = backup->evaluate(start_s + backup->ends_s.back());
+    const double distance_m = (terminal.col(Location) - stop.head.col(Location)).norm();
+    require(distance_m < settings.cruise_m_s * warning_s, "long braking distance");
+    require(terminal.rightCols(State::ColsAtCompileTime - Speed).norm() < 1e-7, "nonzero stop");
+    require((backup->evaluate(start_s) - stop.head).norm() < 1e-7, "braking discontinuity");
+}
+
 /** @brief 冻结仿真时刻等待异步求解返回，不让主机调度决定仿真截止时间。
  * @param[in,out] controller 单线程控制实例。
  * @param sample 同一地图与里程计。
@@ -255,6 +276,7 @@ void testSupervisor() {
 int main() {
     try {
         testTrajectory();
+        testCruiseStop();
         testSupervisor();
         testDelayedStop();
         testPendingHandoff();

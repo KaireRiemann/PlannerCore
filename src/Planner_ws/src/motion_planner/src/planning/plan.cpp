@@ -17,6 +17,11 @@ optimization::Policy dynamics(const Settings &settings) {
     policy.jerk_m_s3 = settings.max_jerk_m_s3;
     policy.weights.energy = settings.snap_weight;
     policy.weights.time = 10.0;
+    // 以一段巡航时间的代价为基准，抑制反复热启动后内点挤在一起或大幅偏离引导。
+    const double segment_cost = policy.weights.time * settings.search.edge_m / settings.cruise_m_s;
+    policy.weights.attraction = segment_cost / (settings.search.edge_m * settings.search.edge_m);
+    constexpr double ratio_weight_fraction = 0.05;
+    policy.weights.time_ratio = segment_cost * ratio_weight_fraction;
 
     // 导数残差为平方范数之差，按各阶物理上限平方归一罚重。
     constexpr double motion_weight = 1500.0;
@@ -340,13 +345,16 @@ Plan brake(const Request &job, const Settings &settings) {
     const double speed_m_s = job.head.col(Speed).norm();
     const double acceleration = settings.max_acceleration_m_s2;
     const double jerk = settings.max_jerk_m_s3;
-    const double step_s = settings.lead_s;
-    const double first_s = std::max(step_s, speed_m_s / acceleration);
+    // 按控制时钟细分停车时间，避免粗枚举跳过窄通道内的可行停车点。
+    constexpr double samples_per_span = 24.0;
+    const double step_s = std::max(control_period_s, settings.max_speed_m_s / acceleration / samples_per_span);
+    const double first_s = std::max(settings.lead_s, speed_m_s / acceleration);
     const double last_s = 2 * (settings.max_speed_m_s / acceleration + acceleration / jerk) + step_s;
     const double horizon_s = std::min(last_s, settings.evidence_s);
     for (double span_s = first_s; span_s <= horizon_s; span_s += step_s) {
-        // 半程速度采用五次平滑停车曲线。其半时刻和末时刻积分分别为 27/64 和 1/2。
-        constexpr double middle_ratio = 27.0 / 64;
+        // 对称两段七次曲线在半时刻取 13/32 vT，较五次速度积分的 27/64 vT
+        // 降低中点加速度峰值，代价是增大两侧 jerk。仅作候选，所有导数独立硬检。
+        constexpr double middle_ratio = 13.0 / 32;
         const double projected_s = job.switch_s + span_s / 2;
         if (job.previous && job.reuse_until_s && projected_s <= *job.reuse_until_s) {
             const Position via = job.previous->evaluate(job.switch_s + span_s * middle_ratio).col(Location);
@@ -359,6 +367,15 @@ Plan brake(const Request &job, const Settings &settings) {
         // 直线候选保留首端加速度和 jerk 的 Hermite 积分修正。所有分支均按真实曲线复核。
         const Position stop = job.head.col(Location) + span_s * (job.head.col(Speed) / 2.0 +
             span_s * (job.head.col(Acceleration) / 10.0 + span_s * job.head.col(Jerk) / 120.0));
+        // 初始 a、j 非零时，半程使用 Hermite 积分的对应修正系数。
+        constexpr double acceleration_factor = 47.0 / 640;
+        constexpr double jerk_factor = 7.0 / 1280;
+        const Position via = job.head.col(Location) + span_s * (middle_ratio * job.head.col(Speed) +
+            span_s * (acceleration_factor * job.head.col(Acceleration) +
+                      span_s * jerk_factor * job.head.col(Jerk)));
+        if (auto flight = stoppingLeg(job, settings, stop, via, span_s)) {
+            return flight;
+        }
         if (auto flight = stoppingLeg(job, settings, stop, std::nullopt, span_s)) {
             return flight;
         }

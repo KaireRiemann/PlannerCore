@@ -51,6 +51,7 @@ Prefix continuation(const Request &job, const Settings &settings, Query query) {
     // 以空间边长和剩余复用长度裁剪。短残段并入下一段，旧停车点不作中继。
     const double min_span_s = std::max(handoff_guard_s, map.resolutionM() / settings.cruise_m_s);
     const double min_edge_m = map.resolutionM() / 2;
+    const double skip_m = std::min(map.resolutionM(), settings.cruise_m_s * settings.replan_s);
     double terminal_s = old.start_s + old.ends_s.back();
     if (job.reuse_until_s) {
         terminal_s = std::min(terminal_s, *job.reuse_until_s - handoff_guard_s);
@@ -82,7 +83,13 @@ Prefix continuation(const Request &job, const Settings &settings, Query query) {
         }
         const Position point = old.evaluate(stamp_s).col(Location);
         const double edge_m = (point - from).norm();
-        if (edge_m < min_edge_m || stamp_s - previous_s < min_span_s) {
+        if (edge_m < skip_m || stamp_s - previous_s < min_span_s) {
+            continue;
+        }
+
+        // 不将正在远离任务目标的整段折返反复传给后续搜索，仍严格保持切换点 PVAJ。
+        const double retreat_m = (point - job.goal_m).norm() - (from - job.goal_m).norm();
+        if (retreat_m > map.resolutionM()) {
             break;
         }
 
@@ -126,7 +133,14 @@ std::optional<Route> extend(const Request &job, const Settings &settings,
         options.forward = incoming.normalized();
     }
     const auto &start_m = prefix.points_m.back();
-    Query query{static_cast<std::uint64_t>(std::ceil(job.switch_s * ns_per_s)),
+
+    // 回程时旧自由格在切换点仍可能有效，却会在远端使用前过期。
+    // 搜索预留巡航与加减速时间，最终仍按各段实际结束时间检查。
+    const double ramp_s = settings.cruise_m_s / settings.max_acceleration_m_s2;
+    const double travel_s = settings.search.horizon_m / settings.cruise_m_s + ramp_s;
+    const double evidence_budget_s = settings.evidence_s - settings.timeout_s - settings.lead_s;
+    const double until_s = job.switch_s + std::min(evidence_budget_s, travel_s);
+    Query query{static_cast<std::uint64_t>(std::ceil(until_s * ns_per_s)),
                 static_cast<std::uint64_t>(settings.evidence_s * ns_per_s),
                 settings.half_extent_m + settings.search_margin_m};
     auto route = tail(job, options, start_m, query, settings.half_extent_m, stages);
