@@ -13,8 +13,8 @@ source devel/setup.bash
 roslaunch motion_planner click_demo.launch
 ```
 
-1. 起点为 (0, 0, 2) m，进入 `WAIT_GOAL` 后选择 **2D Nav Goal**，在 world 的 (14, 0) m 附近按下、拖动并松开一次。点击话题为 `/planner/click`，高度由 `height_m:=2.0` 指定。姿态不参与规划。三维目标可向 `/move_base_simple/goal` 发送 world 系 PoseStamped，保留 z。
-2. 红球是全程目标，橙球是当前局部停车点。灰线和青线分别表示搜索路径、简化引导线，蓝色透明盒为走廊，绿色是执行段，紫色是待切换段，金色是预留停车分支，橘红色是正在执行的制动段。白线与蓝色机体来自里程计。占据点随扫描更新。
+1. 起点为 (0, 0, 2) m，进入 `WAIT_GOAL` 后选择 **2D Nav Goal**，在 world 的 (36, 0) m 附近按下、拖动并松开一次。点击话题为 `/planner/click`，高度由 `height_m:=2.0` 指定。姿态不参与规划。三维目标可向 `/move_base_simple/goal` 发送 world 系 PoseStamped，保留 z。
+2. 红球是全程目标，橙球是当前局部停车点。灰线和青线分别表示搜索路径、简化引导线，蓝色线框为凸走廊，绿色是执行段，紫色是待切换段，金色是预留停车分支，橘红色是正在执行的制动段。白线与蓝色机体来自里程计。占据点随扫描更新。
 3. 可以在飞行中重新点击换目标。到达后保留目标，等下一次任务。另一个加载相同 ROS 环境的终端可查看状态或按需调用以下服务。
 
 ```bash
@@ -28,19 +28,27 @@ rosservice call /planner/cancel
 
 ## 规划与反馈
 
-- **建图**　MARSIM 随执行位置生成 10 Hz 同戳的 `/cloud_registered` 和 `/Odometry`。Mapping 负责融合并交付只读 MapSample，包括地图、位姿和世界系速度。规划器不读取森林 PCD。雷达量程 12 m、盲区 0.2 m、每米三格。仅此静态入口启用空闲证据沿连续地图版本保留，沿用原观测时间，新命中优先，窗口外证据丢弃。执行到每段结束都需满足 8 s 证据期限。
-
-- **[前端](src/motion_planner/src/frontend/search/local_route.cpp)**　保留最终目标，已知自由空间内先试直达，受阻时用三维 26 邻域加权 A*。局部折线路程 4 m，每次搜索最多展开 4000 个节点。Mapping 逐边检查整盒，优先在 0.20 m 机体半边长外另留 0.14 m 搜索余量。可去除附加余量重试，始终保留实际机体包络。简化路径后沿盒的六个面独立扩张。
-- **[带时引导](src/motion_planner/src/planning/continuation.cpp)**　接续时刻之前沿原多项式执行。之后从旧轨内部结点提取最多 2 m 引导，跳过不足两个前瞻时长的残段。按实际作用时间复核旧盒，必要时重新扩张，遇到缺证、分离边界或过长边即截断。扣除复用距离后从末端搜索，保留复用段的物理时长初值。换目标和制动后仅继承边界状态。设 `reuse_m: 0` 可做对照。
-- **[后端](src/motion_planner/src/planning/plan.cpp)**　七次 NUBS 使用 M−1 阶块追赶、最小能量解析梯度和局部代价的一次伴随反传。普通 L-BFGS 使用弱 Wolfe 线搜索和标量初始逆度量。在线入口已移除 `metric` 参数，离线实验仍可用。联合调整内点与时长，软巡航上限 2.15 m/s，按原始 2.6 m/s、6 m/s² 和 25 m/s³ 硬限验收。初次失败后在同一预算内放弃旧引导和额外搜索余量再试一次，首端状态不变。
+- **建图**　MARSIM 用独立的 [20 m 雷达配置](src/boundary_mapping/simulation/long_range_2.yaml) 生成同戳的 10 Hz 点云和里程计。Mapping 积分量程 20 m、盲区 0.2 m。给定水平保证半径 R 和分辨率 r，每轴取 2 ceil(R/(16r)) + 1 个块。默认 r = 0.25 m，11 × 11 × 3 块覆盖 44 × 44 × 12 m，水平单侧至少 20 m。垂直覆盖独立，遮挡、视场和机体包络会缩短实际可用距离。静态单层快照保留连续在窗内的有效原始时间，重算换入格、历史命中和本帧观测，证据有效期 8 s。
+- **[三维搜索](src/motion_planner/src/frontend/search/local_route.cpp)**　15 m 是含复用弦长的局部折线路程上限。优先直连，随后在两倍格距上沿 26 邻域加权 A*，首段优先贴近当前运动方向。没有足够进展时用剩余节点预算回到原始分辨率。每次搜索最多展开 4000 节点。两层均由 Mapping 在原地图检查完整机体扫掠。优先为半边长 0.20 m 的机体额外留 0.14 m 搜索余量，缺路时可仅移除额外余量。按巡航与加减速时间前瞻查询以排除即将过期的回程证据，最终按实际段末时刻复核。
+- **[带时引导](src/motion_planner/src/planning/continuation.cpp)**　切换前继续执行原多项式。从切换时刻沿旧轨最多截取 7.5 m，过长时在真实曲线上二分截取。遇到明显折返、缺证或风险分离时间则截断。原凸域经整域重验后复用，失败时对该边重新生成。保留旧引导的物理时长和退出速度，新增段按转角及双向加减速传播估计初值。换目标或制动后只继承真实 PVAJ。
+- **[后端](src/motion_planner/src/planning/plan.cpp)**　七次 NUBS 使用 M−1 阶块追赶、最小能量解析梯度和局部代价的一次伴随反传。普通 L-BFGS 使用弱 Wolfe 线搜索和标量初始逆度量。[在线配置](src/motion_planner/config/navigation.yaml) 的巡航软限为 5.7 m/s，硬限分别为 6 m/s、10 m/s²、60 m/s³。运动罚重按各阶上限平方归一，额外约束引导偏差与相邻时长比。首轮失败可在同一时间预算内放弃旧引导重试，初始状态不变。主轨终点保持停车边界，整条曲线通过连续验证才允许提交。
 - **[执行](src/motion_planner/src/runtime/navigation.cpp)**　控制周期 10 ms，普通重规划周期和前向接续均为 100 ms，预留两个控制周期供提交，单个后台作业预算 80 ms。规划时原参考持续执行。每次重试重取未来 PVAJ，提交前复核任务代次、父轨序号、时间和最新地图，切换时检查四阶状态各分量最大误差不超过 1e−7。连接终点且安全时停止重复求解。仅向仿真器发布 `/planner/sim_reference`。到达需实际距离 ≤0.15 m 且速度 ≤0.10 m/s，按不同里程计时间戳连续驻留 0.5 s。
+
+## CIRI 凸走廊
+
+[分离平面](src/boundary_mapping/mapping/geometry/polytope.cpp) 与 [内接椭球](src/boundary_mapping/mapping/geometry/inscribed_ellipsoid.cpp) 位于 Mapping 几何层。参考 real_planner 的 CIRI 交替迭代流程，按当前地图的立方体机体、完整体素与证据时效独立实现。种子边长上限配置 2.5 m，外盒向外最多扩展 1.5 m。
+
+1. 将占据、近期命中、未知和过期格按机体半边长膨胀。用三个坐标轴和种子方向与它们的叉积寻找严格分离面，保证整条种子位于初始可行域。
+2. 默认 `ciri_iterations: 2` 包括初始分离和一轮精化。内接椭球写为 c + L u，其中 L 为正对角下三角矩阵，u 为单位球内点。每个平面要求 n·c + ‖Lᵀn‖ < b。用九变量对数障碍牛顿法近似最大化 log det L。该小系统只用于几何构造。
+3. 在椭球坐标下按距离排序，以有界坐标下降近似求最近体素点，再用整个立方体的支撑值切平面。若新面会切入椭球或侵蚀种子已有的公共球，保留原可行面。数值退化保留上轮解。相邻种子共享端点，保留其邻域，不承诺全局最大交叠。
+4. 逐格重验整个凸域，后端将外盒和切面一起交给分层 Bernstein 凸包约束。末端使用独立的连续曲线扫掠，新地图重新验证。RViz 展示平面交线裁剪得到的真实棱边。
 
 ## 预测碰撞与停车
 
 [预测器](src/motion_planner/src/execution/flight.cpp)用 de Casteljau 截取剩余曲线，按时间逐段调用 Mapping 连续扫掠。对首个无法放行的段，二分已验证前缀的终点，直到区间宽度不超过一个控制周期。占据和缺证都不能通过。时间区间是当前地图证明的边界，不能当作精确物理碰撞时间。
 
 1. 若已排定候选仍通过当前地图复核，且旧轨安全前缀覆盖切换点，则按原计划执行接续。切换后被替换的旧尾段不再参与决策。
-2. 其余情况从安全前缀末端扣除调度余量，倒序在至多 21 个候选时刻试算停车轨，包含当前时刻。对 0.3 至 1.8 s 每隔 0.1 s 尝试 Hermite 速度积分终点和旧轨半速投影终点。停车必须完整通过 PVAJ 硬限和机体实际扫掠复核。停车段内部使用地图边界作为求解定义域，不将整张地图视为安全走廊。
+2. 主轨已验证可停。对剩余时域足够的候选，工作线程另外在前瞻时间、重规划周期与交接余量之和处预制分离分支，默认 0.22 s。预制失败时仍必须有完整可停主轨。预警后检查父轨序号、分离时刻和新地图，倒序尝试至多 21 个分离时刻，为重试争取时间。有效预制分支可作为下限。优先尝试沿旧轨的两段七次停车，其次试解析中间点与单段 Hermite 终点。搜索时长由速度、加速度、jerk 和证据预算派生。所有停车轨须独立通过 PVAJ 与整段连续扫掠。
 3. 有可行分支后锁定切换时刻。新地图重新检查主轨和停车段，原分支仍有效时不向后推迟。剩余时间足够时立即重规划，失败后同一快照等待 20 ms 再试，新地图可以提前唤醒。到点无有效替代方案才接管制动，即使没有下一帧地图也会触发。制动期间可从制动轨的未来状态重新接续。
 4. 若新地图使所有可用延续均无法验证，则进入锁定的 `FAULT`，禁止用自动静止重启掩盖中断。地图输入超时 0.5 s 返回 `WAIT_INPUT`。仿真器丢失参考后只保持最后位置，未模拟真实飞行器断流动力学。
 
@@ -54,17 +62,15 @@ rosservice call /planner/cancel
 xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 roslaunch motion_planner click_demo.launch rviz:=false
 ```
 
-第二个终端在同一工作空间加载 ROS 环境。每条命令使用全新仿真，启动后不手动发点。依赖 NumPy、SciPy 和 rospy。最后一条命令在同一会话中依次完成四个目标。
+第二个终端加载相同 ROS 环境，每条命令使用全新仿真，依赖 NumPy、SciPy 和 rospy。长任务在同一张图中连续访问 (36, 0, 2)、(−18, −3, 2)、(36, −9, 2.3) m。
 
 ```bash
 tests=src/Planner_ws/src/motion_planner/tests
-python3 "$tests/click_forest.py" --cycles --goal 14 0 2
-python3 "$tests/click_forest.py" --cycles --goal 13 -5 2
-python3 "$tests/click_forest.py" --cycles --goal 16 0 2.3 --spatial
-python3 "$tests/click_forest.py" --cycles --goal 17 0 2
+python3 "$tests/click_forest.py" --cycles --goal 36 0 2
+python3 "$tests/forest_mission.py" --long --cycles /tmp/flight.csv > /tmp/mission.json
 python3 "$tests/forest_mission.py"
 ```
 
 [单次发点测试](src/motion_planner/tests/click_forest.py)验证直线受阻、距离超过量程、采用 A* 和接续、里程计到达并驻留。独立测试进程对里程计折线每隔至多 0.02 m 取样，计算到森林真值点的最小无穷范数距离并扣除 0.01 m 采样误差。该下界对应机体中心，须大于 0.20 m，不能证明传感器帧之间的连续实际运动或未采样表面也有相同间距。加 `--cycles` 可输出 [逐周期数据](src/motion_planner/msg/PlanningCycle.msg)，来自 `/planner/cycles`。
 
-[多目标回归结果与耗时](results/navigation/rolling/README.md)包含复用对照、运动接续误差、预警与制动统计。[旧版记录](results/navigation/forest.json)保留供历史比较。本阶段只覆盖静态森林和理想平移执行器，局部搜索可能陷入需要全局回退的地形，制动离散搜索也不保证总能找到可行解。
+[15 m 长距离试飞与计时](results/navigation/ciri/README.md)记录本版统计。[历史低速多目标回归结果与耗时](results/navigation/rolling/README.md)包含复用对照、运动接续误差、预警与制动统计。[旧版记录](results/navigation/forest.json)保留供历史比较。本阶段只覆盖静态森林和理想平移执行器，局部搜索可能陷入需要全局回退的地形，制动离散搜索也不保证总能找到可行解。

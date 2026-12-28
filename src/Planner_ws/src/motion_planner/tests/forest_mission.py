@@ -1,21 +1,42 @@
 #!/usr/bin/env python3
 """同一张滚动地图连续下发多个目标，不重启节点。"""
 
+import argparse
+import csv
 import json
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
 import time
 from queue import Queue
 
 import numpy as np
 import rospy
 from geometry_msgs.msg import PoseStamped
-from motion_planner.msg import NavigationStatus
+from motion_planner.msg import NavigationStatus, PlanningCycle
 from nav_msgs.msg import Odometry
 
 from click_forest import SETTLE_S, TIMEOUT_S, WORLD, clearance, load_scene, xyz
 
 GOALS_M = [(14.0, 0.0, 2.0), (16.0, 0.0, 2.3), (17.0, 0.0, 2.0), (13.0, -5.0, 2.0)]
+LONG_GOALS_M = [(36.0, 0.0, 2.0), (-18.0, -3.0, 2.0), (36.0, -9.0, 2.3)]
 POSITION_M = 0.15
 SPEED_M_S = 0.10
+
+
+@dataclass
+class Arrival:
+    """一段任务的实际里程计、到达状态和速度统计。"""
+    positions: list
+    status: NavigationStatus
+    summary: dict
+
+    def is_valid(self):
+        """@brief 检查本段实际到达和测量区间。
+        @return 至少两帧且驻留前的时间为正时为真。
+        """
+        return (len(self.positions) >= 2 and self.status.phase == "ARRIVED"
+                and self.summary["duration_s"] > 0)
 
 
 def visit(publisher, reports, samples, generation, target_m):
@@ -36,6 +57,8 @@ def visit(publisher, reports, samples, generation, target_m):
 
     # 上一段的 ARRIVED 不能结束本段。队列中仅消费目标发出后的里程计。
     positions = []
+    speeds = []
+    stamps = []
     inside_s = None
     latest = None
     deadline = time.monotonic() + TIMEOUT_S
@@ -45,6 +68,8 @@ def visit(publisher, reports, samples, generation, target_m):
             continue
         positions.append(xyz(sample.pose.pose.position))
         stamp_s = sample.header.stamp.to_sec()
+        stamps.append(stamp_s)
+        speeds.append(float(np.linalg.norm(xyz(sample.twist.twist.linear))))
         near = np.linalg.norm(positions[-1] - target_m) <= POSITION_M
         stopped = np.linalg.norm(xyz(sample.twist.twist.linear)) <= SPEED_M_S
         if near and stopped:
@@ -58,16 +83,61 @@ def visit(publisher, reports, samples, generation, target_m):
                 raise RuntimeError(str(latest))
         settled = inside_s is not None and stamp_s - inside_s >= SETTLE_S
         if settled and latest and latest.generation == generation and latest.phase == "ARRIVED":
-            return positions, latest
+            # 截至首次连续驻留的起点，保留加减速、重试等待与中间停顿。
+            count = int(np.searchsorted(stamps, inside_s, side="right"))
+            motion = speeds[:count]
+            length_m = float(np.linalg.norm(np.diff(positions, axis=0), axis=1).sum())
+            duration_s = inside_s - message.header.stamp.to_sec()
+            if duration_s <= 0 or not motion:
+                raise RuntimeError("missing motion interval")
+            summary = dict(duration_s=duration_s, length_m=length_m, mean_speed_m_s=length_m / duration_s,
+                           median_speed_m_s=float(np.median(motion)), peak_speed_m_s=max(motion),
+                           frames=len(motion), above_five=sum(speed >= 5.0 for speed in motion),
+                           max_odom_gap_s=float(max(np.diff(stamps))))
+            return Arrival(positions, latest, summary)
     raise RuntimeError(f"mission timeout at goal {generation}, {latest}")
 
 
-def run():
-    """@brief 在未接收过目标的会话中依次飞往四个目的地。
+def summarize(events):
+    """@brief 按作业、复核周期和唯一地图版本分别计算分位数。
+    @param events 时间顺序的规划遥测。
+    @return 各阶段的毫秒分位数和候选统计，空总体省略。
+    """
+    jobs = [event for event in events if event.completed]
+    reviews = [event for event in events if event.reviewed]
+    scans = {}
+    for event in events:
+        if event.revision:
+            scans.setdefault(event.revision, event)
+    groups = [(jobs, ("reuse_ms", "search_ms", "corridor_ms", "guide_ms", "solve_ms", "verify_ms",
+                      "backup_ms", "worker_ms", "iterations")),
+              (reviews, ("safety_ms", "controller_ms")),
+              ([event for event in reviews if event.reserve_ms > 0], ("reserve_ms",)),
+              (list(scans.values()), ("mapping_ms", "snapshot_ms", "map_age_ms")),
+              ([event for event in jobs if event.outcome == "READY"], ("guide_length_m", "reused_m"))]
+    metrics = {}
+    for rows, keys in groups:
+        if not rows:
+            continue
+        for key in keys:
+            values = [getattr(row, key) for row in rows]
+            metrics[key] = dict(count=len(values), mean=float(np.mean(values)),
+                                p50_p95_p99_max=np.percentile(values, [50, 95, 99, 100]).tolist())
+    return dict(metrics=metrics, outcomes=Counter(event.outcome for event in jobs),
+                replans=Counter(event.outcome for event in jobs if event.replan),
+                prepared=Counter(event.backup_pieces for event in jobs if event.outcome == "READY"))
+
+
+def run(goals=GOALS_M, cycles_path=None):
+    """@brief 在未接收过目标的会话中依次飞往给定目的地。
+    @param goals 按顺序下发的世界系米制目标。
+    @param cycles_path 可选的逐作业 CSV 文件路径。
     @return 各段累计状态及独立森林点云净空下界，失败抛异常。
     """
     scene = load_scene()
     reports = Queue()
+    cycles = Queue()
+    rospy.Subscriber("/planner/cycles", PlanningCycle, cycles.put)
     samples = Queue()
     rospy.Subscriber("/planner/navigation", NavigationStatus, reports.put)
     rospy.Subscriber("/Odometry", Odometry, samples.put)
@@ -77,7 +147,7 @@ def run():
         status = reports.get(timeout=TIMEOUT_S)
         if status.generation:
             raise RuntimeError("use a fresh simulation")
-        if status.phase == "WAIT_GOAL" and publisher.get_num_connections():
+        if status.phase == "WAIT_GOAL" and status.map_revision >= 5 and publisher.get_num_connections():
             break
     else:
         raise RuntimeError("no idle map")
@@ -85,18 +155,46 @@ def run():
     # 每一段都检查独立真值，保留跨目标不清零的接续计数。
     extent_m = rospy.get_param("/planner/half_extent_m")
     results = []
-    for generation, target_m in enumerate(GOALS_M, start=1):
-        positions, status = visit(publisher, reports, samples, generation, target_m)
+    counters = ("joins", "replans", "replacements", "forecasts", "reserves", "recoveries", "brakes",
+                "emergencies", "revoked", "reused_plans", "reused_edges", "reused_boxes", "rejected")
+    continuity = ("max_position_error_m", "max_velocity_error_m_s", "max_acceleration_error_m_s2",
+                  "max_jerk_error_m_s3")
+    for generation, target_m in enumerate(goals, start=1):
+        previous = status
+        arrival = visit(publisher, reports, samples, generation, target_m)
+        if not arrival.is_valid():
+            raise RuntimeError("invalid arrival measurements")
+        positions = arrival.positions
+        status = arrival.status
+        leg = arrival.summary
         distance_m = clearance(scene, positions)
         if distance_m <= extent_m or status.max_join_error > 1e-7:
             raise RuntimeError(f"clearance or continuity failed at goal {generation}")
-        results.append(dict(goal_m=target_m, generation=status.generation, sequence=status.sequence,
-                            min_clearance_lower_m=distance_m, replans=status.replans,
-                            replacements=status.replacements, brakes=status.brakes, revoked=status.revoked,
-                            joins=status.joins, max_join_error=status.max_join_error))
-    return results
+        leg.update({key: getattr(status, key) - getattr(previous, key) for key in counters})
+        leg.update(goal_m=target_m, generation=status.generation, sequence=status.sequence,
+                   min_clearance_lower_m=distance_m, direct_lower_m=clearance(scene, [positions[0], target_m]),
+                   max_join_error=status.max_join_error)
+        results.append(leg)
+
+    # 先保存原始遥测，汇总时避免重复计算同一版本的建图时间。
+    events = []
+    while not cycles.empty():
+        events.append(cycles.get_nowait())
+    if cycles_path and events:
+        fields = [key for key in events[0].__slots__ if key != "header"]
+        with Path(cycles_path).open("w", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(["stamp_ns"] + fields)
+            for event in events:
+                writer.writerow([event.header.stamp.to_nsec()] + [getattr(event, key) for key in fields])
+    return dict(legs=results, continuity={key: getattr(status, key) for key in continuity},
+                telemetry=summarize(events))
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--long", action="store_true", help="连续三段跨雷达量程的长航程任务")
+    parser.add_argument("--cycles", help="输出每个诊断周期的 CSV 文件")
+    arguments = parser.parse_args(rospy.myargv()[1:])
     rospy.init_node("forest_mission_check")
-    print(json.dumps(run(), allow_nan=False))
+    print(json.dumps(run(LONG_GOALS_M if arguments.long else GOALS_M, arguments.cycles), allow_nan=False))

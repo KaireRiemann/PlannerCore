@@ -15,7 +15,6 @@ from scipy.spatial import cKDTree
 from motion_planner.msg import NavigationStatus, PlanningCycle
 
 WORLD = "world"
-RANGE_M = 12.0
 SPACING_M = 0.02
 AXES = 3
 CHANNELS = AXES + 1
@@ -131,7 +130,7 @@ def run(goal, spatial):
     executed = clearance(scene, positions)
     extent = rospy.get_param("/planner/half_extent_m")
     distance = float(np.linalg.norm(positions[0] - goal))
-    if distance <= RANGE_M or direct + SPACING_M / 2 >= extent or executed <= extent:
+    if distance <= rospy.get_param("/boundary_mapping/range") or direct + SPACING_M / 2 >= extent or executed <= extent:
         raise RuntimeError(f"expected blocked direct path and clear execution: {distance}, {direct}, {executed}")
     if not status.joins or not status.searches or status.max_join_error > 1e-7 or status.generation != 1:
         raise RuntimeError(f"missing continuous replanning or A* detour {status}")
@@ -162,7 +161,7 @@ def run(goal, spatial):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--goal", type=float, nargs=AXES, default=[14.0, 0.0, 2.0])
+    parser.add_argument("--goal", type=float, nargs=AXES, default=[36.0, 0.0, 2.0])
     parser.add_argument("--spatial", action="store_true")
     parser.add_argument("--cycles", action="store_true", help="包含逐次后台与安全复核计时")
     args = parser.parse_args(rospy.myargv()[1:])

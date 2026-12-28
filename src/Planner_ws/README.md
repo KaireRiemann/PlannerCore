@@ -15,7 +15,7 @@ source devel/setup.bash
 
 ## State2State 闭环仿真
 
-执行 `roslaunch motion_planner click_demo.launch`，等到 `WAIT_GOAL` 后用 RViz 的 **2D Nav Goal** 点击 (14, 0) m。系统保留远端目标，边飞边建图、绕障并接续局部轨迹，到达后自动悬停。启动依赖、状态机和单次发点测试见[闭环导航说明](NAVIGATION.md)。
+执行 `roslaunch motion_planner click_demo.launch`，等到 `WAIT_GOAL` 后用 RViz 的 **2D Nav Goal** 点击 (36, 0) m。系统保留远端目标，边飞边建图、绕障并接续局部轨迹，到达后自动悬停。启动依赖、状态机和单次发点测试见[闭环导航说明](NAVIGATION.md)。
 
 ## 自主探索设计
 
