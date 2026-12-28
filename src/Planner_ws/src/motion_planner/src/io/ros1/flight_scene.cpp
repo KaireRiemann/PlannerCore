@@ -102,7 +102,7 @@ Scene drawFlight(const Status &status, const NavigationStatus &message, const Pa
     reset.action = Marker::DELETEALL;
 
     // 走廊表示已含机体净空的参考点可行域。
-    if (const auto &active = status.executing) {
+    if (const auto &active = status.executing; active && !active->braking) {
         for (const auto &box : active->route.boxes) {
             const Position extent = box.upper_m - box.lower_m;
             auto &marker = add(scene, "Safe corridor", Marker::CUBE, 0x389eff, 1.0);

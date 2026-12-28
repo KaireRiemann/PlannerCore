@@ -14,6 +14,7 @@ Settings readSettings(const ros::NodeHandle &node) {
     read("expansion_m", settings.search.expansion_m);
     read("max_expanded", settings.search.nodes);
     read("reuse_m", settings.reuse_m);
+    read("cruise_m_s", settings.cruise_m_s);
     read("half_extent_m", settings.half_extent_m);
     read("search_margin_m", settings.search_margin_m);
     read("evidence_s", settings.evidence_s);

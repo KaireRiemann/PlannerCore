@@ -98,9 +98,9 @@ void Navigation::collect(double now_s) {
     status_.cycle.replan = moving_job_;
     status_.cycle.urgent = urgent_job_;
 
-    // 风险窗口内失败后允许下一个控制周期重试，成功时由 scheduled 抑制重复提交。
+    // 旧快照上留一个调度保护间隔再试，新地图会立即唤醒，防止短时重复求解。
     if (status_.hazard) {
-        next_s_ = now_s;
+        next_s_ = now_s + handoff_guard_s;
     }
     status_.last = result.outcome;
     status_.plan_ms = result.elapsed_ms;
@@ -130,7 +130,9 @@ void Navigation::collect(double now_s) {
 
 void Navigation::emergency() {
     ++status_.emergencies;
+    const auto cause = status_.hazard;
     revoke();
+    status_.hazard = cause;
     status_.phase = Phase::Fault;
 }
 

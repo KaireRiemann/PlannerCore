@@ -19,12 +19,13 @@ constexpr double handoff_guard_s = 2.0 * control_period_s;
 struct Settings {
     SearchOptions search;
     double reuse_m = 2.0;
+    double cruise_m_s = 2.15;
     double half_extent_m = 0.2;
-    double search_margin_m = 0.08;
+    double search_margin_m = 0.14;
     double evidence_s = 8.0;
     double timeout_s = 0.5;
-    double lead_s = 0.15;
-    double replan_s = 0.55;
+    double lead_s = 0.10;
+    double replan_s = 0.10;
     double settle_s = 0.5;
     double tolerance_m = 0.15;
     double tolerance_m_s = 0.1;
@@ -36,7 +37,8 @@ struct Settings {
      */
     bool isValid() const {
         const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
-        return std::isfinite(reuse_m) && reuse_m >= 0 && std::isfinite(search_margin_m) && search_margin_m >= 0 &&
+        return positive(cruise_m_s) && std::isfinite(reuse_m) && reuse_m >= 0 &&
+               std::isfinite(search_margin_m) && search_margin_m >= 0 &&
                search.isValid() && positive(half_extent_m) && positive(timeout_s) &&
                positive(evidence_s) && evidence_s > timeout_s + lead_s && lead_s > handoff_guard_s &&
                evidence_s < std::numeric_limits<std::uint32_t>::max() && positive(replan_s) &&
@@ -87,6 +89,7 @@ struct Forecast {
 
 struct Flight {
     using Polynomial = Eigen::Matrix<double, degree + 1, 3>;
+    // 制动段的盒仅标识地图定义域，整条制动曲线须另行通过连续扫掠，不参与走廊复用。
     Route route;
     std::vector<Polynomial> coefficients;
     std::vector<mapping::planning::SepticPiece> polygons;
@@ -171,8 +174,8 @@ struct Result {
  */
 Result plan(const Request &job, const Settings &settings);
 
-/** @brief 后段失效时在当前参考点生成同 PVAJ 的短程停车轨，限静态仿真。
- * @param job 在本控制周期起效的停车请求。
+/** @brief 后段失效时在候选切换点生成同 PVAJ 的短程停车轨，限静态仿真。
+ * @param job 即刻或未来起效的停车请求。
  * @param settings 物理硬限制和地图证据预算。
  * @return 通过运动学与最新地图全段复核的独立计划，无证实停车轨时为空。
  */

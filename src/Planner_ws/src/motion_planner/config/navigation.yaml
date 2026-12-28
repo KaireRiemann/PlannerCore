@@ -1,6 +1,8 @@
 # 仅用于静态森林的理想跟踪，时间为秒，距离为米。
 horizon_m: 4.0
 reuse_m: 2.0
+# 仅收紧常规行驶速度软限，制动和提交的物理硬限保持不变。
+cruise_m_s: 2.15
 edge_m: 1.6
 expansion_m: 0.65
 max_expanded: 4000

@@ -125,7 +125,8 @@ Outcome generate(const Request &job, const Settings &settings, const Prefix &pre
 
     // 内部硬约束筛选计入后端时间，独立的最终地图扫掠另计。
     const auto optimize = Clock::now();
-    const auto soft = optimization::reserveForReplay(*problem);
+    auto soft = optimization::reserveForReplay(*problem);
+    soft.policy.speed_m_s = std::min(soft.policy.speed_m_s, settings.cruise_m_s);
     const auto solution = optimization::VerifiedSolver<degree>(soft, *problem, solve).solve();
     stages.solve_ms += elapsedMs(optimize);
     stages.evaluations += solution.evaluations;
@@ -179,7 +180,7 @@ Result plan(const Request &job, const Settings &settings) {
 }
 
 namespace {
-/** @brief 校验一个解析停车终点，直达盒和真实运动学约束必须同时成立。
+/** @brief 校验一个解析停车终点，真实运动学约束与连续扫掠必须同时成立。
  * @param job 切换状态与冻结地图。
  * @param settings 机体与证据预算。
  * @param stop 期望静止位置，世界系米。
@@ -189,13 +190,9 @@ namespace {
 Plan stoppingLeg(const Request &job, const Settings &settings, const Position &stop, double span_s) {
     const auto &map = *job.sample->view;
     const Position start = job.head.col(Location);
-    const Query query{static_cast<std::uint64_t>(std::ceil((job.switch_s + span_s) * ns_per_s)),
-                      static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
-    const auto box = map.inflateSeed(start, stop, settings.search.expansion_m, query);
-    if (!box) {
-        return {};
-    }
-
+    // 停车分支没有前端走廊。这里只限制地图定义域，实际包络由下方连续扫掠认证，
+    // 避免要求斜向制动的整个轴对齐大盒都为空闲。
+    const auto domain = map.bounds();
     // 保持首端加速度与 jerk，任意候选终点都由七次夹持边界重新生成。
     Problem request;
     request.head = job.head;
@@ -203,7 +200,7 @@ Plan stoppingLeg(const Request &job, const Settings &settings, const Position &s
     request.policy = optimization::replayPolicy<degree>();
     request.guide.points_m.resize(0, Position::RowsAtCompileTime);
     request.guide.durations_s = Eigen::VectorXd::Constant(1, span_s);
-    request.corridors.assign(1, halfSpaces(*box));
+    request.corridors.assign(1, halfSpaces(domain));
     Problem::Curve curve;
     curve.generate(request.guide.points_m, request.head, request.tail, request.guide.durations_s);
     const int depth = optimization::SolveOptions{}.verification_depth;
@@ -211,7 +208,7 @@ Plan stoppingLeg(const Request &job, const Settings &settings, const Position &s
                              depth) != optimization::Check::Clear) {
         return {};
     }
-    Route route{{start, stop}, {start, stop}, {*box}};
+    Route route{{start, stop}, {start, stop}, {domain}};
     const auto flight = bake(job, std::move(route), request, request.guide, 0, true, {});
     if (!flight->isValid() || flight->review(map, settings, job.switch_s) != Verdict::Clear) {
         return {};

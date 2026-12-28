@@ -96,9 +96,6 @@ void collectJob(Navigation &controller, const Sample &sample, double now_s) {
     while (controller.status().planning && Clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         controller.tick(sample, now_s);
-        if (controller.status().hazard && controller.status().rejected > 0) {
-            break;
-        }
     }
     require(Clock::now() < deadline, "worker timeout");
 }
@@ -123,6 +120,7 @@ void testDelayedStop() {
     const auto backup = controller.status().backup;
     require(backup && backup->start_s > launch_s + settings.lead_s, "premature brake");
     collectJob(controller, hit, launch_s);
+    controller.tick(hit, launch_s + handoff_guard_s);
     const auto &status = controller.status();
     require(status.executing == original && status.urgent_attempts >= 2 &&
             status.rejected > 0 && !status.brakes, "retry lost active leg");
@@ -166,6 +164,31 @@ void testPendingHandoff() {
     const auto &status = controller.status();
     require(status.executing == pending && status.recoveries == 1 && !status.brakes && !status.revoked,
             "prefix handoff failed");
+}
+
+/** @brief 若当前机体已落入新增占据区域，任何停车轨都不应获得执行许可。 */
+void testEmergency() {
+    Settings settings;
+    Navigation controller(settings);
+    const auto sample = scene(start_s);
+    controller.setGoal(target_m);
+    controller.tick(sample, start_s);
+    collectJob(controller, sample, start_s);
+    const double launch_s = start_s + settings.lead_s;
+    controller.tick(sample, launch_s);
+    const auto active = controller.status().executing;
+    require(active && active->route.final, "missing emergency test leg");
+
+    // 将一次新命中放在执行参考自身，检查故障不会被后续空闲帧自动解除。
+    const double mid_s = launch_s + active->ends_s.back() / 2.0;
+    auto blocked = std::make_shared<mapping::planning::MapSample>(*scene(mid_s, true));
+    blocked->position_m = active->evaluate(mid_s).col(Location);
+    blocked->velocity_m_s = active->evaluate(mid_s).col(Speed);
+    require(!controller.tick(blocked, mid_s), "issued invalid reference");
+    const auto &status = controller.status();
+    require(status.phase == Phase::Fault && status.emergencies == 1 && status.revoked == 1 &&
+            !status.executing && !status.backup, "unverified emergency recovery");
+    require(!controller.tick(scene(mid_s), mid_s) && status.phase == Phase::Fault, "fault not latched");
 }
 
 /** @brief 验证旧请求失效、静止确认、暂停取消和地图看门狗。 */
@@ -214,6 +237,7 @@ int main() {
         testSupervisor();
         testDelayedStop();
         testPendingHandoff();
+        testEmergency();
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;
