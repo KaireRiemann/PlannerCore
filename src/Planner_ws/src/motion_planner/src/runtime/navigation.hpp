@@ -5,7 +5,7 @@
 
 namespace motion_planner::navigation {
 
-enum class Phase { WaitInput, WaitGoal, Planning, Executing, Stopping, Paused, Recovery, Settling, Arrived, Fault };
+enum class Phase { WaitInput, WaitGoal, Planning, Executing, Stopping, Paused, Recovery, GoalBlocked, Settling, Arrived, Fault };
 
 /** 本周期的异步结果与安全检查计时。结果只在回收当帧发布一次。 */
 struct Cycle {

@@ -338,9 +338,24 @@ void Navigation::dispatch(double now_s, bool updated) {
         return;
     }
 
+    // 近处已命中的目标不能通过容差判为到达，也不再沿障碍边缘反复发起短程作业。
+    const double distance_m = (last_->position_m - *status_.goal_m).norm();
+    const bool near = distance_m <= settings_.tolerance_m;
+    if (!active && stopped && distance_m <= settings_.search.edge_m) {
+        const Query query{static_cast<std::uint64_t>(std::ceil(now_s * ns_per_s)),
+                          static_cast<std::uint64_t>(settings_.evidence_s * ns_per_s), settings_.half_extent_m};
+        const auto &goal = *status_.goal_m;
+        const auto verdict = last_->view->checkSegment(goal, goal, query);
+        if (verdict == Verdict::Blocked || (near && verdict != Verdict::Clear)) {
+            invalidate();
+            status_.phase = verdict == Verdict::Blocked ? Phase::GoalBlocked : Phase::Recovery;
+            return;
+        }
+    }
+
     // 到达只能由多帧真实里程计证明，重复读取同一帧不能推进驻留时长。
-    const bool near = (last_->position_m - *status_.goal_m).norm() <= settings_.tolerance_m;
     if (!active && stopped && near) {
+        discard_job_ = job_.valid();
         const double measured_s = last_->view->stampNs() / ns_per_s;
         inside_s_ = inside_s_.value_or(measured_s);
         status_.phase = measured_s - *inside_s_ >= settings_.settle_s ? Phase::Arrived : Phase::Settling;

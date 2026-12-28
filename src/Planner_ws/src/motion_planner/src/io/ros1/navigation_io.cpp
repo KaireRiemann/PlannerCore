@@ -23,6 +23,7 @@ const char *name(Phase phase) {
         case Phase::Stopping: return "STOPPING";
         case Phase::Paused: return "PAUSED";
         case Phase::Recovery: return "RECOVERY";
+        case Phase::GoalBlocked: return "GOAL_BLOCKED";
         case Phase::Settling: return "SETTLING";
         case Phase::Arrived: return "ARRIVED";
         case Phase::Fault: return "FAULT";
@@ -201,7 +202,8 @@ void Interface::report(const Sample &sample, double now_s) {
                         logged_revoked_ != status.revoked;
     const bool changed = !logged_phase_ || *logged_phase_ != status.phase;
     const bool idle = status.phase == Phase::WaitGoal || status.phase == Phase::Arrived ||
-                      status.phase == Phase::Paused || status.phase == Phase::Fault;
+                      status.phase == Phase::Paused || status.phase == Phase::Fault ||
+                      status.phase == Phase::GoalBlocked;
     if (!urgent && !changed && (idle || now_s < next_report_s_)) {
         return;
     }
@@ -223,6 +225,9 @@ void Interface::report(const Sample &sample, double now_s) {
     }
     // 直接查询当帧目标包络，便于区分已知命中、观测不足和求解失败。
     const bool seeking = status.phase == Phase::Planning || status.phase == Phase::Recovery;
+    if (status.phase == Phase::GoalBlocked) {
+        line << " goal_area=BLOCKED waiting for clearance or another goal";
+    }
     if (seeking && status.goal_m && sample && sample->view) {
         const Query query{static_cast<std::uint64_t>(std::ceil((now_s + settings_.lead_s) * ns_per_s)),
                           static_cast<std::uint64_t>(settings_.evidence_s * ns_per_s), settings_.half_extent_m};
@@ -257,7 +262,7 @@ void Interface::report(const Sample &sample, double now_s) {
             case FaultCause::None: break;
         }
         ROS_ERROR_STREAM(line.str() << " | once stopped and clear: rosservice call /planner/reset_fault");
-    } else if (hazard || logged_revoked_ != status.revoked || status.phase == Phase::Recovery) {
+    } else if (status.phase == Phase::GoalBlocked || hazard || logged_revoked_ != status.revoked || status.phase == Phase::Recovery) {
         ROS_WARN_STREAM(line.str());
     } else {
         ROS_INFO_STREAM(line.str());

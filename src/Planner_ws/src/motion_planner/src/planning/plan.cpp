@@ -205,8 +205,8 @@ bool preferActive(const Flight &candidate, const Request &job, const Settings &s
                candidate.start_s + candidate.ends_s.back() > deadline_s;
     }
 
-    // 局部路线的终点不同，补上至目标的直线距离。为绕开遮挡保留两个引导段的余地。
-    const double allowance_m = 2 * settings.search.edge_m;
+    // 局部路线的终点不同，补上至目标的直线距离。终段只保留一段绕行余地。
+    const double allowance_m = candidate.route.final ? settings.search.edge_m : 2 * settings.search.edge_m;
     const double candidate_m = next_m + (job.goal_m - candidate.route.guide_m.back()).norm();
     const double original_m = active_m + (job.goal_m - active->route.guide_m.back()).norm();
     if (candidate_m <= original_m + allowance_m) {
@@ -227,6 +227,16 @@ Outcome generate(const Request &job, const Settings &settings, Prefix prefix, Re
     auto route = extend(job, settings, prefix, stages);
     if (!route) {
         return Outcome::SearchFailed;
+    }
+
+    // 未直达时必须相对真实切换点取得可测进展，禁止复用前缀后又绕回同一位置。
+    if (!route->final) {
+        const double start_m = (job.head.col(Location) - job.goal_m).norm();
+        const double remaining_m = (route->guide_m.back() - job.goal_m).norm();
+        const double progress_m = start_m - remaining_m;
+        if (progress_m < std::min(job.sample->view->resolutionM(), settings.tolerance_m)) {
+            return Outcome::SearchFailed;
+        }
     }
 
     // 可选精修的旧轨已经直达目标，无需为仅到达中间点的路径调用优化器。

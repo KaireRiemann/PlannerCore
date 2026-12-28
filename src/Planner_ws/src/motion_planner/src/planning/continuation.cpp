@@ -147,8 +147,15 @@ std::optional<Route> assemble(const Request &job, const Settings &settings,
     Query query{static_cast<std::uint64_t>(std::ceil(until_s * ns_per_s)),
                 static_cast<std::uint64_t>(settings.evidence_s * ns_per_s),
                 settings.half_extent_m + settings.search_margin_m};
+    // 真实目标落在局部预算内时，额外余量不足不能把一个可达终点变成反复逼近的中继点。
+    const auto &map = *job.sample->view;
+    const bool in_range = (job.goal_m - start_m).norm() <= options.horizon_m;
+    const bool tight_goal = in_range && map.checkSegment(job.goal_m, job.goal_m, query) != Verdict::Clear;
+    if (tight_goal) {
+        query.half_extent_m = settings.half_extent_m;
+    }
     auto route = tail(job, options, start_m, query, settings.half_extent_m, stages);
-    if (!route && settings.search_margin_m > 0.0) {
+    if (query.half_extent_m > settings.half_extent_m && !route) {
         query.half_extent_m = settings.half_extent_m;
         route = tail(job, options, start_m, query, settings.half_extent_m, stages);
     }
@@ -240,16 +247,28 @@ std::optional<Route> extend(const Request &job, const Settings &settings,
     const auto &map = *job.sample->view;
     const double excess_m = detour(*route, job, settings);
     const double trigger_m = settings.search.edge_m;
-    if (!prefix.regions.empty() && excess_m > trigger_m && Clock::now() < job.deadline) {
+    const double to_goal_m = (job.goal_m - job.head.col(Location)).norm();
+    const bool local = to_goal_m <= settings.search.horizon_m;
+    const bool misses_goal = local && !route->final && !prefix.regions.empty();
+    const bool winding = excess_m > trigger_m && (!prefix.regions.empty() || local);
+    if ((misses_goal || winding) && Clock::now() < job.deadline) {
         Request fresh = job;
         const auto now = Clock::now();
         fresh.deadline = now + (job.deadline - now) / 2;
         Prefix direct;
         direct.points_m.push_back(job.head.col(Location));
-        auto alternative = assemble(fresh, settings, direct, until_s, stages);
+        // 终点附近允许在真实包络内搜索另一条通道，后端仍保留原软净空。
+        auto comparison = settings;
+        if (local) {
+            comparison.search_margin_m = 0;
+        }
+        auto alternative = assemble(fresh, comparison, direct, until_s, stages);
         ++stages.comparisons;
-        // 至少改善一个栅格，避免在等价通道间来回切换。
-        if (alternative && detour(*alternative, job, settings) + map.resolutionM() < excess_m) {
+
+        // 接通终点最多获得一个栅格的优先量，不能为连通而接受远超旧轨的回绕。
+        const bool completes = alternative && alternative->final && !route->final;
+        const double threshold_m = completes ? excess_m + map.resolutionM() : excess_m - map.resolutionM();
+        if (alternative && detour(*alternative, job, settings) < threshold_m) {
             route = std::move(alternative);
             prefix = std::move(direct);
             ++stages.reroutes;

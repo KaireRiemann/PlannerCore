@@ -329,6 +329,44 @@ void testEmergency() {
             status.phase == Phase::WaitGoal, "explicit reset failed");
 }
 
+/** @brief 验证近处目标命中时等待新证据，禁止在障碍边缘反复提交短轨或误报到达。 */
+void testBlockedGoal() {
+    const Settings settings;
+    Navigation controller(settings);
+    const Position blocked_m(3.5, 0.5, 0.5);
+    controller.setGoal(blocked_m);
+    controller.tick(scene(start_s, true), start_s);
+    const auto &status = controller.status();
+    require(status.phase == Phase::GoalBlocked && !status.planning && !status.executing, "blocked goal launched");
+
+    // 同一目标恢复通行时不要求操作者再次点击。
+    const double retry_s = start_s + settings.replan_s;
+    const auto free = scene(retry_s);
+    controller.tick(free, retry_s);
+    require(status.planning, "goal did not reopen");
+    collectJob(controller, free, retry_s);
+    require(status.scheduled && status.scheduled->route.final && status.generation == 1, "lost reopened goal");
+}
+
+/** @brief 物理包络可达而额外搜索余量受限时，直接使用真实终点。 */
+void testTightGoal() {
+    const auto settings = narrowLimits();
+    Request job;
+    job.sample = scene(start_s);
+    job.goal_m = Position(4.5, 0.75, 0.5);
+    job.head.col(Location) = job.sample->position_m;
+    job.switch_s = start_s + settings.lead_s;
+    job.generation = 1;
+    job.deadline = Clock::now() + std::chrono::seconds(2);
+
+    // 终点邻接一侧未知格，0.20 米可通而 0.34 米不足。
+    Prefix prefix;
+    prefix.points_m.push_back(job.sample->position_m);
+    Stages stages;
+    const auto route = extend(job, settings, prefix, stages);
+    require(route && route->final && route->guide_m.back() == job.goal_m, "missed reachable terminal");
+}
+
 /** @brief 验证旧请求失效、静止确认、暂停取消和地图看门狗。 */
 void testSupervisor() {
     auto settings = narrowLimits();
@@ -383,6 +421,8 @@ int main() {
         testCruiseStop();
         testOffsetStop();
         testSupervisor();
+        testBlockedGoal();
+        testTightGoal();
         testDelayedStop();
         testPendingHandoff();
         testEmergency();

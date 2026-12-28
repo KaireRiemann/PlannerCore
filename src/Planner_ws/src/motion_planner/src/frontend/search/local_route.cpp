@@ -1,5 +1,6 @@
 #include "frontend/search/local_route.hpp"
 #include <algorithm>
+#include <limits>
 #include <queue>
 #include <unordered_map>
 
@@ -40,12 +41,16 @@ struct Hash {
 struct QueueItem {
     GridIndex index;
     double estimate_m;
+    double turn_m = 0.0;
 
     /** @brief 优先处理估计总代价较小的节点。
      * @param other 同一队列中的候选。
      * @return 当前点优先级较低时为真。
      */
     bool operator<(const QueueItem &other) const {
+        if (estimate_m == other.estimate_m) {
+            return turn_m > other.turn_m;
+        }
         return estimate_m > other.estimate_m;
     }
 };
@@ -77,7 +82,7 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
            const SearchOptions &options, Clock::time_point deadline, Route &route) {
     // 格点选在体素交界处，每条边按完整机体复核，首尾保留连续坐标。
     const double spacing = map.resolutionM() * options.coarse_stride;
-    const double heuristic_gain = 1.35;
+    constexpr double frontier_gain = 1.35;
     const int plateau_budget = std::max(1, static_cast<int>(std::ceil(options.horizon_m / spacing)));
     int last_progress = 0;
     const GridIndex root = (start / spacing).array().round().cast<int>();
@@ -124,9 +129,9 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
             route.final = true;
             break;
         }
-        if (from.cost_m >= options.horizon_m - spacing) {
-            // 离目标较近时继续寻找可绕过障碍的完整路线。
-            if (partial_only && closest_m < distance_m - spacing) {
+        if (partial_only && from.cost_m >= options.horizon_m - spacing) {
+            // 只有接力搜索才在视距前沿早停。可连接真实目标时保留全部预算内的邻边。
+            if (closest_m < distance_m - spacing) {
                 break;
             }
             continue;
@@ -158,7 +163,12 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
             const double deviation_m = std::max(0.0, (point - start).norm() - alignment);
             const double bias_m = options.forward.isZero() ? 0.0 : deviation_m * options.edge_m /
                 std::max(options.edge_m, cost_m);
-            pending.push({next, cost_m + bias_m + heuristic_gain * (goal - point).norm()});
+            // 可达终点以欧氏距离作为一致启发，方向仅打破平局。弹出并直连时，
+            // 总路长恰好达到优先队列下界。远端接力仍限时优先向观测前沿推进。
+            const double distance_left_m = (goal - point).norm();
+            const double estimate_m = partial_only ? cost_m + bias_m + frontier_gain * distance_left_m :
+                                                     cost_m + distance_left_m;
+            pending.push({next, estimate_m, bias_m});
         }
     }
 
@@ -175,6 +185,43 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
     }
     std::reverse(route.raw_m.begin(), route.raw_m.end());
     return route.raw_m.size() >= 2;
+}
+
+/** @brief 在原始折点有向无环图上求最短可见折线，避免贪心跨到不利折点。
+ * @param map 搜索时使用的同一只读地图。
+ * @param query 统一机体包络与证据时刻。
+ * @param path 世界系米制原始折点，至少两点。
+ * @return 每个可行节点通向终点的下一下标，起点不可达时为空。
+ */
+std::optional<std::vector<std::size_t>> shortestVisible(const MapView &map, const Query &query,
+                                                        const Path &path) {
+    const std::size_t last = path.size() - 1;
+    std::vector<std::size_t> next(path.size(), last);
+    if (connects(map, query, path.front(), path.back())) {
+        return next;
+    }
+
+    // 由后向前求解，已知后缀最小弧长作为精确下界。等长时保留更远的可见节点。
+    std::vector<double> costs_m(path.size(), std::numeric_limits<double>::infinity());
+    costs_m.back() = 0;
+    for (std::size_t end = last; end > 0; --end) {
+        const std::size_t first = end - 1;
+        for (std::size_t to = last; to > first; --to) {
+            const double cost_m = (path[to] - path[first]).norm() + costs_m[to];
+            if (cost_m >= costs_m[first] || !connects(map, query, path[first], path[to])) {
+                continue;
+            }
+            next[first] = to;
+            costs_m[first] = cost_m;
+            if (to == last) {
+                break;
+            }
+        }
+    }
+    if (!std::isfinite(costs_m.front())) {
+        return std::nullopt;
+    }
+    return next;
 }
 
 }  // namespace
@@ -197,16 +244,17 @@ bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &
     physical.half_extent_m = body_m;
     route.guide_m.clear();
     route.regions.clear();
+    const auto successors = shortestVisible(map, query, route.raw_m);
+    if (!successors) {
+        return false;
+    }
+
+    // 只对最终选中的边做等长分段，CIRI 种子长度与视线范围相互独立。
     route.guide_m.push_back(route.raw_m.front());
     std::size_t first = 0;
     while (first + 1 < route.raw_m.size()) {
         const Position start = route.raw_m[first];
-
-        // 整个视距内先找可扫掠的最远点，再均分为 CIRI 种子。种子长度不限制视距。
-        std::size_t last = route.raw_m.size() - 1;
-        while (last > first && !connects(map, query, start, route.raw_m[last])) {
-            --last;
-        }
+        const std::size_t last = successors->at(first);
         const Position delta = route.raw_m[last] - start;
         const int count = static_cast<int>(std::ceil(delta.norm() / options.edge_m));
         if (count <= 0) {
