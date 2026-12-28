@@ -45,10 +45,15 @@ RiskSet difference(const RiskSet &source, const RiskSet &known) {
 }
 }
 
-Field Stream::restart(const dc::ObstacleMap &obstacles) {
+Field FieldSession::restart(const dc::ObstacleMap &obstacles) {
     auto created = dc::CorridorSession::create(obstacles, {domain_.lower_m, domain_.upper_m}, nativeOptions());
-    if (!created || !created->addSeed(guide_m_)) {
+    if (!created) {
         return {};
+    }
+    for (const auto &path : paths_m_) {
+        if (!created->addSeed(path)) {
+            return {};
+        }
     }
     auto field = created->publish();
     if (!field || !dc::audit(**field, obstacles, dc::AuditMode::DualMultiFace)) {
@@ -58,17 +63,32 @@ Field Stream::restart(const dc::ObstacleMap &obstacles) {
     return *field;
 }
 
-bool Stream::initialize(const nav::MapView &map, const nav::Query &query, const nav::Path &guide_m) {
-    // 只允许一次初始化，跨帧格心有意义的前提是世界坐标、分辨率和机体规格固定。
-    if (session_ || !pieces_.empty()) {
-        return false;
+Field FieldSession::initialize(const nav::MapView &map, const nav::Query &query, const Seeds &paths_m) {
+    if (!paths_m_.empty() || paths_m.empty() || query.until_ns != map.stampNs()) {
+        return {};
     }
+    nav::Path vertices;
+    for (const auto &path : paths_m) {
+        if (path.size() < 2 || path.front() != paths_m.front().front() || path.back() != paths_m.front().back()) {
+            return {};
+        }
+        vertices.insert(vertices.end(), path.begin(), path.end());
+    }
+
+    // 整个联合域一次采集，包含不同通道间的全部未知体素。
     resolution_m_ = map.resolutionM();
     body_m_ = query.half_extent_m;
-    guide_m_ = guide_m;
-    domain_ = nativeDomain(map, query, guide_m);
+    paths_m_ = paths_m;
+    domain_ = nativeDomain(map, query, vertices);
     previous_ = captureRisks(map, query, domain_);
-    original_ = restart(obstaclesFor(map, query, previous_));
+    return restart(obstaclesFor(map, query, previous_));
+}
+
+bool Stream::initialize(const nav::MapView &map, const nav::Query &query, const nav::Path &guide_m) {
+    if (original_ || !pieces_.empty()) {
+        return false;
+    }
+    original_ = fields_.initialize(map, query, {guide_m});
     if (!original_) {
         return false;
     }
@@ -102,7 +122,7 @@ bool Stream::initialize(const nav::MapView &map, const nav::Query &query, const 
     return !pieces_.empty();
 }
 
-Field Stream::advance(const nav::MapView &map, const nav::Query &query, const RiskSet &risks,
+Field FieldSession::advance(const nav::MapView &map, const nav::Query &query, const RiskSet &risks,
                       FrameStats &stats) {
     if (!session_) {
         stats.restarted = true;
@@ -185,23 +205,27 @@ void Stream::compareProofs(const Field &field, bool direct_first, FrameStats &st
     }
 }
 
-FrameStats Stream::step(const nav::MapView &map, const nav::Query &query, bool cold_first) {
+Snapshots FieldSession::refresh(const nav::MapView &map, const nav::Query &query, bool cold_first) {
     // 1. 固定域越窗时丢弃会话，禁止用旧图填充新的未知格。
-    FrameStats stats;
-    stats.pieces = pieces_.size();
+    Snapshots snapshots;
+    if (paths_m_.empty() || query.until_ns != map.stampNs()) {
+        session_.reset();
+        return snapshots;
+    }
+    auto &stats = snapshots.stats;
     const auto window = workspace(map, query);
     stats.in_window = (domain_.lower_m.array() >= window.lower_m.array()).all()
         && (domain_.upper_m.array() <= window.upper_m.array()).all();
     if (!stats.in_window || map.resolutionM() != resolution_m_ || query.half_extent_m != body_m_) {
         session_.reset();
-        return stats;
+        return snapshots;
     }
     const auto capture = nav::Clock::now();
     auto risks = captureRisks(map, query, domain_);
     stats.capture_ms = Milliseconds(nav::Clock::now() - capture).count();
 
     // 2. 从同一份格心集合出发，完整重建和状态更新分别包含索引与审计开销。
-    Field warm;
+    auto &warm = snapshots.updated;
     const auto update = [&]() {
         const auto begin = nav::Clock::now();
         warm = advance(map, query, risks, stats);
@@ -216,7 +240,10 @@ FrameStats Stream::step(const nav::MapView &map, const nav::Query &query, bool c
     }
     const auto begin = nav::Clock::now();
     const auto obstacles = obstaclesFor(map, query, risks);
-    auto cold = dc::generate(guide_m_, obstacles, {domain_.lower_m, domain_.upper_m}, nativeOptions());
+    const dc::Aabb box{domain_.lower_m, domain_.upper_m};
+    auto cold = paths_m_.size() == 1
+        ? dc::generate(paths_m_.front(), obstacles, box, nativeOptions())
+        : dc::generateMultiSeed(paths_m_, obstacles, box, nativeOptions());
     stats.cold_ready = cold && dc::audit(cold->corridor, obstacles, dc::AuditMode::DualMultiFace);
     stats.cold_ms = Milliseconds(nav::Clock::now() - begin).count();
     if (cold_first) {
@@ -225,21 +252,34 @@ FrameStats Stream::step(const nav::MapView &map, const nav::Query &query, bool c
     previous_ = std::move(risks);
 
     // 3. 对增量发布场用独立完整风险实体复审，比较原轨在新旧构造下的可证性。
+    if (stats.cold_ready) {
+        snapshots.rebuilt = std::make_shared<const dc::Corridor>(std::move(cold->corridor));
+    }
+    if (!snapshots.isValid() || (warm && !dc::audit(*warm, obstacles, dc::AuditMode::DualMultiFace))) {
+        throw std::runtime_error("incremental map audit mismatch");
+    }
+    return snapshots;
+}
+
+FrameStats Stream::step(const nav::MapView &map, const nav::Query &query, bool cold_first) {
+    auto snapshots = fields_.refresh(map, query, cold_first);
+    auto &stats = snapshots.stats;
+    stats.pieces = pieces_.size();
+    if (!stats.in_window) {
+        return stats;
+    }
     stats.map_clear = std::all_of(pieces_.begin(), pieces_.end(), [&](const auto &piece) {
         return sweep(map, query, piece.controls);
     });
     if (stats.cold_ready) {
-        const auto rebuilt = std::make_shared<const dc::Corridor>(std::move(cold->corridor));
+        const auto &rebuilt = snapshots.rebuilt;
         stats.cold_clear = std::all_of(pieces_.begin(), pieces_.end(), [&](const auto &piece) {
             const auto proof = prove(rebuilt, piece.controls);
             return proof && proof.field_certified && proof.polytope_certified;
         });
     }
-    if (warm) {
-        if (!dc::audit(*warm, obstacles, dc::AuditMode::DualMultiFace)) {
-            throw std::runtime_error("incremental map audit mismatch");
-        }
-        compareProofs(warm, cold_first, stats);
+    if (snapshots.updated) {
+        compareProofs(snapshots.updated, cold_first, stats);
     }
     if (!stats.isValid()) {
         throw std::runtime_error("cross-frame proof mismatch");
