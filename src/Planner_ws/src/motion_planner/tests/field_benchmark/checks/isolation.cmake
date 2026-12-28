@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 # 用同一次构建的对照入口校验检测能力，避免符号表失效导致假通过。
-foreach(binary IN ITEMS NATIVE UPDATES GLOBAL_PLANNER CONTROL)
+foreach(binary IN ITEMS NATIVE UPDATES GLOBAL_PLANNER EDGES CHOICES ROLLING CONTROL)
     execute_process(COMMAND "${NM}" -C "${${binary}}" RESULT_VARIABLE status OUTPUT_VARIABLE symbols)
     if(NOT status EQUAL 0)
         message(FATAL_ERROR "Cannot inspect ${binary}")

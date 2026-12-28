@@ -42,6 +42,7 @@ endforeach()
 add_test(NAME native_link_check COMMAND ${CMAKE_COMMAND}
     -DNM=${CMAKE_NM} -DNATIVE=$<TARGET_FILE:forest_native> -DUPDATES=$<TARGET_FILE:forest_updates>
     -DGLOBAL_PLANNER=$<TARGET_FILE:forest_global>
+    -DEDGES=$<TARGET_FILE:forest_edges> -DCHOICES=$<TARGET_FILE:forest_choices> -DROLLING=$<TARGET_FILE:forest_rolling>
     -DCONTROL=$<TARGET_FILE:forest_compare> -P ${CMAKE_CURRENT_SOURCE_DIR}/checks/isolation.cmake)
 
 add_executable(field_mesh checks/mesh.cpp)
@@ -66,3 +67,7 @@ target_link_options(forest_choices PRIVATE -Wl,--gc-sections)
 add_executable(field_handoff checks/handoff.cpp)
 target_link_libraries(field_handoff PRIVATE forest_solver)
 add_test(NAME field_handoff COMMAND field_handoff)
+
+add_executable(forest_rolling runtime/fifth/rolling.cpp streaming/session.cpp)
+target_link_libraries(forest_rolling PRIVATE forest_replay)
+target_link_options(forest_rolling PRIVATE -Wl,--gc-sections)
