@@ -1,4 +1,5 @@
 #include "planning/continuation.hpp"
+#include "optimization/cost/arc_length.hpp"
 #include "optimization/parameterization/guide.hpp"
 #include "optimization/solver/verified.hpp"
 
@@ -261,6 +262,11 @@ Outcome generate(const Request &job, const Settings &settings, Prefix prefix, Re
     // 引导绕开了未证实格，平滑时也应尽量保留这部分余量，避免贴着体素边缘切弯。
     constexpr double minimum_soft_margin_m = 0.035;
     soft.policy.soft_margin_m = std::max(minimum_soft_margin_m, settings.search_margin_m);
+
+    // 将一米弧长折算成巡航同等距离的时间代价。积分仅用于择优，不替代凸包硬验证。
+    const double cost_per_m = soft.policy.weights.time / settings.cruise_m_s;
+    soft.integrals.push_back(optimization::arcLength(cost_per_m, settings.cruise_m_s));
+    soft.policy.intervals = degree;
     soft.policy.speed_m_s = std::min(reserve * settings.max_speed_m_s, settings.cruise_m_s);
     soft.policy.acceleration_m_s2 *= reserve;
     soft.policy.jerk_m_s3 *= reserve;

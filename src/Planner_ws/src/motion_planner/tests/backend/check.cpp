@@ -1,4 +1,5 @@
 #include "cases.hpp"
+#include "optimization/cost/arc_length.hpp"
 #include "conditioning.hpp"
 #include "continuation.hpp"
 #include "verified.hpp"
@@ -49,6 +50,7 @@ void differentiate(Mode mode, Index pieces) {
     problem.policy.weights.attraction = 11.0;
     problem.policy.weights.time_ratio = 7.0;
     problem.integrals.push_back(tracking);
+    problem.integrals.push_back(arcLength(2.0, problem.policy.speed_m_s));
     problem.events.push_back({problem.guide.durations_s.sum() * 0.76, tracking});
 
     // 正负时间坐标都离开零点，内点也偏离正则中心。
