@@ -41,6 +41,7 @@ endforeach()
 
 add_test(NAME native_link_check COMMAND ${CMAKE_COMMAND}
     -DNM=${CMAKE_NM} -DNATIVE=$<TARGET_FILE:forest_native> -DUPDATES=$<TARGET_FILE:forest_updates>
+    -DGLOBAL_PLANNER=$<TARGET_FILE:forest_global>
     -DCONTROL=$<TARGET_FILE:forest_compare> -P ${CMAKE_CURRENT_SOURCE_DIR}/checks/isolation.cmake)
 
 add_executable(field_mesh checks/mesh.cpp)
