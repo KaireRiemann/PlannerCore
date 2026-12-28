@@ -1,0 +1,66 @@
+[
+    {
+        "goal_m": [
+            14.0,
+            0.0,
+            2.0
+        ],
+        "generation": 1,
+        "sequence": 65,
+        "min_clearance_lower_m": 0.3982292637023266,
+        "replans": 69,
+        "replacements": 64,
+        "brakes": 0,
+        "revoked": 0,
+        "joins": 64,
+        "max_join_error": 3.015454552723895e-11
+    },
+    {
+        "goal_m": [
+            16.0,
+            0.0,
+            2.3
+        ],
+        "generation": 2,
+        "sequence": 66,
+        "min_clearance_lower_m": 1.375057878494261,
+        "replans": 69,
+        "replacements": 64,
+        "brakes": 0,
+        "revoked": 0,
+        "joins": 64,
+        "max_join_error": 3.015454552723895e-11
+    },
+    {
+        "goal_m": [
+            17.0,
+            0.0,
+            2.0
+        ],
+        "generation": 3,
+        "sequence": 67,
+        "min_clearance_lower_m": 1.3033413579373885,
+        "replans": 69,
+        "replacements": 64,
+        "brakes": 0,
+        "revoked": 0,
+        "joins": 64,
+        "max_join_error": 3.015454552723895e-11
+    },
+    {
+        "goal_m": [
+            13.0,
+            -5.0,
+            2.0
+        ],
+        "generation": 4,
+        "sequence": 86,
+        "min_clearance_lower_m": 0.6053670317533777,
+        "replans": 93,
+        "replacements": 82,
+        "brakes": 0,
+        "revoked": 0,
+        "joins": 82,
+        "max_join_error": 7.856471029299428e-11
+    }
+]
