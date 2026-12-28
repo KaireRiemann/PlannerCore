@@ -1,4 +1,5 @@
 #include "curvature/inverse.hpp"
+#include "curvature/trust.hpp"
 #include "certification/schedule.hpp"
 #include "planning/flight.hpp"
 #include <DiffCorridor.hpp>
@@ -37,7 +38,7 @@ opt::Differential fieldLoss(const dc::Corridor &field, const nav::Position &poin
 }
 
 Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdown &report,
-               std::optional<opt::Sample> *active) {
+               ActiveSet *active) {
     constexpr double reserve = 0.97;
     Problem soft = hard;
     auto &policy = soft.policy;
@@ -67,7 +68,10 @@ Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdow
             const double previous = report.peak_excess[opt::Position];
             const auto term = fieldLoss(*field, point.state[opt::Position], loss, hint, report);
             if (active && report.peak_excess[opt::Position] > previous) {
-                *active = point;
+                active->deepest = point;
+            }
+            if (active && active->multi) {
+                active->observe(point, term.cost);
             }
             return term;
         });
@@ -90,7 +94,8 @@ Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mo
     opt::Breakdown terms;
     opt::Variables state;
     Problem::Curve::Gradient gradient;
-    std::optional<opt::Sample> active;
+    ActiveSet active;
+    active.multi = strategy.metric == Metric::Woodbury;
     const auto soft = soften(problem, mode, field, extra, &active);
     opt::Objective<degree> objective(soft);
     const bool requires_field = mode == Mode::Field || mode == Mode::Compact;
@@ -112,7 +117,8 @@ Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mo
     // 连续稳定判据与延迟历史共用同一个接受流。
     using Milliseconds = std::chrono::duration<double, std::milli>;
     const auto accept = [&](const opt::Solution &step) {
-        return schedule.accept(step, state, terms, objective.curve());
+        const auto stop = schedule.accept(step, state, terms, objective.curve());
+        return strategy.stable_exit ? stop : std::nullopt;
     };
 
     // 正交选择时空耦合与场曲率策略，标量对照不构造成对逆算子。
@@ -128,9 +134,11 @@ Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mo
         };
     }
 
-    // 相同求值上限和线搜索，报告实际用量，所有接受点含种子均参与选优。
+    // 统一预算及初值，信赖域分支仅替换步长与接受策略。
     const auto initial = coordinates.encode(problem.guide);
-    const auto solution = opt::minimize(coordinates, initial, options.budget, evaluate, accept, inverse);
+    const auto solution = strategy.trust
+        ? trustMinimize(coordinates, initial, options.budget, evaluate, accept, inverse, result.trust)
+        : opt::minimize(coordinates, initial, options.budget, evaluate, accept, inverse);
     schedule.finish();
     record.stop = solution.stop;
     record.iterations = solution.iterations;

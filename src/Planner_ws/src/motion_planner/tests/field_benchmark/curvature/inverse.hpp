@@ -12,7 +12,7 @@ namespace forest {
 Eigen::Matrix3d spatialCurvature(const Field &field, const opt::Vector &point_m,
                                  const opt::Policy &loss, Metric metric);
 
-/** 串行使用原 Jump 耦合逆度量，对最深激活样本施加谱截断的低秩更新。 */
+/** 串行使用原 Jump 耦合逆度量，对激活区域施加谱截断的低秩更新。 */
 class FieldInverse {
     const Problem &hard_;
     const opt::Coordinates &coordinates_;
@@ -43,6 +43,16 @@ class FieldInverse {
     std::optional<opt::Decision> correct(const opt::Solution &step, const opt::Variables &state,
                                          const opt::Sample &sample, const opt::Decision &base);
 
+    /** @brief 将多个空间正主方向联合拉回时空决策，按共享能量分解作 Woodbury 校正。
+     * @param step 当前已接受的无量纲步。
+     * @param state 同步的米制内点和时长。
+     * @param active 每段每个激活区间的最深样本。
+     * @param base 原始耦合逆作用。
+     * @return 有效的联合修正，无正方向时为空，数值失败抛异常。
+     */
+    std::optional<opt::Decision> multiple(const opt::Solution &step, const opt::Variables &state,
+                                          const ActiveSet &active, const opt::Decision &base);
+
 public:
     /** @brief 冻结每次求解的混合度量及软限。
      * @param hard 硬问题，借用至求解结束。
@@ -58,13 +68,13 @@ public:
     /** @brief 在 L-BFGS 两轮递推间作用于当前无量纲方向。
      * @param curve 已接受轨迹。
      * @param state 同步的世界系内点及秒制时长。
-     * @param sample 最大正残差采样，无激活时为空。
+     * @param active 与当前步同步的激活区域及最深点。
      * @param step 已接受的求解状态。
      * @param input 首轮递推载荷。
      * @return 正功方向，耦合度量失效时为空并由原框架回退。
      */
     std::optional<opt::Decision> apply(const Problem::Curve &curve, const opt::Variables &state,
-                                       const std::optional<opt::Sample> &sample, const opt::Solution &step,
+                                       const ActiveSet &active, const opt::Solution &step,
                                        const opt::Decision &input);
 };
 }

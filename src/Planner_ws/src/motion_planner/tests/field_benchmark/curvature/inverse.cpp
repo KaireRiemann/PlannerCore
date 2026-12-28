@@ -95,11 +95,11 @@ std::optional<opt::Decision> FieldInverse::correct(const opt::Solution &step, co
 }
 
 std::optional<opt::Decision> FieldInverse::apply(const Problem::Curve &curve, const opt::Variables &state,
-                                                 const std::optional<opt::Sample> &sample,
+                                                 const ActiveSet &active,
                                                  const opt::Solution &step, const opt::Decision &input) {
     const auto previous = trial_.solution.metric.fallbacks;
     const auto base = energy_.apply(curve, coordinates_, step, input, trial_.solution.metric);
-    if (!base || !sample || metric_ == Metric::Coupled || previous != trial_.solution.metric.fallbacks) {
+    if (!base || !active.deepest || metric_ == Metric::Coupled || previous != trial_.solution.metric.fallbacks) {
         return base;
     }
 
@@ -107,7 +107,9 @@ std::optional<opt::Decision> FieldInverse::apply(const Problem::Curve &curve, co
     auto &stats = trial_.curvature;
     ++stats.active;
     try {
-        const auto corrected = correct(step, state, *sample, *base);
+        const auto corrected = metric_ == Metric::Woodbury
+            ? multiple(step, state, active, *base)
+            : correct(step, state, *active.deepest, *base);
         if (corrected && corrected->allFinite() && corrected->dot(input) > 0) {
             ++stats.updates;
             return corrected;
