@@ -69,6 +69,18 @@ public:
      */
     std::optional<Mission> locate(const nav::Position &start_m, const nav::Position &goal_m) const;
 
+    /** @brief 将非格点接管位置接回当前可达分量，终点保持不变。
+     * @param map 同一帧冻结证据。
+     * @param body 生成图时的机体查询。
+     * @param start_m 非零边界的世界系实际位置（米）。
+     * @param goal_m 原固定世界格点终点（米）。
+     * @param count 最大分支数。
+     * @return 重新扫掠的完整折线，端点无证或局部无法接入时为空。
+     */
+    std::vector<nav::Path> reconnect(const nav::MapView &map, const nav::Query &body,
+                                     const nav::Position &start_m, const nav::Position &goal_m,
+                                     int count) const;
+
     /** @brief 固定方向配对，从连通分量选取跨局部时域的任务，不看走廊或优化结果。
      * @return 不重复的无向任务，每对端点相距严格大于局部距离上限。
      */

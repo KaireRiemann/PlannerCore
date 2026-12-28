@@ -183,4 +183,44 @@ std::vector<nav::Path> Roadmap::seeds(const nav::MapView &map, const nav::Query 
     }
     return paths;
 }
+
+std::vector<nav::Path> Roadmap::reconnect(const nav::MapView &map, const nav::Query &body,
+                                          const nav::Position &start_m, const nav::Position &goal_m,
+                                          int count) const {
+    const auto goal = std::find(points_m_.begin(), points_m_.end(), goal_m);
+    if (goal == points_m_.end() || map.checkSegment(start_m, start_m, body) != nav::Verdict::Clear) {
+        return {};
+    }
+
+    // 仅搜索一格体对角线以内的可见接入点。拒绝跨越遮挡吸附起点。
+    double limit_m = std::sqrt(double(start_m.size())) * map.resolutionM();
+    std::optional<Mission> mission;
+    const auto end = static_cast<std::size_t>(goal - points_m_.begin());
+    for (std::size_t vertex = 0; vertex < size(); ++vertex) {
+        const double distance_m = (points_m_[vertex] - start_m).norm();
+        if (vertex == end || distance_m > limit_m) {
+            continue;
+        }
+        if (map.checkSegment(start_m, points_m_[vertex], body) == nav::Verdict::Clear) {
+            mission = Mission{vertex, end};
+            limit_m = distance_m;
+        }
+    }
+    if (!mission) {
+        return {};
+    }
+
+    // 将实际起点加入折线后再做直连和去重，禁止把格点当成交接位置。
+    std::vector<nav::Path> paths;
+    for (auto &path : seeds(map, body, *mission, count)) {
+        if (start_m != path.front()) {
+            path.insert(path.begin(), start_m);
+        }
+        auto guide = simplify(map, body, path);
+        if (!guide.empty() && std::find(paths.begin(), paths.end(), guide) == paths.end()) {
+            paths.push_back(std::move(guide));
+        }
+    }
+    return paths;
+}
 }
