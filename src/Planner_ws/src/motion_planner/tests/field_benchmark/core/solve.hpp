@@ -17,6 +17,7 @@ struct Strategy {
     Metric metric = Metric::Scalar;
     bool trust = false;
     bool stable_exit = true;
+    int evaluations = opt::Budget{}.evaluations;
 
     /** @brief 限定可重放的二阶模式。
      * @return 度量与证明枚举均由实验表支持时为真。
@@ -24,7 +25,7 @@ struct Strategy {
     bool isValid() const {
         const bool supported = proof == ProofMode::Reference || proof == ProofMode::Hierarchy
             || proof == ProofMode::Reuse;
-        return supported && (metric == Metric::Scalar || metric == Metric::Coupled
+        return supported && evaluations > 0 && (metric == Metric::Scalar || metric == Metric::Coupled
             || metric == Metric::Outer || metric == Metric::Analytic || metric == Metric::Woodbury);
     }
 };

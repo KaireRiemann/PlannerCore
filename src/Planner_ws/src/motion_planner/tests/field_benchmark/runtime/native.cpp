@@ -11,6 +11,7 @@
 namespace forest {
 namespace {
 using Milliseconds = std::chrono::duration<double, std::milli>;
+enum class Experiment { Native, Compare, Fixed };
 enum class Source { Native, Hull, Imported };
 
 struct Arm {
@@ -19,17 +20,18 @@ struct Arm {
     Metric metric;
     bool trust = false;
     bool stable_exit = true;
+    int evaluations = opt::Budget{}.evaluations;
 
     /** @brief 检查静态实验表，拒绝无场的曲率请求。
      * @return 名称和几何来源可供该策略使用时为真。
      */
     bool isValid() const {
-        return name && *name && (source != Source::Hull || metric == Metric::Coupled);
+        return name && *name && evaluations > 0 && (source != Source::Hull || metric == Metric::Coupled);
     }
 };
 
-constexpr Arm baseline{"native", Source::Native, Metric::Coupled};
-constexpr std::array arms{
+const Arm baseline{"native", Source::Native, Metric::Coupled};
+const std::array arms{
     baseline,
     Arm{"single", Source::Native, Metric::Analytic},
     Arm{"multi", Source::Native, Metric::Woodbury},
@@ -43,6 +45,17 @@ constexpr std::array arms{
     Arm{"hull", Source::Hull, Metric::Coupled},
     Arm{"imported", Source::Imported, Metric::Coupled},
     Arm{"imported_multi", Source::Imported, Metric::Woodbury, true}
+};
+
+// 第二阶段原生耦合求解器的评估次数中位数取整到十次，统一限制所有步长策略。
+constexpr int short_budget = 160;
+const std::array fixed_arms{
+    Arm{"native_fixed", Source::Native, Metric::Coupled, false, false, short_budget},
+    Arm{"single_fixed", Source::Native, Metric::Analytic, false, false, short_budget},
+    Arm{"multi_fixed", Source::Native, Metric::Woodbury, false, false, short_budget},
+    Arm{"trust_fixed", Source::Native, Metric::Coupled, true, false, short_budget},
+    Arm{"single_trust_fixed", Source::Native, Metric::Analytic, true, false, short_budget},
+    Arm{"multi_trust_fixed", Source::Native, Metric::Woodbury, true, false, short_budget}
 };
 
 struct Scene {
@@ -151,7 +164,8 @@ void execute(const Arm &arm, const Scene &scene, const Problem &problem, const n
     if (ready) {
         const opt::SolveOptions options;
         const opt::Coordinates coordinates(hard, options.minimum_s, options.scales);
-        const Strategy strategy{ProofMode::Reuse, true, arm.metric, arm.trust, arm.stable_exit};
+        const Strategy strategy{ProofMode::Reuse, true, arm.metric, arm.trust,
+                                arm.stable_exit, arm.evaluations};
         trial = solve(hard, coordinates, hull ? Mode::Hull : Mode::Field, field, strategy);
     }
     if (prefix.empty()) {
@@ -181,9 +195,13 @@ void execute(const Arm &arm, const Scene &scene, const Problem &problem, const n
  * @param frame 录包中的扫描序号。
  * @param map 固定地图。
  * @param origin 世界系传感器位置（米）。
- * @param compare 显式开启 CIRI 对照与二阶消融。
+ * @param experiment 独立运行、含 CIRI 的对照或原生等预算消融。
  */
-void runFrame(int frame, const nav::MapView &map, const nav::Position &origin, bool compare) {
+void runFrame(int frame, const nav::MapView &map, const nav::Position &origin, Experiment experiment) {
+    const bool compare = experiment == Experiment::Compare;
+    const bool measure = experiment != Experiment::Native;
+    const Arm *table = compare ? arms.data() : fixed_arms.data();
+    const auto count = compare ? arms.size() : fixed_arms.size();
     constexpr int headings = 24;
     constexpr int repetitions = 8;
     constexpr double target_m = 9;
@@ -215,8 +233,8 @@ void runFrame(int frame, const nav::MapView &map, const nav::Position &origin, b
             << guide->final << ',' << problem.corridors.size() << ',' << (guide->points_m.back() - origin).norm() << ',';
 
         // 2. 独立模式只执行一次原生规划。消融模式包含预热并平衡两种构造器的执行顺序。
-        const int last = compare ? repetitions : 1;
-        for (int round = compare ? 0 : 1; round <= last; ++round) {
+        const int last = measure ? repetitions : 1;
+        for (int round = measure ? 0 : 1; round <= last; ++round) {
             Scene scene;
             const bool control_first = compare && (round + ray) % 2 == 0;
             if (control_first) {
@@ -227,9 +245,12 @@ void runFrame(int frame, const nav::MapView &map, const nav::Position &origin, b
                 addControl(map, body, *guide, scene);
             }
             const auto prefix = round == 0 ? std::string{} : key.str() + std::to_string(round) + ",";
-            const std::size_t count = compare ? arms.size() : 1;
+            if (!measure) {
+                execute(baseline, scene, problem, map, body, prefix);
+                continue;
+            }
             for (std::size_t slot = 0; slot < count; ++slot) {
-                const auto &arm = compare ? arms[(slot + round + ray) % count] : baseline;
+                const auto &arm = table[(slot + round + ray) % count];
                 execute(arm, scene, problem, map, body, prefix);
             }
         }
@@ -246,9 +267,13 @@ void runFrame(int frame, const nav::MapView &map, const nav::Position &origin, b
 int main(int argc, char **argv) {
     constexpr int scan_index = 1;
     constexpr int option_index = 2;
-    const bool compare = argc == option_index + 1 && std::string(argv[option_index]) == "--compare";
-    if (argc != option_index && !compare) {
-        std::cerr << "usage: forest_native SCANS [--compare]\n";
+    auto experiment = forest::Experiment::Native;
+    if (argc == option_index + 1 && std::string(argv[option_index]) == "--compare") {
+        experiment = forest::Experiment::Compare;
+    } else if (argc == option_index + 1 && std::string(argv[option_index]) == "--budget") {
+        experiment = forest::Experiment::Fixed;
+    } else if (argc != option_index) {
+        std::cerr << "usage: forest_native SCANS [--compare|--budget]\n";
         return EXIT_FAILURE;
     }
     try {
@@ -257,8 +282,8 @@ int main(int argc, char **argv) {
                      "solve_ms,verify_ms,metric_ms,iterations,evaluations,stop,field_passes,max_rank,"
                      "multi_updates,metric_reject,rejects,shrinks,expands,status,best_step,duration_s,"
                      "length_m,snap,physical,peak_v,peak_a,peak_j,extra_m,constraint_excess_m\n";
-        forest::replay(argv[scan_index], [compare](int frame, const auto &map, const auto &origin) {
-            forest::runFrame(frame, map, origin, compare);
+        forest::replay(argv[scan_index], [experiment](int frame, const auto &map, const auto &origin) {
+            forest::runFrame(frame, map, origin, experiment);
         });
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

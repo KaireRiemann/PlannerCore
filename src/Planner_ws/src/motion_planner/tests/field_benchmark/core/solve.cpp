@@ -89,7 +89,8 @@ Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mo
     const auto start = nav::Clock::now();
     Trial result;
     auto &record = result.solution;
-    const opt::SolveOptions options;
+    opt::SolveOptions options;
+    options.budget.evaluations = strategy.evaluations;
     opt::Breakdown extra;
     opt::Breakdown terms;
     opt::Variables state;
