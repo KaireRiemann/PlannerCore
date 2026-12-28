@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <vector>
+#include <unordered_map>
 
 namespace mapping {
 class Mapper;
@@ -20,6 +21,7 @@ constexpr std::size_t septic_degree = 7;
 using SepticPiece = std::array<Position, septic_degree + 1>;
 
 enum class Cell { Outside, Unknown, Occupied, RecentHit, Unverified, Expired, Free };
+enum class StaticHold { Disabled, SensorNeighborhood };
 enum class Verdict { Clear, Blocked, Indeterminate };
 
 /** 世界系轴对齐闭盒，单位 m。走廊盒描述机体参考点的可选位置。 */
@@ -70,9 +72,11 @@ public:
      * @param source 已成功融合带时间戳扫描的地图，仅构造时借用，期间禁止写入。
      * @param previous_static 仅静态、单层场景可选的同一 Mapper 上一帧，非所有权借用至构造结束。
      * 仅连续在窗且仍严格空闲的体素可保留原始观测时刻，不延长证据寿命。
+     * @param hold 仅静态单层仿真可在连续近场内暂停既有空闲证据老化，默认关闭。
      * @throws std::invalid_argument 未启用观测、无有效采样时间或窗口不可用。
      */
-    explicit MapView(const Mapper &source, const MapView *previous_static = nullptr);
+    explicit MapView(const Mapper &source, const MapView *previous_static = nullptr,
+                     StaticHold hold = StaticHold::Disabled);
 
     /** @brief 获取当前 Mapper 生命周期内的扫描序号。
      * @return 观测帧递增序号，重建地图后重新计数。
@@ -220,6 +224,14 @@ private:
     Verdict scan(const Box &region, const Query &query,
                  const std::optional<std::array<Position, 2>> &segment) const;
 
+    /** @brief 记录严格空闲格连续进入静态雷达近场的时间，不改动原始实测时戳。
+     * @param origin_m 当前激光原点，世界系米。
+     * @param blind_m 非负盲区半径（米），外加一格覆盖斜穿体素。
+     * @param previous 同一地图的相邻快照，只在本次构造中借用，首帧或断帧为空。
+     */
+    void holdNearField(const Position &origin_m, double blind_m, const MapView *previous);
+
+    std::unordered_map<std::size_t, std::uint64_t> near_since_ns_;
     GridIndex lower_ = GridIndex::Zero();
     GridIndex upper_ = GridIndex::Zero();
     double resolution_m_ = 0;

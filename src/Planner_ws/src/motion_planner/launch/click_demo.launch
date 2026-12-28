@@ -1,5 +1,6 @@
 <launch>
   <!-- 独立仿真 master。渲染器只接收理想执行器命令，真值不接入规划。 -->
+  <arg name="hold_static_near_field" default="true"/>
   <arg name="log_frame_stats" default="false"/>
   <arg name="rviz" default="true"/>
   <arg name="height_m" default="2.0"/>
@@ -22,6 +23,7 @@
     <arg name="log_frame_stats" value="$(arg log_frame_stats)"/>
     <arg name="runtime_type" value="navigation_node"/>
     <arg name="retain_static_evidence" value="true"/>
+    <arg name="hold_static_near_field" value="$(arg hold_static_near_field)"/>
     <arg name="has_body_velocity" value="true"/>
     <arg name="publish_forest_tf" value="true"/>
     <arg name="database" value=":memory:"/>

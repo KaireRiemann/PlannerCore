@@ -48,6 +48,29 @@ const char *outcome(Outcome result) {
     return "ERROR";
 }
 
+/** @brief 诊断起点或目标的机体净空，不影响规划许可。
+ * @param map 本周期冻结地图。
+ * @param point_m 世界系机体中心（米）。
+ * @param query 当前证据时效和真实机体包络。
+ * @return 静态诊断文本，区分越窗、命中、证据过期和当前缺证。
+ */
+const char *areaStatus(const MapView &map, const Position &point_m, Query query) {
+    if (!map.locate(point_m)) {
+        return "OUTSIDE_WINDOW";
+    }
+    const auto verdict = map.checkSegment(point_m, point_m, query);
+    if (verdict == Verdict::Clear) {
+        return "CLEAR";
+    }
+    if (verdict == Verdict::Blocked) {
+        return "BLOCKED";
+    }
+
+    // 仅为区分过期和从未证实的格子，忽略时效的查询结果绝不进入求解或执行。
+    query.evidence_age_ns = query.until_ns;
+    return map.checkSegment(point_m, point_m, query) == Verdict::Clear ? "EXPIRED" : "UNVERIFIED";
+}
+
 /** @brief 复制世界系三维坐标。
  * @param value 世界系位置（米）。
  * @return 独立的 ROS 点消息。
@@ -203,13 +226,8 @@ void Interface::report(const Sample &sample, double now_s) {
     if (seeking && status.goal_m && sample && sample->view) {
         const Query query{static_cast<std::uint64_t>(std::ceil((now_s + settings_.lead_s) * ns_per_s)),
                           static_cast<std::uint64_t>(settings_.evidence_s * ns_per_s), settings_.half_extent_m};
-        const auto &goal = *status.goal_m;
-        const auto verdict = sample->view->checkSegment(goal, goal, query);
-        if (verdict == Verdict::Blocked) {
-            line << " goal_area=BLOCKED";
-        } else if (verdict == Verdict::Indeterminate) {
-            line << " goal_area=UNVERIFIED";
-        }
+        line << " start_area=" << areaStatus(*sample->view, sample->position_m, query)
+             << " goal_area=" << areaStatus(*sample->view, *status.goal_m, query);
     }
     if (status.goal_m && status.plan_ms > 0) {
         line << " last_solve=" << outcome(status.last) << " " << status.plan_ms << "ms"

@@ -21,6 +21,8 @@ from click_forest import SETTLE_S, TIMEOUT_S, WORLD, clearance, load_scene, xyz
 GOALS_M = [(14.0, 0.0, 2.0), (16.0, 0.0, 2.3), (17.0, 0.0, 2.0), (13.0, -5.0, 2.0)]
 LONG_GOALS_M = [(36.0, 0.0, 2.0), (-18.0, -3.0, 2.0), (36.0, -9.0, 2.3)]
 REPEAT_GOALS_M = [(14.0, 0.0, 2.0), (14.0, 0.0, 2.0), (0.0, 0.0, 2.0)]
+HOVER_GOALS_M = [(18.4014, -1.59064, 2.0), (40.2727, -4.41998, 2.0)]
+HOVER_S = 7.2
 POSITION_M = 0.15
 SPEED_M_S = 0.10
 
@@ -136,11 +138,12 @@ def summarize(events):
                 prepared=Counter(event.backup_pieces for event in jobs if event.outcome == "READY"))
 
 
-def run(goals=GOALS_M, cycles_path=None, planar=False):
+def run(goals=GOALS_M, cycles_path=None, planar=False, hover_s=0.0):
     """@brief 在未接收过目标的会话中依次飞往给定目的地。
     @param goals 按顺序下发的世界系米制目标。
     @param cycles_path 可选的逐作业 CSV 文件路径。
     @param planar 是否用 RViz 点击话题，所有目标的验证高度必须与仿真设置相同。
+    @param hover_s 各段间悬停时长（秒），不计入下一段飞行时间。
     @return 各段累计状态及独立森林点云净空下界，失败抛异常。
     """
     scene = load_scene()
@@ -170,6 +173,8 @@ def run(goals=GOALS_M, cycles_path=None, planar=False):
     continuity = ("max_position_error_m", "max_velocity_error_m_s", "max_acceleration_error_m_s2",
                   "max_jerk_error_m_s3")
     for generation, target_m in enumerate(goals, start=1):
+        if generation > 1 and hover_s > 0:
+            rospy.sleep(hover_s)
         previous = status
         arrival = visit(publisher, reports, samples, generation, target_m)
         if not arrival.is_valid():
@@ -205,6 +210,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--repeat-click", action="store_true", help="按默认高度重复点击同一点后返回起点")
+    mode.add_argument("--hover", action="store_true", help="复现非栅格目标悬停后再飞 22.05 米")
     mode.add_argument("--long", action="store_true", help="连续三段跨雷达量程的长航程任务")
     parser.add_argument("--cycles", help="输出每个诊断周期的 CSV 文件")
     arguments = parser.parse_args(rospy.myargv()[1:])
@@ -212,5 +218,8 @@ if __name__ == "__main__":
     goals_m = LONG_GOALS_M if arguments.long else GOALS_M
     if arguments.repeat_click:
         goals_m = REPEAT_GOALS_M
-    result = run(goals_m, arguments.cycles, planar=arguments.repeat_click)
+    if arguments.hover:
+        goals_m = HOVER_GOALS_M
+    result = run(goals_m, arguments.cycles, planar=arguments.repeat_click or arguments.hover,
+                 hover_s=HOVER_S if arguments.hover else 0.0)
     print(json.dumps(result, allow_nan=False))

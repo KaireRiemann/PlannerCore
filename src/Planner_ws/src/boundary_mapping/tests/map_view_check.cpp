@@ -171,6 +171,36 @@ void checkStaticEvidence() {
     require(restored.inspect({1, 0, 0}, {stamp_ns + 4, age_ns, 0}) != Cell::Free, "restored prior");
 }
 
+/** @brief 静态近场仅暂停已经证实的连续近场格老化，不能复活远处或未知格。 */
+void checkStaticHold() {
+    auto config = testConfig();
+    config.observation_frames = 1;
+    mapping::Mapper mapper(config, ":memory:", "near_hold");
+    constexpr auto mode = StaticHold::SensorNeighborhood;
+    mapper.integrate(origin_m, std::vector<mapping::Point>(10, background_m), stamp_ns);
+    const MapView first(mapper, nullptr, mode);
+
+    // 跨过证据有效期后，检查真实近场、远场、未来使用时刻三种情况。
+    const auto later_ns = stamp_ns + 2 * age_ns;
+    mapper.integrate(origin_m, {}, later_ns);
+    const MapView hovered(mapper, &first, mode);
+    const Query current{later_ns, age_ns, 0};
+    require(hovered.inspect({1, 0, 0}, current) == Cell::Free, "lost static launch point");
+    require(hovered.inspect({3, 0, 0}, current) == Cell::Expired, "held distant cell");
+    require(hovered.inspect({1, 1, 0}, current) != Cell::Free, "invented clear cell");
+    require(hovered.inspect({1, 0, 0}, {later_ns + age_ns + 1, age_ns, 0}) == Cell::Expired, "future use");
+
+    // 新进入近场的旧格不能恢复，离开近场立刻回到原始时间。
+    mapper.integrate({3.5, 0.5, 0.5}, {}, later_ns + 1);
+    const MapView moved(mapper, &hovered, mode);
+    const Query shifted{later_ns + 1, age_ns, 0};
+    require(moved.inspect({3, 0, 0}, shifted) == Cell::Expired, "revived stale cell");
+    require(moved.inspect({1, 0, 0}, shifted) == Cell::Expired, "age leaked after departure");
+    mapper.integrate(origin_m, {{1.5, 0.5, 0.5}}, later_ns + 2);
+    const MapView changed(mapper, &moved, mode);
+    require(changed.inspect({1, 0, 0}, {later_ns + 2, age_ns, 0}) == Cell::RecentHit, "masked near hit");
+}
+
 /** @brief 确认强空闲后的新命中立即阻挡，并且细层不完整时不能通行。 */
 void checkHits() {
     for (bool fine : {false, true}) {
@@ -202,6 +232,7 @@ int main() {
         checkHistory();
         checkHits();
         checkStaticEvidence();
+        checkStaticHold();
     } catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;
         return 1;

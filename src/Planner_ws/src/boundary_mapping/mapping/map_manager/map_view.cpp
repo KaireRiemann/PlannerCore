@@ -72,7 +72,7 @@ bool childHit(const FineMap &fine, const GridIndex &parent, std::uint64_t stamp_
 
 } // namespace
 
-MapView::MapView(const Mapper &source, const MapView *previous_static) {
+MapView::MapView(const Mapper &source, const MapView *previous_static, StaticHold hold) {
     // 仅捕获已完成同帧融合的视图，拒绝无时钟和失败的地图。
     const auto *frame = source.observations().frame();
     if (!frame || !frame->stampNs() || !source.contains(frame->window().lo)) {
@@ -117,6 +117,45 @@ MapView::MapView(const Mapper &source, const MapView *previous_static) {
                 cell = updated;
             }
         });
+    }
+
+    // 仅静态仿真使用。命中和丢失自由分类的格子不会进入近场保留表。
+    if (hold == StaticHold::SensorNeighborhood && !source.fineMap()) {
+        const auto origin = frame->origin();
+        holdNearField(Eigen::Map<const Position>(origin.data()), source.config().blind,
+                      retain ? previous_static : nullptr);
+    }
+}
+
+void MapView::holdNearField(const Position &origin_m, double blind_m, const MapView *previous) {
+    const Position radius = Position::Constant(blind_m + resolution_m_);
+    const auto first = locate(origin_m - radius);
+    const auto last = locate(origin_m + radius);
+    if (!first || !last) {
+        return;
+    }
+
+    // 滚动窗口中同一世界格的线性地址可能改变，必须分别在两版快照中定位。
+    const auto remember = [&](const GridIndex &grid) {
+        const auto slot = offset(grid);
+        if (cells_[slot].state != Cell::Free) {
+            return;
+        }
+        std::uint64_t entry_ns = stamp_ns_;
+        if (previous && previous->contains(grid)) {
+            const auto prior = previous->near_since_ns_.find(previous->offset(grid));
+            if (prior != previous->near_since_ns_.end()) {
+                entry_ns = prior->second;
+            }
+        }
+        near_since_ns_.emplace(slot, entry_ns);
+    };
+    for (int z = first->z(); z <= last->z(); ++z) {
+        for (int y = first->y(); y <= last->y(); ++y) {
+            for (int x = first->x(); x <= last->x(); ++x) {
+                remember({x, y, z});
+            }
+        }
     }
 }
 
@@ -190,11 +229,21 @@ Cell MapView::inspect(const GridIndex &index, const Query &query) const {
     }
 
     // 正向证据可随时间失效，即使没有下一帧地图更新也不例外。
-    const auto &cell = cells_[offset(index)];
-    if (cell.state == Cell::Free && query.until_ns - *cell.clear_ns > query.evidence_age_ns) {
+    const auto slot = offset(index);
+    const auto &cell = cells_[slot];
+    if (cell.state != Cell::Free || query.until_ns - *cell.clear_ns <= query.evidence_age_ns) {
+        return cell.state;
+    }
+
+    // 只扣除已在近场内连续停留的时间。入场前的年龄和未来使用时长仍全额计入，
+    // 因此过期后才进入近场不能恢复通行，离开近场也不会延长远处证据的寿命。
+    const auto held = near_since_ns_.find(slot);
+    if (held == near_since_ns_.end()) {
         return Cell::Expired;
     }
-    return cell.state;
+    const auto freeze_ns = std::max(*cell.clear_ns, held->second);
+    const auto age_ns = (freeze_ns - *cell.clear_ns) + (query.until_ns - stamp_ns_);
+    return age_ns <= query.evidence_age_ns ? Cell::Free : Cell::Expired;
 }
 
 } // namespace mapping::planning
