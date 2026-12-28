@@ -18,8 +18,12 @@ constexpr double handoff_guard_s = 2.0 * control_period_s;
 
 struct Settings {
     SearchOptions search;
-    double reuse_m = 2.0;
-    double cruise_m_s = 2.15;
+    double reuse_m = 7.5;
+    double cruise_m_s = 5.7;
+    double max_speed_m_s = 6.0;
+    double max_acceleration_m_s2 = 10.0;
+    double max_jerk_m_s3 = 60.0;
+    double snap_weight = 1e-5;
     double half_extent_m = 0.2;
     double search_margin_m = 0.14;
     double evidence_s = 8.0;
@@ -37,7 +41,8 @@ struct Settings {
      */
     bool isValid() const {
         const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
-        return positive(cruise_m_s) && std::isfinite(reuse_m) && reuse_m >= 0 &&
+        return positive(max_speed_m_s) && positive(max_acceleration_m_s2) && positive(max_jerk_m_s3) &&
+               positive(snap_weight) && positive(cruise_m_s) && cruise_m_s <= max_speed_m_s && std::isfinite(reuse_m) && reuse_m >= 0 &&
                std::isfinite(search_margin_m) && search_margin_m >= 0 &&
                search.isValid() && positive(half_extent_m) && positive(timeout_s) &&
                positive(evidence_s) && evidence_s > timeout_s + lead_s && lead_s > handoff_guard_s &&

@@ -18,3 +18,8 @@ bool reviewed
 float64 safety_ms
 float64 reserve_ms
 float64 controller_ms
+# 同一地图版本仅统计一次，年龄为控制采样与激光时间之差。
+uint64 revision
+float64 mapping_ms
+float64 snapshot_ms
+float64 map_age_ms

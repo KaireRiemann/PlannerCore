@@ -135,7 +135,7 @@ void Interface::tick(const ros::WallTimerEvent &) {
         command.twist.twist.linear.z = state->col(Speed).z();
         command_.publish(command);
     }
-    publishCycle(stamp, controller_ms);
+    publishCycle(stamp, sample, controller_ms);
     constexpr double display_hz = 10.0;
     if (stamp.toSec() >= next_display_s_) {
         display(stamp, sample);
@@ -143,7 +143,7 @@ void Interface::tick(const ros::WallTimerEvent &) {
     }
 }
 
-void Interface::publishCycle(ros::Time stamp, double controller_ms) {
+void Interface::publishCycle(ros::Time stamp, const Sample &sample, double controller_ms) {
     const auto &status = controller_.status();
     const auto &cycle = status.cycle;
     if ((!cycle.reviewed && !cycle.completed) || cycles_.getNumSubscribers() == 0) {
@@ -153,6 +153,12 @@ void Interface::publishCycle(ros::Time stamp, double controller_ms) {
     message.header.stamp = stamp;
     message.header.frame_id = "world";
     message.reviewed = cycle.reviewed;
+    if (sample) {
+        message.revision = sample->view->revision();
+        message.mapping_ms = sample->mapping_ms;
+        message.snapshot_ms = sample->snapshot_ms;
+        message.map_age_ms = (stamp.toSec() - sample->view->stampNs() / ns_per_s) * 1e3;
+    }
     message.safety_ms = cycle.safety_ms;
     message.reserve_ms = cycle.reserve_ms;
     message.controller_ms = controller_ms;

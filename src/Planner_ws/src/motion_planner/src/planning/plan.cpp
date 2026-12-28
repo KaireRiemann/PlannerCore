@@ -1,11 +1,90 @@
 #include "planning/continuation.hpp"
-#include "config/offline.hpp"
 #include "optimization/parameterization/guide.hpp"
 #include "optimization/solver/verified.hpp"
 
 namespace motion_planner::navigation {
 namespace {
 using Problem = optimization::Problem<degree>;
+
+/** @brief 在线归一化代价与运动硬限，停车和普通轨迹共享同一物理模型。
+ * @param settings 已校验的米、秒制运行参数。
+ * @return 七次最小 snap 问题使用的独立策略副本。
+ */
+optimization::Policy dynamics(const Settings &settings) {
+    optimization::Policy policy;
+    policy.speed_m_s = settings.max_speed_m_s;
+    policy.acceleration_m_s2 = settings.max_acceleration_m_s2;
+    policy.jerk_m_s3 = settings.max_jerk_m_s3;
+    policy.weights.energy = settings.snap_weight;
+    policy.weights.time = 10.0;
+
+    // 导数残差为平方范数之差，按各阶物理上限平方归一罚重。
+    constexpr double motion_weight = 1500.0;
+    constexpr double position_weight = 2e4;
+    const auto bounds = policy.limitsSquared();
+    policy.weights.penalty[Location] = position_weight;
+    for (int rank = Speed; rank < optimization::RankCount; ++rank) {
+        policy.weights.penalty[rank] = motion_weight / bounds[rank];
+    }
+    return policy;
+}
+
+/** @brief 按复用段真实端速对新增段双向传播速度包络，端点和拐角共同限制初值。
+ * @param route 世界系已验证折线。
+ * @param prefix 带时间的旧轨引导。
+ * @param job 首端运动状态和目标。
+ * @param settings 巡航与物理上界。
+ * @return 从切换点开始的累计秒数，零长度边或非有限值由引导校验拒绝。
+ */
+Eigen::VectorXd travelTimes(const Route &route, const Prefix &prefix, const Request &job,
+                            const Settings &settings) {
+    const auto first = prefix.durations_s.size();
+    const auto count = route.regions.size();
+    const auto &points = route.guide_m;
+    Eigen::VectorXd times = Eigen::VectorXd::Zero(count + 1);
+    for (std::size_t edge = 0; edge < first; ++edge) {
+        times(edge + 1) = times(edge) + prefix.durations_s[edge];
+    }
+
+    // 用可建立的加速度和局部曲率估计限速；入口速度保留真实投影，反向时增加折返时间。
+    const Position incoming = first ? prefix.exit_velocity_m_s : Position(job.head.col(Speed));
+    const double initial = incoming.dot((points[first + 1] - points[first]).normalized());
+    const double cruise = settings.cruise_m_s;
+    const double acceleration = settings.max_acceleration_m_s2;
+    Eigen::VectorXd speeds = Eigen::VectorXd::Constant(count + 1, cruise);
+    speeds(first) = std::max(0.0, initial);
+    speeds(count) = 0.0;
+    for (std::size_t edge = first; edge + 1 < count; ++edge) {
+        const Position delta = points[edge + 1] - points[edge];
+        const Position next = points[edge + 2] - points[edge + 1];
+        const double turn = (next.normalized() - delta.normalized()).norm();
+        const double span_m = std::min(delta.norm(), next.norm());
+        const double available = std::min(acceleration, settings.max_jerk_m_s3 * span_m / cruise);
+        if (turn > 0) {
+            speeds(edge + 1) = std::min(cruise, std::sqrt(available * span_m / turn));
+        }
+        speeds(edge + 1) = std::min(speeds(edge + 1),
+            std::sqrt(speeds(edge) * speeds(edge) + 2 * acceleration * delta.norm()));
+    }
+
+    // 从停车末端反向传播制动可达速度。保留首端边界，求解后独立复核。
+    for (std::size_t edge = count; edge > first + 1; --edge) {
+        const double span_m = (points[edge] - points[edge - 1]).norm();
+        speeds(edge - 1) = std::min(speeds(edge - 1),
+            std::sqrt(speeds(edge) * speeds(edge) + 2 * acceleration * span_m));
+    }
+    for (std::size_t edge = first; edge < count; ++edge) {
+        const double span_m = (points[edge + 1] - points[edge]).norm();
+        const double entry = speeds(edge);
+        const double exit = speeds(edge + 1);
+        const double peak_squared = acceleration * span_m + (entry * entry + exit * exit) / 2;
+        const double peak = std::max(entry, std::min(cruise, std::sqrt(peak_squared)));
+        const double flat_m = std::max(0.0, (peak_squared - peak * peak) / acceleration);
+        const double turn_s = edge == first ? std::max(0.0, -initial) / acceleration : 0.0;
+        times(edge + 1) = times(edge) + (2 * peak - entry - exit) / acceleration + flat_m / peak + turn_s;
+    }
+    return times;
+}
 
 /** @brief 将参考点闭盒转换为世界系外法向半空间，不重复膨胀机体。
  * @param region 已证实的单段安全凸域，单位米。
@@ -26,32 +105,31 @@ optimization::Corridor halfSpaces(const Polytope &region) {
 
 /** @brief 将每个 Mapping 凸域绑定到一段物理时间，保留运动中非零首端导数。
  * @param route 已简化的可行折线与走廊。
- * @param head 未来切换时刻的世界系 PVAJ。
+ * @param job 未来切换时刻的世界系 PVAJ 及目标。
+ * @param settings 在线动力学限制。
+ * @param prefix 复用段及终端速度。
  * @param solve 时间尺度及求解预算。
  * @return 时长种子有效时返回硬约束问题，否则为空。
  */
-std::optional<Problem> bindRoute(const Route &route, const State &head, const optimization::SolveOptions &solve) {
+std::optional<Problem> bindRoute(const Route &route, const Request &job, const Settings &settings,
+                                 const Prefix &prefix, const optimization::SolveOptions &solve) {
     Problem request;
-    request.head = head;
+    request.head = job.head;
     request.tail.col(Location) = route.guide_m.back();
-    request.policy = optimization::replayPolicy<degree>();
+    request.policy = dynamics(settings);
     for (const auto &box : route.regions) {
         request.corridors.push_back(halfSpaces(box));
     }
 
-    // 优先按端速和转角分时。逆向急转时以静止包络估计时长，真实边界不变。
+    // 明确给出时间戳，避免以静止首端重估运动中的轨迹。
     optimization::GuidePath guide;
     guide.samples_m.resize(route.guide_m.size(), Position::RowsAtCompileTime);
     for (optimization::Index row = 0; row < guide.samples_m.rows(); ++row) {
         guide.samples_m.row(row) = route.guide_m[row].transpose();
         guide.knots.push_back(row);
     }
-    auto timed = optimization::reserveForReplay(request);
-    auto seed = optimization::makeGuide(timed, guide, solve.minimum_s, solve.cruise_fraction);
-    if (!seed) {
-        timed.head.col(Speed).setZero();
-        seed = optimization::makeGuide(timed, guide, solve.minimum_s, solve.cruise_fraction);
-    }
+    guide.stamps_s = travelTimes(route, prefix, job, settings);
+    auto seed = optimization::makeGuide(request, guide, solve.minimum_s, solve.cruise_fraction);
     if (!seed) {
         return std::nullopt;
     }
@@ -118,19 +196,21 @@ Outcome generate(const Request &job, const Settings &settings, const Prefix &pre
     const auto timing = Clock::now();
     optimization::SolveOptions solve;
     solve.budget.deadline = job.deadline;
-    auto problem = bindRoute(*route, job.head, solve);
+    auto problem = bindRoute(*route, job, settings, prefix, solve);
     stages.guide_ms += elapsedMs(timing);
     if (!problem) {
         return Outcome::SeedFailed;
     }
-    for (std::size_t piece = 0; piece < prefix.durations_s.size(); ++piece) {
-        problem->guide.durations_s(piece) = prefix.durations_s[piece];
-    }
 
-    // 内部硬约束筛选计入后端时间，独立的最终地图扫掠另计。
+    // 仅软问题预留数值余量，硬验证仍采用原始物理限制。
     const auto optimize = Clock::now();
-    auto soft = optimization::reserveForReplay(*problem);
-    soft.policy.speed_m_s = std::min(soft.policy.speed_m_s, settings.cruise_m_s);
+    constexpr double reserve = 0.97;
+    constexpr double margin_m = 0.035;
+    auto soft = *problem;
+    soft.policy.soft_margin_m = margin_m;
+    soft.policy.speed_m_s = std::min(reserve * settings.max_speed_m_s, settings.cruise_m_s);
+    soft.policy.acceleration_m_s2 *= reserve;
+    soft.policy.jerk_m_s3 *= reserve;
     const auto solution = optimization::VerifiedSolver<degree>(soft, *problem, solve).solve();
     stages.solve_ms += elapsedMs(optimize);
     stages.evaluations += solution.evaluations;
@@ -201,7 +281,7 @@ Plan stoppingLeg(const Request &job, const Settings &settings, const Position &s
     Problem request;
     request.head = job.head;
     request.tail.col(Location) = stop;
-    request.policy = optimization::replayPolicy<degree>();
+    request.policy = dynamics(settings);
     request.guide.points_m.resize(0, Position::RowsAtCompileTime);
     request.guide.durations_s = Eigen::VectorXd::Constant(1, span_s);
     request.corridors.assign(1, halfSpaces(domain));

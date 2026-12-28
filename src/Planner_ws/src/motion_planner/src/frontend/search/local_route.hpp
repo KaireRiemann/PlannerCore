@@ -16,9 +16,9 @@ using Path = std::vector<Position>;
 using Clock = std::chrono::steady_clock;
 
 struct SearchOptions {
-    double horizon_m = 5.0;
-    double edge_m = 1.6;
-    double expansion_m = 0.65;
+    double horizon_m = 15.0;
+    double edge_m = 2.5;
+    double expansion_m = 1.5;
     int nodes = 4000;
     int coarse_stride = 2;
     Position forward = Position::Zero();

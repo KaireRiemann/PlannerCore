@@ -9,6 +9,22 @@ using namespace motion_planner::navigation;
 constexpr double start_s = 1000.0;
 const Position target_m(4.5, 0.5, 0.5);
 
+/** @brief 为四米窄通道夹具保留短程动态限制。
+ * @return 与该测试固定障碍及预警时刻一致的独立参数。
+ */
+Settings narrowLimits() {
+    Settings settings;
+    settings.search.horizon_m = 5.0;
+    settings.search.edge_m = 1.6;
+    settings.reuse_m = 2.0;
+    settings.cruise_m_s = 2.15;
+    settings.max_speed_m_s = 2.6;
+    settings.max_acceleration_m_s2 = 6.0;
+    settings.max_jerk_m_s3 = 25.0;
+    settings.snap_weight = 0.001;
+    return settings;
+}
+
 /** @brief 无论是否启用 NDEBUG 均执行测试断言。
  * @param valid 被检条件。
  * @param message 非空静态诊断，借用至返回。
@@ -35,7 +51,7 @@ Sample scene(double stamp_s, bool hit = false, bool measured = true) {
 
 /** @brief 在窄通道中验证轨迹接续、静止末端与新增障碍的扫掠复核。 */
 void testTrajectory() {
-    Settings settings;
+    auto settings = narrowLimits();
     Request job;
     job.sample = scene(start_s);
     job.goal_m = target_m;
@@ -102,7 +118,7 @@ void collectJob(Navigation &controller, const Sample &sample, double now_s) {
 
 /** @brief 验证远端阻塞后可多次失败，旧轨保持至预定停车时刻，持续阻塞不推迟制动。 */
 void testDelayedStop() {
-    Settings settings;
+    auto settings = narrowLimits();
     settings.lead_s = 0.1;
     Navigation controller(settings);
     const auto first = scene(start_s);
@@ -141,7 +157,7 @@ void testDelayedStop() {
 
 /** @brief 旧轨远端突发命中时，已经等候接管且避开命中的新目标轨迹仍应优先执行。 */
 void testPendingHandoff() {
-    Settings settings;
+    auto settings = narrowLimits();
     Navigation controller(settings);
     const auto first = scene(start_s);
     controller.setGoal(target_m);
@@ -168,7 +184,7 @@ void testPendingHandoff() {
 
 /** @brief 若当前机体已落入新增占据区域，任何停车轨都不应获得执行许可。 */
 void testEmergency() {
-    Settings settings;
+    auto settings = narrowLimits();
     Navigation controller(settings);
     const auto sample = scene(start_s);
     controller.setGoal(target_m);
@@ -193,7 +209,7 @@ void testEmergency() {
 
 /** @brief 验证旧请求失效、静止确认、暂停取消和地图看门狗。 */
 void testSupervisor() {
-    Settings settings;
+    auto settings = narrowLimits();
     Navigation controller(settings);
     const auto sample = scene(start_s);
     controller.setGoal(target_m);
