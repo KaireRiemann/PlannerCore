@@ -1,4 +1,5 @@
 #include "certification/schedule.hpp"
+#include "curvature/inverse.hpp"
 #include <DiffCorridorAtlas.hpp>
 #include <iostream>
 #include <cstdlib>
@@ -88,6 +89,37 @@ void checkGradient(const Problem &problem, const Field &field, Mode mode) {
     }
 }
 
+/** @brief 以局部损失梯度差分核对全场解析 Hessian，要求圆角真实激活曲率项。
+ * @param problem 两段米制硬问题。
+ * @param field 单元棱角相交的只读场。
+ */
+void checkHessian(const Problem &problem, const Field &field) {
+    opt::Breakdown extra;
+    auto soft = soften(problem, Mode::Field, field, extra);
+    auto loss = soft.policy;
+    loss.weights = problem.policy.weights;
+    const auto gradient = [&](const opt::Vector &point_m) {
+        opt::Sample sample;
+        sample.state[opt::Position] = point_m;
+        return soft.integrals.front()(sample).state[opt::Position];
+    };
+
+    // 立方体两外面等高，沿棱角横向的梯度变化来自场本身，不能被纯外积替代。
+    const opt::Vector corner_m(-1, 1.05, 1.05);
+    constexpr double delta_m = 1e-6;
+    constexpr double relative_tolerance = 1e-4;
+    const auto exact = spatialCurvature(field, corner_m, loss, Metric::Analytic);
+    const auto outer = spatialCurvature(field, corner_m, loss, Metric::Outer);
+    Eigen::Matrix3d numeric;
+    for (int axis = 0; axis < opt::Vector::RowsAtCompileTime; ++axis) {
+        const opt::Vector step_m = delta_m * opt::Vector::Unit(axis);
+        numeric.col(axis) = (gradient(corner_m + step_m) - gradient(corner_m - step_m)) / (2 * delta_m);
+    }
+    if (!exact.isApprox(numeric, relative_tolerance) || exact.isApprox(outer, relative_tolerance)) {
+        throw std::runtime_error("field Hessian mismatch");
+    }
+}
+
 /** @brief 检查延迟补证和移动球命中，不允许跨界大步沿用旧证书。
  * @param problem 两段测试曲线，世界系米制。
  * @param field 本轮只读场。
@@ -136,6 +168,7 @@ void checkSolves(const nav::Route &route, const nav::Box &workspace, const Field
         || compact.guide.durations_s.size() != 1 || compact.guide.durations_s.sum() != bound.guide.durations_s.sum()) {
         throw std::runtime_error("seed mismatch");
     }
+    checkHessian(unbound_problem, field);
     checkSchedule(unbound_problem, field);
     checkGradient(bound, field, Mode::Sample);
     checkGradient(unbound_problem, field, Mode::Field);

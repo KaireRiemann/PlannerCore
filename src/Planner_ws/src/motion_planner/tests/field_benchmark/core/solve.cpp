@@ -1,3 +1,4 @@
+#include "curvature/inverse.hpp"
 #include "certification/schedule.hpp"
 #include "planning/flight.hpp"
 #include <DiffCorridor.hpp>
@@ -35,7 +36,8 @@ opt::Differential fieldLoss(const dc::Corridor &field, const nav::Position &poin
 
 }
 
-Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdown &report) {
+Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdown &report,
+               std::optional<opt::Sample> *active) {
     constexpr double reserve = 0.97;
     Problem soft = hard;
     auto &policy = soft.policy;
@@ -60,9 +62,14 @@ Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdow
             return result;
         });
     } else if (field) {
-        soft.integrals.emplace_back([field, &report, loss, hint = dc::QueryHint{}]
+        soft.integrals.emplace_back([field, &report, loss, active, hint = dc::QueryHint{}]
                                     (const opt::Sample &point) mutable {
-            return fieldLoss(*field, point.state[opt::Position], loss, hint, report);
+            const double previous = report.peak_excess[opt::Position];
+            const auto term = fieldLoss(*field, point.state[opt::Position], loss, hint, report);
+            if (active && report.peak_excess[opt::Position] > previous) {
+                *active = point;
+            }
+            return term;
         });
     } else {
         throw std::invalid_argument("missing field");
@@ -72,6 +79,9 @@ Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdow
 
 Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mode, const Field &field,
             Strategy strategy) {
+    if (!strategy.isValid()) {
+        throw std::invalid_argument("invalid strategy");
+    }
     const auto start = nav::Clock::now();
     Trial result;
     auto &record = result.solution;
@@ -80,7 +90,8 @@ Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mo
     opt::Breakdown terms;
     opt::Variables state;
     Problem::Curve::Gradient gradient;
-    const auto soft = soften(problem, mode, field, extra);
+    std::optional<opt::Sample> active;
+    const auto soft = soften(problem, mode, field, extra, &active);
     opt::Objective<degree> objective(soft);
     const bool requires_field = mode == Mode::Field || mode == Mode::Compact;
     Schedule schedule(problem, requires_field ? field : Field{}, strategy, soft.policy.soft_margin_m, result);
@@ -89,6 +100,7 @@ Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mo
     const auto evaluate = [&](const opt::Decision &physical, opt::Decision &out) {
         opt::unpack(physical, problem.guide.durations_s.size(), state);
         extra = {};
+        active.reset();
         terms = objective.evaluate(state, gradient);
         if (mode != Mode::Hull) {
             terms.peak_excess[opt::Position] = extra.peak_excess[opt::Position];
@@ -103,9 +115,22 @@ Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mo
         return schedule.accept(step, state, terms, objective.curve());
     };
 
+    // 正交选择时空耦合与场曲率策略，标量对照不构造成对逆算子。
+    std::optional<FieldInverse> metric;
+    opt::InitialInverse inverse;
+    if (strategy.metric != Metric::Scalar) {
+        metric.emplace(problem, soft.policy, coordinates, field, strategy.metric, result);
+        inverse = [&](const opt::Solution &step, const opt::Decision &input) {
+            const auto begin = nav::Clock::now();
+            auto direction = metric->apply(objective.curve(), state, active, step, input);
+            result.curvature.elapsed_ms += Milliseconds(nav::Clock::now() - begin).count();
+            return direction;
+        };
+    }
+
     // 相同求值上限和线搜索，报告实际用量，所有接受点含种子均参与选优。
     const auto initial = coordinates.encode(problem.guide);
-    const auto solution = opt::minimize(coordinates, initial, options.budget, evaluate, accept);
+    const auto solution = opt::minimize(coordinates, initial, options.budget, evaluate, accept, inverse);
     schedule.finish();
     record.stop = solution.stop;
     record.iterations = solution.iterations;

@@ -9,13 +9,41 @@ constexpr int degree = 7;
 using Problem = opt::Problem<degree>;
 enum class Mode { Hull, Sample, Field, Compact };
 
+enum class Metric { Scalar, Coupled, Outer, Analytic };
+
 struct Strategy {
     ProofMode proof = ProofMode::Reference;
     bool delay = false;
+    Metric metric = Metric::Scalar;
+
+    /** @brief 限定可重放的二阶模式。
+     * @return 度量与证明枚举均由实验表支持时为真。
+     */
+    bool isValid() const {
+        const bool supported = proof == ProofMode::Reference || proof == ProofMode::Hierarchy
+            || proof == ProofMode::Reuse;
+        return supported && (metric == Metric::Scalar || metric == Metric::Coupled
+            || metric == Metric::Outer || metric == Metric::Analytic);
+    }
+};
+
+struct CurvatureStats {
+    int active = 0;
+    int updates = 0;
+    int fallback = 0;
+    double elapsed_ms = 0;
+
+    /** @brief 核对激活点和正曲率校正数。
+     * @return 各接受步至多接受一次谱校正，耗时非负。
+     */
+    bool isValid() const {
+        return updates >= 0 && fallback >= 0 && updates + fallback <= active && elapsed_ms >= 0;
+    }
 };
 
 struct Trial {
     ProofStats proof;
+    CurvatureStats curvature;
     opt::VerifiedResult solution;
     double solve_ms = 0;
     double verify_ms = 0;
@@ -26,7 +54,7 @@ struct Trial {
      * @return 计时有效且存在经连续验证的轨迹时为真，仍需原图复核。
      */
     bool isValid() const {
-        return proof.isValid() && solve_ms >= verify_ms && verify_ms >= 0 && solution.isValid()
+        return proof.isValid() && curvature.isValid() && solve_ms >= verify_ms && verify_ms >= 0 && solution.isValid()
             && field_checks <= solution.checks && field_passes <= field_checks;
     }
 };
@@ -44,9 +72,11 @@ Problem prepare(const nav::Route &route, const nav::Box &workspace, Mode mode);
  * @param mode 初始实验组。
  * @param field 全局场，共享只读。
  * @param[in,out] report 调用方在每次试探前重置，引用在求解期间有效。
+ * @param[out] active 可空非拥有指针，非空时须覆盖整个求解，记录最深激活采样。
  * @return 携带串行积分回调的软问题副本，缺场时抛异常。
  */
-Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdown &report);
+Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdown &report,
+               std::optional<opt::Sample> *active = nullptr);
 
 /** @brief 在固定初值和相同预算下联合优化世界系内点与各段秒数。
  * @param problem 对应实验组的硬问题。
