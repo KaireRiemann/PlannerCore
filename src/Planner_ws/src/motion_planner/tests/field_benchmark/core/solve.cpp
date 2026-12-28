@@ -82,7 +82,7 @@ Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdow
 }
 
 Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mode, const Field &field,
-            Strategy strategy) {
+            Strategy strategy, const std::optional<opt::Variables> &initial_state) {
     if (!strategy.isValid()) {
         throw std::invalid_argument("invalid strategy");
     }
@@ -136,7 +136,7 @@ Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mo
     }
 
     // 统一预算及初值，信赖域分支仅替换步长与接受策略。
-    const auto initial = coordinates.encode(problem.guide);
+    const auto initial = coordinates.encode(initial_state ? *initial_state : problem.guide);
     const auto solution = strategy.trust
         ? trustMinimize(coordinates, initial, options.budget, evaluate, accept, inverse, result.trust)
         : opt::minimize(coordinates, initial, options.budget, evaluate, accept, inverse);

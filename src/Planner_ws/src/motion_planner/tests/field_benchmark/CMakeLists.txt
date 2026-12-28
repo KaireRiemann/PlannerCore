@@ -13,7 +13,7 @@ set(search_source ../../src/frontend/search/local_route.cpp)
 set_source_files_properties(${search_source} PROPERTIES COMPILE_OPTIONS -ffunction-sections)
 add_library(forest_solver STATIC curvature/woodbury.cpp frontend/guide.cpp curvature/inverse.cpp
     certification/schedule.cpp core/solve.cpp core/prepare.cpp geometry/field.cpp routing/graph.cpp routing/atlas.cpp
-    refinement/mesh.cpp routing/neighborhood.cpp routing/turning.cpp ${search_source})
+    refinement/mesh.cpp refinement/handoff.cpp routing/neighborhood.cpp routing/turning.cpp ${search_source})
 target_compile_features(forest_solver PUBLIC cxx_std_17)
 target_include_directories(forest_solver PUBLIC . ../../include ../../src ../../../boundary_mapping/mapping)
 target_include_directories(forest_solver SYSTEM PUBLIC "${DIFF_CORRIDOR_ROOT}/include")
@@ -62,3 +62,7 @@ target_link_options(forest_edges PRIVATE -Wl,--gc-sections)
 add_executable(forest_choices runtime/fifth/static.cpp)
 target_link_libraries(forest_choices PRIVATE forest_replay)
 target_link_options(forest_choices PRIVATE -Wl,--gc-sections)
+
+add_executable(field_handoff checks/handoff.cpp)
+target_link_libraries(field_handoff PRIVATE forest_solver)
+add_test(NAME field_handoff COMMAND field_handoff)

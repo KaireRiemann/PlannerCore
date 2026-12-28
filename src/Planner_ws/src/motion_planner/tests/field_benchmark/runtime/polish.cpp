@@ -4,7 +4,8 @@
 
 namespace forest {
 void compete(const nav::MapView &map, const nav::Query &query, const Problem &hard,
-             const Field &field, Request request, Progress &progress) {
+             const Field &field, Request request, Progress &progress,
+             const std::optional<opt::Variables> &initial_state) {
     if (!request.isValid() || !hard.isValid() || (request.mode == Mode::Field) != bool(field)) {
         throw std::invalid_argument("invalid candidate request");
     }
@@ -13,7 +14,7 @@ void compete(const nav::MapView &map, const nav::Query &query, const Problem &ha
     const opt::SolveOptions options;
     const opt::Coordinates coordinates(hard, options.minimum_s, options.scales);
     const Strategy strategy{ProofMode::Reuse, true, Metric::Coupled, false, request.stable_exit, request.budget};
-    auto trial = solve(hard, coordinates, request.mode, field, strategy);
+    auto trial = solve(hard, coordinates, request.mode, field, strategy, initial_state);
     ++progress.attempts;
     progress.evaluations += trial.solution.evaluations;
     if (!trial.isValid()) {

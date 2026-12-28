@@ -151,8 +151,9 @@ Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdow
  * @param mode 位置约束方案。
  * @param field 解绑时必须提供已冻结场，绑定时忽略。
  * @param strategy 显式指定认证路径和调度，不改变目标函数。
+ * @param initial_state 同网格的米制内点与秒制时长，仅改变起始决策，空时从公共引导开始。
  * @return 计时与最佳已证候选，失败时无候选，单次调用独立。
  */
 Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mode, const Field &field,
-            Strategy strategy = {});
+            Strategy strategy = {}, const std::optional<opt::Variables> &initial_state = std::nullopt);
 }

@@ -63,10 +63,12 @@ struct Request {
  * @param hard 本次七次问题，初始内点与段时长已就绪。
  * @param field 解绑场，绑定模式必须为空。
  * @param request 预算及选优策略。
+ * @param initial_state 仅用于初始迭代的米制内点与秒制时长，空时使用问题引导。
  * @param[in,out] progress 单任务历史，未获证或不改善时保留旧解。
  */
 void compete(const nav::MapView &map, const nav::Query &query, const Problem &hard,
-             const Field &field, Request request, Progress &progress);
+             const Field &field, Request request, Progress &progress,
+             const std::optional<opt::Variables> &initial_state = std::nullopt);
 
 /** @brief 从上一个已证场解重新优化一个阶段，不复制旧证书。
  * @param map 当前地图。
