@@ -19,12 +19,42 @@ void Navigation::invalidate() {
 }
 
 void Navigation::setGoal(const Position &goal_m) {
-    if (!goal_m.allFinite() || (status_.goal_m && *status_.goal_m == goal_m)) {
+    const bool duplicate = status_.goal_m && *status_.goal_m == goal_m && status_.phase != Phase::Arrived;
+    if (!goal_m.allFinite() || duplicate || status_.phase == Phase::Fault) {
         return;
     }
     ++status_.generation;
     invalidate();
     status_.goal_m = goal_m;
+}
+
+bool Navigation::resetFault(const Sample &sample, double now_s) {
+    if (status_.phase != Phase::Fault || !sample || !sample->isValid() || !sample->velocity_m_s ||
+        !std::isfinite(now_s) || sample->velocity_m_s->norm() > settings_.tolerance_m_s) {
+        return false;
+    }
+    const double measured_s = sample->view->stampNs() / ns_per_s;
+    if (now_s < measured_s || now_s - measured_s > settings_.timeout_s ||
+        (status_.fault != FaultCause::Clock && measured_s <= previous_s_) || sample == last_) {
+        return false;
+    }
+
+    // 仅对实测静止位置放行，丢弃旧代次与异步结果，保留全部历史计数。
+    const Query query{static_cast<std::uint64_t>(std::ceil((now_s + settings_.lead_s) * ns_per_s)),
+                      static_cast<std::uint64_t>(settings_.evidence_s * ns_per_s), settings_.half_extent_m};
+    if (sample->view->checkSegment(sample->position_m, sample->position_m, query) != Verdict::Clear) {
+        return false;
+    }
+    cancel();
+    status_.executing.reset();
+    status_.hazard.reset();
+    status_.backup.reset();
+    paused_ = false;
+    previous_s_ = now_s;
+    last_ = sample;
+    status_.fault = FaultCause::None;
+    status_.phase = Phase::WaitGoal;
+    return true;
 }
 
 void Navigation::cancel() {
@@ -133,6 +163,7 @@ void Navigation::emergency() {
     const auto cause = status_.hazard;
     revoke();
     status_.hazard = cause;
+    status_.fault = FaultCause::NoSafeStop;
     status_.phase = Phase::Fault;
 }
 
@@ -329,7 +360,12 @@ void Navigation::dispatch(double now_s) {
 
 std::optional<State> Navigation::tick(Sample sample, double now_s) {
     status_.cycle = {};
-    if (status_.phase == Phase::Fault || !std::isfinite(now_s) || now_s < previous_s_) {
+    if (status_.phase == Phase::Fault) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(now_s) || now_s < previous_s_) {
+        revoke();
+        status_.fault = FaultCause::Clock;
         status_.phase = Phase::Fault;
         return std::nullopt;
     }
@@ -375,6 +411,7 @@ std::optional<State> Navigation::tick(Sample sample, double now_s) {
         return output;
     } catch (const std::exception &) {
         revoke();
+        status_.fault = FaultCause::Worker;
         status_.phase = Phase::Fault;
         return std::nullopt;
     }

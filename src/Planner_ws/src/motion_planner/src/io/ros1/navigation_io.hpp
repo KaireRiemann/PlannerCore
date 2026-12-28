@@ -17,7 +17,25 @@ class Interface {
     Sample latest_;
     Clock::time_point received_;
     ros::Subscriber click_, goal_;
-    ros::ServiceServer cancel_, pause_;
+    ros::ServiceServer cancel_, pause_, reset_;
+    std::optional<Phase> logged_phase_;
+    int logged_brakes_ = 0;
+    int logged_revoked_ = 0;
+    bool logged_hazard_ = false;
+    double next_report_s_ = 0.0;
+
+    /** @brief 控制线程输出状态迁移、故障原因和低频飞行摘要。
+     * @param sample 本周期只读地图与反馈，可空。
+     * @param now_s 控制采样时刻（ROS 秒）。
+     */
+    void report(const Sample &sample, double now_s);
+
+    /** @brief 静止且有新地图时允许操作员显式清除故障。
+     * @param request ROS 空请求，调用期间借用。
+     * @param[out] response 是否已恢复等待新目标。
+     * @return 服务已响应，执行结果以响应字段为准。
+     */
+    bool reset(std_srvs::Trigger::Request &request, std_srvs::Trigger::Response &response);
     ros::Publisher command_, status_, scene_;
     ros::WallTimer timer_;
     ros::Publisher cycles_;

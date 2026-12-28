@@ -3,6 +3,8 @@
 #include <motion_planner/NavigationStatus.h>
 #include <motion_planner/PlanningCycle.h>
 #include <nav_msgs/Odometry.h>
+#include <iomanip>
+#include <sstream>
 #include <visualization_msgs/MarkerArray.h>
 
 namespace motion_planner::navigation {
@@ -64,6 +66,7 @@ Interface::Interface(ros::NodeHandle &node, Settings settings)
         [this](const geometry_msgs::PoseStamped::ConstPtr &message) { acceptGoal(*message, true); });
     goal_ = node.subscribe<geometry_msgs::PoseStamped>("goal", 1,
         [this](const geometry_msgs::PoseStamped::ConstPtr &message) { acceptGoal(*message, false); });
+    reset_ = node.advertiseService("reset_fault", &Interface::reset, this);
     cancel_ = node.advertiseService("cancel", &Interface::cancel, this);
     pause_ = node.advertiseService("pause", &Interface::pause, this);
     command_ = node.advertise<nav_msgs::Odometry>("sim_reference", 1);
@@ -94,7 +97,29 @@ void Interface::acceptGoal(const geometry_msgs::PoseStamped &message, bool plana
         return;
     }
     const auto &target = message.pose.position;
-    controller_.setGoal({target.x, target.y, planar ? settings_.click_height_m : target.z});
+    const Position goal(target.x, target.y, planar ? settings_.click_height_m : target.z);
+    const auto generation = controller_.status().generation;
+    controller_.setGoal(goal);
+    const auto &status = controller_.status();
+    if (status.phase == Phase::Fault) {
+        ROS_ERROR("[FSM] FAULT locked. Once stopped and clear, call /planner/reset_fault, then resend goal.");
+    } else if (generation == status.generation) {
+        ROS_WARN("[FSM] Ignored duplicate active goal or invalid coordinates");
+    } else {
+        ROS_INFO_STREAM("[FSM] goal #" << status.generation << " world=(" << goal.transpose() << ") m");
+    }
+}
+
+bool Interface::reset(std_srvs::Trigger::Request &, std_srvs::Trigger::Response &response) {
+    Sample sample;
+    {
+        std::lock_guard<std::mutex> guard(mutex_);
+        sample = latest_;
+    }
+    response.success = controller_.resetFault(sample, ros::Time::now().toSec());
+    response.message = response.success ? "WAIT_GOAL: send a new goal" :
+        "Requires FAULT, fresh post-fault map, stationary odometry and clear body footprint";
+    return true;
 }
 
 bool Interface::cancel(std_srvs::Trigger::Request &, std_srvs::Trigger::Response &response) {
@@ -135,12 +160,78 @@ void Interface::tick(const ros::WallTimerEvent &) {
         command.twist.twist.linear.z = state->col(Speed).z();
         command_.publish(command);
     }
+    report(sample, stamp.toSec());
     publishCycle(stamp, sample, controller_ms);
     constexpr double display_hz = 10.0;
     if (stamp.toSec() >= next_display_s_) {
         display(stamp, sample);
         next_display_s_ = stamp.toSec() + 1.0 / display_hz;
     }
+}
+
+void Interface::report(const Sample &sample, double now_s) {
+    const auto &status = controller_.status();
+    const bool hazard = status.hazard.has_value();
+    const bool urgent = logged_hazard_ != hazard || logged_brakes_ != status.brakes ||
+                        logged_revoked_ != status.revoked;
+    const bool changed = !logged_phase_ || *logged_phase_ != status.phase;
+    const bool idle = status.phase == Phase::WaitGoal || status.phase == Phase::Arrived ||
+                      status.phase == Phase::Paused || status.phase == Phase::Fault;
+    if (!urgent && !changed && (idle || now_s < next_report_s_)) {
+        return;
+    }
+
+    // 记录有业务意义的状态变化。静止重试时不让 PLANNING/RECOVERY 交替刷屏。
+    const bool retry = logged_phase_ && (*logged_phase_ == Phase::Planning || *logged_phase_ == Phase::Recovery) &&
+                       (status.phase == Phase::Planning || status.phase == Phase::Recovery);
+    if (retry && !urgent && now_s < next_report_s_) {
+        return;
+    }
+    constexpr double report_period_s = 1.0;
+    next_report_s_ = now_s + report_period_s;
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(2) << "[FSM] " << name(status.phase)
+         << " goal=" << status.generation;
+    if (sample && status.goal_m) {
+        line << " distance=" << (*status.goal_m - sample->position_m).norm()
+             << "m speed=" << sample->velocity_m_s->norm() << "m/s";
+    }
+    if (status.goal_m && status.plan_ms > 0) {
+        line << " last=" << outcome(status.last) << " " << status.plan_ms << "ms"
+             << " joins=" << status.replacements << "/" << status.replans
+             << " brakes=" << status.brakes << " revoked=" << status.revoked;
+    }
+    if (hazard) {
+        line << " clear_prefix=" << status.hazard->clear_until_s - now_s << "s";
+    }
+    if (status.backup) {
+        line << " brake_in=" << status.backup->start_s - now_s << "s";
+    }
+
+    // 故障保持锁定，明确提示恢复前提。普通拒绝允许在旧轨上继续规划。
+    if (status.phase == Phase::Fault) {
+        switch (status.fault) {
+            case FaultCause::Clock:
+                line << " clock regression";
+                break;
+            case FaultCause::NoSafeStop:
+                line << " no verified continuation or braking branch";
+                break;
+            case FaultCause::Worker:
+                line << " planning exception";
+                break;
+            case FaultCause::None: break;
+        }
+        ROS_ERROR_STREAM(line.str() << " | once stopped and clear: rosservice call /planner/reset_fault");
+    } else if (hazard || logged_revoked_ != status.revoked || status.phase == Phase::Recovery) {
+        ROS_WARN_STREAM(line.str());
+    } else {
+        ROS_INFO_STREAM(line.str());
+    }
+    logged_phase_ = status.phase;
+    logged_hazard_ = hazard;
+    logged_revoked_ = status.revoked;
+    logged_brakes_ = status.brakes;
 }
 
 void Interface::publishCycle(ros::Time stamp, const Sample &sample, double controller_ms) {

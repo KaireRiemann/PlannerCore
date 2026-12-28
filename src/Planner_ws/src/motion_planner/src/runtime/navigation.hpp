@@ -26,7 +26,10 @@ struct Cycle {
     }
 };
 
+enum class FaultCause { None, Clock, NoSafeStop, Worker };
+
 struct Status {
+    FaultCause fault = FaultCause::None;
     Cycle cycle;
     State max_error = State::Zero();
     int reused_plans = 0;
@@ -130,10 +133,16 @@ public:
      * @param settings 已验证的独立参数副本，不合法时抛异常。
      */
     explicit Navigation(Settings settings);
-    /** @brief 设置或替换长期导航目标。
+    /** @brief 设置或替换导航目标。已到达后同点可重发，故障锁定期间拒绝新任务。
      * @param goal_m 世界系目标，米，必须有限。
      */
     void setGoal(const Position &goal_m);
+    /** @brief 显式复位锁定故障，要求故障后新鲜静止反馈和机体净空，原任务作废。
+     * @param sample 当前只读快照，空指针或速度缺失拒绝复位。
+     * @param now_s 当前 ROS 秒，控制线程串行调用。
+     * @return 已回到等待新目标状态为真，否则保持锁定。
+     */
+    bool resetFault(const Sample &sample, double now_s);
     /** @brief 取消目标，沿仍有效的局部停车段退出。 */
     void cancel();
     /** @brief 暂停时保留目标、禁止接续，恢复后可从运动中重新接续。

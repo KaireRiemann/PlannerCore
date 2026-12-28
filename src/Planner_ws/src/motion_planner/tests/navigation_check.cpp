@@ -231,6 +231,12 @@ void testEmergency() {
     require(status.phase == Phase::Fault && status.emergencies == 1 && status.revoked == 1 &&
             !status.executing && !status.backup, "unverified emergency recovery");
     require(!controller.tick(scene(mid_s), mid_s) && status.phase == Phase::Fault, "fault not latched");
+    controller.setGoal(sample->position_m);
+    require(status.goal_m && *status.goal_m == target_m && !controller.resetFault(blocked, mid_s),
+            "fault bypassed by click or stale data");
+    const double reset_s = mid_s + settings.lead_s;
+    require(controller.resetFault(scene(reset_s), reset_s) && !status.goal_m &&
+            status.phase == Phase::WaitGoal, "explicit reset failed");
 }
 
 /** @brief 验证旧请求失效、静止确认、暂停取消和地图看门狗。 */
@@ -259,6 +265,11 @@ void testSupervisor() {
     const double arrived_s = start_s + settings.settle_s;
     controller.tick(scene(arrived_s), arrived_s);
     require(controller.status().phase == Phase::Arrived && controller.status().sequence == 0, "stale result");
+    const auto generation = controller.status().generation;
+    controller.setGoal(sample->position_m);
+    controller.tick(scene(arrived_s), arrived_s);
+    require(controller.status().generation == generation + 1 && controller.status().phase == Phase::Settling,
+            "arrived goal cannot be issued twice");
     controller.cancel();
     controller.tick(scene(arrived_s), arrived_s);
     require(controller.status().phase == Phase::WaitGoal, "cancel");

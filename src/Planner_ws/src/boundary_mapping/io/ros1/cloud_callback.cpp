@@ -44,6 +44,7 @@ void publish(ros::Publisher &pub, const std_msgs::Header &header,
 
 class MappingRuntime::Impl {
     Sink sink_;
+    bool log_frame_stats_ = true;
     bool has_body_velocity_ = false;
     bool retain_static_evidence_ = false;
     std::shared_ptr<const planning::MapView> previous_static_;
@@ -204,7 +205,9 @@ class MappingRuntime::Impl {
             transform.transform.rotation = pose.orientation;
             forest_tf->sendTransform(transform);
         }
-        report(stats);
+        if (log_frame_stats_) {
+            report(stats);
+        }
         showMap(c->header, *o, scan.origin);
     }
 
@@ -340,6 +343,7 @@ public:
 
         std::string path, id;
         std::vector<double> translation_m;
+        log_frame_stats_ = priv.param("log_frame_stats", true);
         Config cfg;
         const int depth = priv.param("observation_frames", 4);
         if (depth < 0 || depth > 8 || (sink_ && !depth)) {
