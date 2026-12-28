@@ -1,4 +1,4 @@
-#include "core/solve.hpp"
+#include "certification/schedule.hpp"
 #include <DiffCorridorAtlas.hpp>
 #include <iostream>
 #include <cstdlib>
@@ -88,6 +88,41 @@ void checkGradient(const Problem &problem, const Field &field, Mode mode) {
     }
 }
 
+/** @brief 检查延迟补证和移动球命中，不允许跨界大步沿用旧证书。
+ * @param problem 两段测试曲线，世界系米制。
+ * @param field 本轮只读场。
+ */
+void checkSchedule(const Problem &problem, const Field &field) {
+    const opt::SolveOptions options;
+    const opt::Coordinates shared(problem, options.minimum_s, options.scales);
+    const auto eager = solve(problem, shared, Mode::Field, field);
+    const auto lazy = solve(problem, shared, Mode::Field, field, {ProofMode::Reuse, true});
+    if (!eager.isValid() || !lazy.isValid() || !lazy.proof.deferred ||
+        eager.solution.best->physical.durations_s != lazy.solution.best->physical.durations_s ||
+        eager.solution.best->physical.points_m != lazy.solution.best->physical.points_m) {
+        throw std::runtime_error("delayed proof changed solution");
+    }
+
+    // 用慢速轨迹隔离动力学因素，轻微改动后应能复用，再将内点移出侧壁。
+    Trial trial;
+    Schedule schedule(problem, field, {ProofMode::Reuse, false}, 0, trial);
+    auto state = problem.guide;
+    state.durations_s.setConstant(4);
+    Problem::Curve curve;
+    const auto inspect = [&]() {
+        curve.generate(state.points_m, problem.head, problem.tail, state.durations_s);
+        schedule.accept({}, state, {}, curve);
+    };
+    inspect();
+    state.points_m.row(0).y() += 1e-6;
+    inspect();
+    state.points_m.row(0).y() = 2;
+    inspect();
+    if (trial.proof.reused == 0 || trial.field_checks != 3 || trial.field_passes != 2) {
+        throw std::runtime_error("certificate drift mismatch");
+    }
+}
+
 /** @brief 对照原 VerifiedSolver 并验证单段跨域、缺证拒绝和等段数初值。
  * @param route 含两条弦的世界系测试引导。
  * @param workspace 各轴完整覆盖路径的闭盒。
@@ -101,6 +136,7 @@ void checkSolves(const nav::Route &route, const nav::Box &workspace, const Field
         || compact.guide.durations_s.size() != 1 || compact.guide.durations_s.sum() != bound.guide.durations_s.sum()) {
         throw std::runtime_error("seed mismatch");
     }
+    checkSchedule(unbound_problem, field);
     checkGradient(bound, field, Mode::Sample);
     checkGradient(unbound_problem, field, Mode::Field);
 

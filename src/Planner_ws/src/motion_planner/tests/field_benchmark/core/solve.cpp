@@ -1,4 +1,4 @@
-#include "core/solve.hpp"
+#include "certification/schedule.hpp"
 #include "planning/flight.hpp"
 #include <DiffCorridor.hpp>
 
@@ -70,33 +70,8 @@ Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdow
     return soft;
 }
 
-namespace {
-/** @brief 将归一化升幂系数提取为 Bézier 控制点，对每一整段证场与几何覆盖。
- * @param field 全局场，所有曲线段共用。
- * @param curve 刚完成评价的七次 NUBS 曲线。
- * @param depth 每段最大二分深度。
- * @return 仅当所有段均获连续证书时为真，未决也拒绝。
- */
-bool certified(const dc::Corridor &field, const Problem::Curve &curve, int depth) {
-    const opt::Operators extraction(degree, opt::Position, 0);
-    dc::ProofOptions options;
-    options.max_subdivision_depth = depth;
-    for (const auto &block : curve.normalizedCoefficients()) {
-        const opt::Points polygon = extraction.tree.front() * block;
-        std::vector<dc::Vec3> controls;
-        for (const auto &row : polygon.rowwise()) {
-            controls.emplace_back(row.transpose());
-        }
-        const auto proof = dc::certifyBezier(field, controls, options);
-        if (!proof || !proof.field_certified || !proof.polytope_certified) {
-            return false;
-        }
-    }
-    return true;
-}
-}
-
-Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mode, const Field &field) {
+Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mode, const Field &field,
+            Strategy strategy) {
     const auto start = nav::Clock::now();
     Trial result;
     auto &record = result.solution;
@@ -105,7 +80,10 @@ Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mo
     opt::Breakdown terms;
     opt::Variables state;
     Problem::Curve::Gradient gradient;
-    opt::Objective<degree> objective(soften(problem, mode, field, extra));
+    const auto soft = soften(problem, mode, field, extra);
+    opt::Objective<degree> objective(soft);
+    const bool requires_field = mode == Mode::Field || mode == Mode::Compact;
+    Schedule schedule(problem, requires_field ? field : Field{}, strategy, soft.policy.soft_margin_m, result);
 
     // 每次评价重置积分峰值，保留与当前试探一致的系数及物理梯度。
     const auto evaluate = [&](const opt::Decision &physical, opt::Decision &out) {
@@ -119,35 +97,16 @@ Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mo
         return terms.total();
     };
 
-    // 复现 VerifiedSolver 的默认接受步逻辑，解绑组在相同硬限之外还必须通过场认证。
-    opt::StabilityWindow window(options.stability);
+    // 连续稳定判据与延迟历史共用同一个接受流。
     using Milliseconds = std::chrono::duration<double, std::milli>;
-    const bool requires_field = mode == Mode::Field || mode == Mode::Compact;
-    const auto accept = [&](const opt::Solution &step) -> std::optional<opt::Stop> {
-        const auto begin = nav::Clock::now();
-        ++record.checks;
-        const auto &curve = objective.curve();
-        const int depth = options.verification_depth;
-        const auto check = opt::verify(problem, curve.normalizedCoefficients(), state.durations_s, depth);
-        bool clear = check == opt::Check::Clear;
-        if (clear && requires_field) {
-            ++result.field_checks;
-            clear = certified(*field, curve, depth);
-            result.field_passes += static_cast<int>(clear);
-        }
-        result.verify_ms += Milliseconds(nav::Clock::now() - begin).count();
-        if (clear && (!record.best || terms.total() < record.best->terms.total())) {
-            record.best = opt::Candidate{state, terms, step.iterations, step.iterations == 0};
-        }
-        if (window.append(step, state, terms, problem.policy, clear)) {
-            return opt::Stop::Stable;
-        }
-        return std::nullopt;
+    const auto accept = [&](const opt::Solution &step) {
+        return schedule.accept(step, state, terms, objective.curve());
     };
 
     // 相同求值上限和线搜索，报告实际用量，所有接受点含种子均参与选优。
     const auto initial = coordinates.encode(problem.guide);
     const auto solution = opt::minimize(coordinates, initial, options.budget, evaluate, accept);
+    schedule.finish();
     record.stop = solution.stop;
     record.iterations = solution.iterations;
     record.evaluations = solution.evaluations;

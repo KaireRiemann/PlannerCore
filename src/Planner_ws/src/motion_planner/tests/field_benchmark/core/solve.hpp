@@ -1,5 +1,6 @@
 #pragma once
 #include "geometry/field.hpp"
+#include "certification/config.hpp"
 #include "optimization/solver/verified.hpp"
 
 namespace forest {
@@ -8,7 +9,13 @@ constexpr int degree = 7;
 using Problem = opt::Problem<degree>;
 enum class Mode { Hull, Sample, Field, Compact };
 
+struct Strategy {
+    ProofMode proof = ProofMode::Reference;
+    bool delay = false;
+};
+
 struct Trial {
+    ProofStats proof;
     opt::VerifiedResult solution;
     double solve_ms = 0;
     double verify_ms = 0;
@@ -19,7 +26,7 @@ struct Trial {
      * @return 计时有效且存在经连续验证的轨迹时为真，仍需原图复核。
      */
     bool isValid() const {
-        return solve_ms >= verify_ms && verify_ms >= 0 && solution.isValid()
+        return proof.isValid() && solve_ms >= verify_ms && verify_ms >= 0 && solution.isValid()
             && field_checks <= solution.checks && field_passes <= field_checks;
     }
 };
@@ -46,7 +53,9 @@ Problem soften(const Problem &hard, Mode mode, const Field &field, opt::Breakdow
  * @param coordinates 冻结的坐标缩放，仅影响预条件。
  * @param mode 位置约束方案。
  * @param field 解绑时必须提供已冻结场，绑定时忽略。
+ * @param strategy 显式指定认证路径和调度，不改变目标函数。
  * @return 计时与最佳已证候选，失败时无候选，单次调用独立。
  */
-Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mode, const Field &field);
+Trial solve(const Problem &problem, const opt::Coordinates &coordinates, Mode mode, const Field &field,
+            Strategy strategy = {});
 }
