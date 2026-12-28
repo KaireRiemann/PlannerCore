@@ -38,6 +38,8 @@ struct Inputs {
 
 struct Work {
     Progress progress;
+    Field joint;
+    Seeds guides;
     std::size_t cells = 0;
     std::size_t fields = 0;
     std::size_t used_reps = 0;
@@ -175,6 +177,11 @@ Work run(const Inputs &input, Arm arm) {
         compete(input.map, input.body, hard, field, {Mode::Field, quota, false, false, seed}, work.progress);
     }
     work.optimize_ms = elapsed(optimization);
+    // 保留联合场，允许后续把同一份剩余预算分给替代通道或局部精修。
+    if (arm == Arm::Joint) {
+        work.joint = fields.front();
+        work.guides = std::move(paths);
+    }
     work.elapsed_ms = elapsed(start);
     return work;
 }
@@ -220,11 +227,47 @@ void polish(const Inputs &input, const Work &base, const std::string &prefix, co
     Work work = base;
     const auto begin = nav::Clock::now();
     refine(input.map, input.body, adaptive ? Edit::Split : Edit::Preserve, polish_budget, protect, work.progress);
+    const double first_ms = elapsed(begin);
+    if (adaptive && !protect) {
+        Work checkpoint = work;
+        checkpoint.optimize_ms += first_ms;
+        checkpoint.elapsed_ms += first_ms;
+        emit(prefix, "split", checkpoint, input);
+    }
+
+    const auto second = nav::Clock::now();
     refine(input.map, input.body, adaptive ? Edit::Merge : Edit::Preserve, polish_budget, protect, work.progress);
-    const double extra_ms = elapsed(begin);
+    const double extra_ms = first_ms + elapsed(second);
     work.optimize_ms += extra_ms;
     work.elapsed_ms += extra_ms;
     emit(prefix, label, work, input);
+}
+
+/** @brief 用同等附加预算尝试一条通道代表，保留全部原图搜索候选的交付解。
+ * @param input 冻结任务。
+ * @param base 已完成多起点求解的联合场。
+ * @param prefix 任务 CSV 前缀。
+ */
+void reserveChannel(const Inputs &input, const Work &base, const std::string &prefix) {
+    Work work = base;
+    const auto start = nav::Clock::now();
+    if (work.joint) {
+        const auto selected = selectChannels(input, work.joint, work.guides, work);
+        work.channels_ms = elapsed(start);
+        const auto begin = nav::Clock::now();
+        const auto alternative = std::find_if(selected.begin(), selected.end(), [&](const auto &path) {
+            return std::find(work.guides.begin(), work.guides.end(), path) == work.guides.end();
+        });
+        work.used_reps = static_cast<std::size_t>(alternative != selected.end());
+        if (alternative != selected.end()) {
+            const auto hard = freeProblem(*alternative, workspace(input.map, input.body));
+            const Request request{Mode::Field, extended - main_budget, false, false, work.guides.size()};
+            compete(input.map, input.body, hard, work.joint, request, work.progress);
+        }
+        work.optimize_ms += elapsed(begin);
+    }
+    work.elapsed_ms += elapsed(start);
+    emit(prefix, "reserve", work, input);
 }
 
 /** @brief 在固定图上轮换方法，预热结果不入表。
@@ -259,6 +302,7 @@ void measure(const Inputs &input, const std::string &key, std::size_t offset) {
                     break;
                 case Arm::Joint:
                     emit(prefix, "joint", work, input);
+                    reserveChannel(input, work, prefix);
                     polish(input, work, prefix, "fixed", false, false);
                     polish(input, work, prefix, "adaptive", true, false);
                     polish(input, work, prefix, "guarded", true, true);
