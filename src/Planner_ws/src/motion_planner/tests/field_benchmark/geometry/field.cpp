@@ -1,6 +1,6 @@
-#include "geometry/field.hpp"
+#include "geometry/scene.hpp"
 #include <DiffCorridorAtlas.hpp>
-#include <set>
+
 
 namespace forest {
 namespace dc = DiffCorridor;
@@ -14,7 +14,7 @@ namespace {
  * @param[in,out] risks 所有已访问风险格的世界中心（米）。
  */
 void collect(const nav::MapView &map, const nav::Query &query, const nav::Box &region,
-             std::set<std::array<double, 3>> &risks) {
+             RiskSet &risks) {
     // 比机体多枚举一圈体素，覆盖闭格接触，窗口外由域边界约束。
     const auto bounds = map.bounds();
     const auto pad = nav::Position::Constant(query.half_extent_m + map.resolutionM());
@@ -35,6 +35,14 @@ void collect(const nav::MapView &map, const nav::Query &query, const nav::Box &r
     }
 }
 
+}
+
+RiskSet captureRisks(const nav::MapView &map, const nav::Query &query, const nav::Box &domain) {
+    RiskSet risks;
+    collect(map, query, domain, risks);
+    return risks;
+}
+
 /** @brief 将已去重的非空闲格转换为膨胀实体索引。
  * @param map 固定分辨率地图。
  * @param query 世界系机体半边长（米）。
@@ -42,7 +50,7 @@ void collect(const nav::MapView &map, const nav::Query &query, const nav::Box &r
  * @return 自持有的实体索引，构造失败抛异常。
  */
 dc::ObstacleMap obstaclesFor(const nav::MapView &map, const nav::Query &query,
-                             const std::set<std::array<double, 3>> &risks) {
+                             const RiskSet &risks) {
     // 机体是轴对齐立方体，以 Minkowski 和扩张风险格一次，关闭额外球膨胀。
     const auto radius = nav::Position::Constant(map.resolutionM() / 2 + query.half_extent_m);
     std::vector<dc::Aabb> boxes;
@@ -56,11 +64,10 @@ dc::ObstacleMap obstaclesFor(const nav::MapView &map, const nav::Query &query,
     }
     return *obstacles;
 }
-}
 
 Field buildField(const nav::MapView &map, const nav::Query &query, const nav::Route &route) {
     // 外盒与单位外法向保持原始符号，未知、过期和占据格同等禁止。
-    std::set<std::array<double, 3>> risks;
+    RiskSet risks;
     std::vector<atlas::Polytope> cover;
     for (const auto &region : route.regions) {
         collect(map, query, region.bounds, risks);
@@ -99,7 +106,7 @@ Field buildField(const nav::MapView &map, const nav::Query &query, const nav::Ro
     return std::make_shared<const dc::Corridor>(std::move(*result));
 }
 
-Field generateField(const nav::MapView &map, const nav::Query &query, const nav::Path &guide_m) {
+nav::Box nativeDomain(const nav::MapView &map, const nav::Query &query, const nav::Path &guide_m) {
     if (guide_m.size() < 2) {
         throw std::invalid_argument("empty guide");
     }
@@ -116,9 +123,11 @@ Field generateField(const nav::MapView &map, const nav::Query &query, const nav:
     const auto bounds = map.bounds();
     domain.lower_m = (domain.lower_m - pad).cwiseMax(bounds.lower_m + inset);
     domain.upper_m = (domain.upper_m + pad).cwiseMin(bounds.upper_m - inset);
-    std::set<std::array<double, 3>> risks;
-    collect(map, query, domain, risks);
-    const auto obstacles = obstaclesFor(map, query, risks);
+    return domain;
+}
+
+dc::GenerationOptions nativeOptions() {
+    const nav::SearchOptions search;
 
     // 保持相同的保护边、名义视野和一次膨胀，原生生成保留默认侧向探索。
     dc::GenerationOptions options;
@@ -127,7 +136,15 @@ Field generateField(const nav::MapView &map, const nav::Query &query, const nav:
     options.robot_radius_m = 0;
     options.safety_margin_m = 0;
     options.certificate_margin_m = 0;
-    auto result = dc::generate(guide_m, obstacles, {domain.lower_m, domain.upper_m}, options);
+    return options;
+}
+
+Field generateField(const nav::MapView &map, const nav::Query &query, const nav::Path &guide_m) {
+    const auto domain = nativeDomain(map, query, guide_m);
+    const auto obstacles = obstaclesFor(map, query, captureRisks(map, query, domain));
+
+    // 只接受经过实体地图复审的原生生成结果。
+    auto result = dc::generate(guide_m, obstacles, {domain.lower_m, domain.upper_m}, nativeOptions());
     if (!result) {
         throw std::runtime_error(result.status().message);
     }
