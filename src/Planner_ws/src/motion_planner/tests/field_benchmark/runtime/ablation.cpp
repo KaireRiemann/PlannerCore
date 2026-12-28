@@ -23,6 +23,8 @@ struct Arm {
 constexpr Strategy delayed{ProofMode::Reuse, true};
 constexpr std::array arms{
     Arm{"hull", Geometry::Bound, {}},
+    Arm{"hull_late", Geometry::Bound, {ProofMode::Reference, true}},
+    Arm{"hull_coupled", Geometry::Bound, {ProofMode::Reference, true, Metric::Coupled}},
     Arm{"field", Geometry::Imported, {}},
     Arm{"late_only", Geometry::Imported, {ProofMode::Reference, true}},
     Arm{"hierarchy", Geometry::Imported, {ProofMode::Hierarchy, false}},
@@ -33,6 +35,7 @@ constexpr std::array arms{
     Arm{"outer", Geometry::Imported, {ProofMode::Reuse, true, Metric::Outer}},
     Arm{"analytic", Geometry::Imported, {ProofMode::Reuse, true, Metric::Analytic}},
     Arm{"neutral", Geometry::Neutral, delayed},
+    Arm{"neutral_coupled", Geometry::Neutral, {ProofMode::Reuse, true, Metric::Coupled}},
     Arm{"neutral_analytic", Geometry::Neutral, {ProofMode::Reuse, true, Metric::Analytic}},
     Arm{"native", Geometry::Native, delayed},
     Arm{"native_coupled", Geometry::Native, {ProofMode::Reuse, true, Metric::Coupled}},
