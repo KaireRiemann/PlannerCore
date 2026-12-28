@@ -15,7 +15,7 @@ target_include_directories(forest_solver PUBLIC . ../../include ../../src ../../
 target_include_directories(forest_solver SYSTEM PUBLIC "${DIFF_CORRIDOR_ROOT}/include")
 target_compile_options(forest_solver PUBLIC -fno-fast-math -Wall -Wextra -Wpedantic)
 target_link_libraries(forest_solver PUBLIC boundary_core Eigen3::Eigen)
-add_executable(forest_field runtime/main.cpp runtime/quality.cpp io/replay.cpp
+add_executable(forest_field runtime/ablation.cpp runtime/main.cpp runtime/quality.cpp io/replay.cpp
     ../../src/frontend/search/local_route.cpp)
 target_link_libraries(forest_field PRIVATE forest_solver)
 add_executable(field_contract checks/contract.cpp)

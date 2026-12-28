@@ -59,6 +59,13 @@ struct Trial {
     }
 };
 
+/** @brief 仅以折线和世界边界构造等段数解绑问题，不依赖 CIRI 结果。
+ * @param guide_m 已检米制世界系折线。
+ * @param workspace 机体中心工作区闭盒。
+ * @return 含初始内点和时长的硬问题，非法折线抛异常。
+ */
+Problem freeProblem(const nav::Path &guide_m, const nav::Box &workspace);
+
 /** @brief 将原始半空间及静止边界转换为离线问题，压缩组仅合并一对相邻时间段。
  * @param route 世界系 CIRI 折线，单位米。
  * @param workspace 允许机体中心活动的地图闭盒，单位米。

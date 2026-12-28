@@ -13,13 +13,13 @@ namespace {
  * @param region 已按同一规格构建的参考点凸域。
  * @param[in,out] risks 所有已访问风险格的世界中心（米）。
  */
-void collect(const nav::MapView &map, const nav::Query &query, const nav::Polytope &region,
+void collect(const nav::MapView &map, const nav::Query &query, const nav::Box &region,
              std::set<std::array<double, 3>> &risks) {
     // 比机体多枚举一圈体素，覆盖闭格接触，窗口外由域边界约束。
     const auto bounds = map.bounds();
     const auto pad = nav::Position::Constant(query.half_extent_m + map.resolutionM());
-    const auto first = map.locate((region.bounds.lower_m - pad).cwiseMax(bounds.lower_m)).value();
-    const auto last = map.locate((region.bounds.upper_m + pad).cwiseMin(
+    const auto first = map.locate((region.lower_m - pad).cwiseMax(bounds.lower_m)).value();
+    const auto last = map.locate((region.upper_m + pad).cwiseMin(
         (bounds.upper_m.array() - map.resolutionM() / 2).matrix())).value();
     for (int z = first.z(); z <= last.z(); ++z) {
         for (int y = first.y(); y <= last.y(); ++y) {
@@ -34,21 +34,15 @@ void collect(const nav::MapView &map, const nav::Query &query, const nav::Polyto
         }
     }
 }
-}
 
-Field buildField(const nav::MapView &map, const nav::Query &query, const nav::Route &route) {
-    // 外盒与单位外法向保持原始符号，未知、过期和占据格同等禁止。
-    std::set<std::array<double, 3>> risks;
-    std::vector<atlas::Polytope> cover;
-    for (const auto &region : route.regions) {
-        collect(map, query, region, risks);
-        auto cell = atlas::Polytope::box({region.bounds.lower_m, region.bounds.upper_m});
-        for (const auto &cut : region.cuts) {
-            cell.faces.push_back({cut.normal, cut.limit_m});
-        }
-        cover.push_back(std::move(cell));
-    }
-
+/** @brief 将已去重的非空闲格转换为膨胀实体索引。
+ * @param map 固定分辨率地图。
+ * @param query 世界系机体半边长（米）。
+ * @param risks 世界格心集合（米）。
+ * @return 自持有的实体索引，构造失败抛异常。
+ */
+dc::ObstacleMap obstaclesFor(const nav::MapView &map, const nav::Query &query,
+                             const std::set<std::array<double, 3>> &risks) {
     // 机体是轴对齐立方体，以 Minkowski 和扩张风险格一次，关闭额外球膨胀。
     const auto radius = nav::Position::Constant(map.resolutionM() / 2 + query.half_extent_m);
     std::vector<dc::Aabb> boxes;
@@ -60,6 +54,24 @@ Field buildField(const nav::MapView &map, const nav::Query &query, const nav::Ro
     if (!obstacles) {
         throw std::runtime_error("obstacles");
     }
+    return *obstacles;
+}
+}
+
+Field buildField(const nav::MapView &map, const nav::Query &query, const nav::Route &route) {
+    // 外盒与单位外法向保持原始符号，未知、过期和占据格同等禁止。
+    std::set<std::array<double, 3>> risks;
+    std::vector<atlas::Polytope> cover;
+    for (const auto &region : route.regions) {
+        collect(map, query, region.bounds, risks);
+        auto cell = atlas::Polytope::box({region.bounds.lower_m, region.bounds.upper_m});
+        for (const auto &cut : region.cuts) {
+            cell.faces.push_back({cut.normal, cut.limit_m});
+        }
+        cover.push_back(std::move(cell));
+    }
+
+    const auto obstacles = obstaclesFor(map, query, risks);
     atlas::Options options;
     options.robot_radius_m = 0;
     options.safety_margin_m = 0;
@@ -67,7 +79,7 @@ Field buildField(const nav::MapView &map, const nav::Query &query, const nav::Ro
     const auto inset = nav::Position::Constant(query.half_extent_m);
     const auto bounds = map.bounds();
     const atlas::Domain domain{atlas::Polytope::box({bounds.lower_m + inset, bounds.upper_m - inset})};
-    const auto space = atlas::Atlas::fromCover(domain, *obstacles, cover, options);
+    const auto space = atlas::Atlas::fromCover(domain, obstacles, cover, options);
     if (!space || space->nodes().empty()) {
         throw std::runtime_error("atlas");
     }
@@ -80,10 +92,52 @@ Field buildField(const nav::MapView &map, const nav::Query &query, const nav::Ro
         channel.nodes.push_back(id);
         channel.points_m = {route.guide_m.at(source), route.guide_m.at(source + 1)};
     }
-    auto result = space->corridor(channels, *obstacles);
+    auto result = space->corridor(channels, obstacles);
     if (!result) {
         throw std::runtime_error("assembly");
     }
     return std::make_shared<const dc::Corridor>(std::move(*result));
+}
+
+Field generateField(const nav::MapView &map, const nav::Query &query, const nav::Path &guide_m) {
+    if (guide_m.size() < 2) {
+        throw std::invalid_argument("empty guide");
+    }
+
+    // 用引导包围盒加同一扩张长度确定计算域。禁止把未枚举的窗口外空间当作已知自由区。
+    nav::Box domain{guide_m.front(), guide_m.front()};
+    for (const auto &point : guide_m) {
+        domain.lower_m = domain.lower_m.cwiseMin(point);
+        domain.upper_m = domain.upper_m.cwiseMax(point);
+    }
+    const nav::SearchOptions search;
+    const auto pad = nav::Position::Constant(search.expansion_m);
+    const auto inset = nav::Position::Constant(query.half_extent_m);
+    const auto bounds = map.bounds();
+    domain.lower_m = (domain.lower_m - pad).cwiseMax(bounds.lower_m + inset);
+    domain.upper_m = (domain.upper_m + pad).cwiseMin(bounds.upper_m - inset);
+    std::set<std::array<double, 3>> risks;
+    collect(map, query, domain, risks);
+    const auto obstacles = obstaclesFor(map, query, risks);
+
+    // 保持相同的保护边、名义视野和一次膨胀，原生生成保留默认侧向探索。
+    dc::GenerationOptions options;
+    options.local_range_m = search.expansion_m;
+    options.local_progress_m = search.edge_m;
+    options.robot_radius_m = 0;
+    options.safety_margin_m = 0;
+    options.certificate_margin_m = 0;
+    auto result = dc::generate(guide_m, obstacles, {domain.lower_m, domain.upper_m}, options);
+    if (!result) {
+        throw std::runtime_error(result.status().message);
+    }
+    if (!dc::audit(result->corridor, obstacles, dc::AuditMode::DualMultiFace)) {
+        throw std::runtime_error("native audit");
+    }
+    return std::make_shared<const dc::Corridor>(std::move(result->corridor));
+}
+
+std::size_t cellCount(const Field &field) {
+    return field ? field->cellCount() : 0;
 }
 }

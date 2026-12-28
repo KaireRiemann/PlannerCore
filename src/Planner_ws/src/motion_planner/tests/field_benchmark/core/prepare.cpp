@@ -63,33 +63,40 @@ std::optional<std::size_t> redundant(const nav::Path &points) {
     }
     return selected;
 }
-}
 
-Problem prepare(const nav::Route &route, const nav::Box &workspace, Mode mode) {
-    if (!route.isValid()) {
-        throw std::invalid_argument("invalid route");
+/** @brief 统一速度包络、内点与硬限，只有绑定问题接收非空的逐段平面集合。
+ * @param guide_m 世界系引导线（米）。
+ * @param workspace 机体中心允许范围。
+ * @param mode 绑定或解绑模式。
+ * @param regions 绑定时与每条弦对应的凸域。
+ * @return 具有有效初值的问题，非法折线抛异常。
+ */
+Problem initialize(const nav::Path &guide_m, const nav::Box &workspace, Mode mode,
+                   const std::vector<nav::Polytope> &regions) {
+    if (guide_m.size() < 2) {
+        throw std::invalid_argument("empty path");
     }
     Problem problem;
     problem.policy = dynamics();
-    problem.head.col(opt::Position) = route.guide_m.front();
-    problem.tail.col(opt::Position) = route.guide_m.back();
+    problem.head.col(opt::Position) = guide_m.front();
+    problem.tail.col(opt::Position) = guide_m.back();
 
     // 保留完整的采样折线做速度包络，合并只删除插值约束，初始总时长不变。
     opt::GuidePath path;
-    const auto skip = mode == Mode::Compact ? redundant(route.guide_m) : std::nullopt;
-    path.samples_m.resize(route.guide_m.size(), nav::Position::RowsAtCompileTime);
-    for (std::size_t row = 0; row < route.guide_m.size(); ++row) {
-        path.samples_m.row(row) = route.guide_m[row].transpose();
+    const auto skip = mode == Mode::Compact ? redundant(guide_m) : std::nullopt;
+    path.samples_m.resize(guide_m.size(), nav::Position::RowsAtCompileTime);
+    for (std::size_t row = 0; row < guide_m.size(); ++row) {
+        path.samples_m.row(row) = guide_m[row].transpose();
         if (skip != row) {
             path.knots.push_back(row);
         }
     }
 
     // 解绑组仅保留全图边界，段号不参与场的查询和证明。
-    if (mode == Mode::Field || mode == Mode::Compact) {
+    if (regions.empty()) {
         problem.corridors.assign(path.knots.size() - 1, planes(workspace));
     } else {
-        for (const auto &region : route.regions) {
+        for (const auto &region : regions) {
             auto &cell = problem.corridors.emplace_back(planes(region.bounds));
             for (const auto &cut : region.cuts) {
                 cell.push_back({cut.normal, -cut.limit_m});
@@ -103,5 +110,20 @@ Problem prepare(const nav::Route &route, const nav::Box &workspace, Mode mode) {
     }
     problem.guide = *seed;
     return problem;
+}
+}
+
+Problem freeProblem(const nav::Path &guide_m, const nav::Box &workspace) {
+    return initialize(guide_m, workspace, Mode::Field, {});
+}
+
+Problem prepare(const nav::Route &route, const nav::Box &workspace, Mode mode) {
+    if (!route.isValid()) {
+        throw std::invalid_argument("invalid route");
+    }
+    if (mode == Mode::Field || mode == Mode::Compact) {
+        return initialize(route.guide_m, workspace, mode, {});
+    }
+    return initialize(route.guide_m, workspace, mode, route.regions);
 }
 }

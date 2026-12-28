@@ -17,4 +17,18 @@ using Field = std::shared_ptr<const DiffCorridor::Corridor>;
  * @return 成功时共享持有冻结场，失败抛异常。
  */
 Field buildField(const nav::MapView &map, const nav::Query &query, const nav::Route &route);
+
+/** @brief 在保护折线的局部闭盒中直接生成并审计原生场，完全不读取 CIRI 凸域。
+ * @param map 世界系单层冻结地图。
+ * @param query 固定机体半边长及证据时刻。
+ * @param guide_m 已通过地图检查的米制折线。
+ * @return 自持有的场，生成或审计失败抛异常。
+ */
+Field generateField(const nav::MapView &map, const nav::Query &query, const nav::Path &guide_m);
+
+/** @brief 提取不可变场的实际单元数。
+ * @param field 本轮冻结场。
+ * @return 主辅单元总数，未建场返回零。
+ */
+std::size_t cellCount(const Field &field);
 }

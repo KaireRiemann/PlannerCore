@@ -2,6 +2,7 @@
 #include "planning/flight.hpp"
 #include <sstream>
 #include "runtime/quality.hpp"
+#include "runtime/ablation.hpp"
 #include <iomanip>
 #include <iostream>
 #include <cstdlib>
@@ -112,8 +113,9 @@ void compare(const nav::MapView &map, const nav::Query &query, const nav::Route 
  * @param frame 录包中从一开始的扫描编号。
  * @param map 当前快照，调用期借用。
  * @param origin 世界系激光原点（米）。
+ * @param stage_two 启用第二阶段去重消融，要求基准前端完全重现。
  */
-void benchmark(int frame, const nav::MapView &map, const nav::Position &origin) {
+void benchmark(int frame, const nav::MapView &map, const nav::Position &origin, bool stage_two) {
     const nav::Settings settings;
     const auto age_ns = static_cast<std::uint64_t>(settings.evidence_s * nav::ns_per_s);
     const nav::Query body{map.stampNs(), age_ns, settings.half_extent_m};
@@ -136,6 +138,9 @@ void benchmark(int frame, const nav::MapView &map, const nav::Position &origin) 
         // 无走廊时只写一次公共失败，不能作为任何后端的独立失败。
         std::ostringstream prefix;
         prefix << frame << ',' << ray << ',' << front_ms << ',' << fallback << ',';
+        if (stage_two && !route) {
+            throw std::runtime_error("stage one route set changed");
+        }
         if (!route) {
             std::cout << prefix.str() << ",,,,,,,,,,,,,,,,no_route,,,,,,,,,,\n";
             continue;
@@ -147,31 +152,51 @@ void benchmark(int frame, const nav::MapView &map, const nav::Position &origin) 
         const auto index = std::distance(guides.begin(), match);
         if (match == guides.end()) {
             guides.push_back(route->guide_m);
+        } else if (stage_two) {
+            continue;
         }
         prefix << index << ',';
-        compare(map, body, *route, prefix.str());
+        if (stage_two) {
+            ablate(map, body, *route, prefix.str(), ray);
+        } else {
+            compare(map, body, *route, prefix.str());
+        }
     }
 }
 }
 }
 
 /** @brief 独立离线入口，仅将逐轮结果输出到标准输出。
- * @param argc 包含程序名和扫描文件两个参数。
+ * @param argc 程序名、扫描文件及可选的第二阶段开关。
  * @param argv 调用期借用的非空参数表。
  * @return 成功为零，输入或执行错误返回非零。
  */
 int main(int argc, char **argv) {
     constexpr int expected_arguments = 2;
-    if (argc != expected_arguments) {
-        std::cerr << "usage: forest_field SCANS\n";
+    constexpr int option_index = expected_arguments;
+    const bool stage_two = argc == expected_arguments + 1 && std::string(argv[option_index]) == "--stage2";
+    if (argc != expected_arguments && !stage_two) {
+        std::cerr << "usage: forest_field SCANS [--stage2]\n";
         return EXIT_FAILURE;
     }
     try {
         std::cout << std::setprecision(12)
-                  << "frame,ray,front_ms,fallback,final,chord_m,cells,guide,round,mode,atlas_ms,pieces,"
-                     "solve_ms,verify_ms,iterations,evaluations,checks,field_checks,field_passes,stop,status,best_step,"
-                     "duration_s,length_m,snap,physical,peak_v,peak_a,peak_j,extra_m,outside_m\n";
-        forest::replay(argv[1], forest::benchmark);
+                  << "frame,ray,front_ms,fallback,final,chord_m,cells,guide,round,mode,";
+        if (stage_two) {
+            std::cout << "ciri_ms,atlas_ms,field_cells,";
+        } else {
+            std::cout << "atlas_ms,pieces,";
+        }
+        std::cout << "solve_ms,verify_ms,iterations,evaluations,checks,field_checks,field_passes,stop,";
+        if (stage_two) {
+            std::cout << "reject,convex,recursive,reused,leaves,violations,unresolved,deferred,replayed,"
+                         "metric_ms,active,updates,metric_reject,builds,fallbacks,";
+        }
+        std::cout << "status,best_step,duration_s,length_m,snap,physical,peak_v,peak_a,peak_j,extra_m,outside_m\n";
+        constexpr int scan_index = 1;
+        forest::replay(argv[scan_index], [stage_two](int frame, const auto &map, const auto &origin) {
+            forest::benchmark(frame, map, origin, stage_two);
+        });
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;
