@@ -22,3 +22,7 @@ settle_s: 0.50
 tolerance_m: 0.15
 tolerance_m_s: 0.10
 tracking_m: 0.25
+# 每轮引导和常规后端预算。跨通道切换需要相对物理代价改善。
+channel_limit: 3
+solve_limit: 2
+switch_gain: 0.04

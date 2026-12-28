@@ -72,7 +72,8 @@ bool childHit(const FineMap &fine, const GridIndex &parent, std::uint64_t stamp_
 
 } // namespace
 
-MapView::MapView(const Mapper &source, const MapView *previous_static, StaticHold hold) {
+MapView::MapView(const Mapper &source, const MapView *previous_static, StaticHold hold,
+                 bool retain_static_hits) {
     // 仅捕获已完成同帧融合的视图，拒绝无时钟和失败的地图。
     const auto *frame = source.observations().frame();
     if (!frame || !frame->stampNs() || !source.contains(frame->window().lo)) {
@@ -97,7 +98,7 @@ MapView::MapView(const Mapper &source, const MapView *previous_static, StaticHol
                 // 未观测格的概率不变。历史命中可能刚离开证据环，需要重新分类。
                 if (retain && previous_static->contains(grid)) {
                     const auto &prior = previous_static->cells_[previous_static->offset(grid)];
-                    if (prior.state != Cell::RecentHit) {
+                    if (retain_static_hits || prior.state != Cell::RecentHit) {
                         cells_.push_back(prior);
                         continue;
                     }
@@ -112,6 +113,11 @@ MapView::MapView(const Mapper &source, const MapView *previous_static, StaticHol
         frame->forEachObserved([&](const Index &index, const mapping::Evidence &) {
             const auto grid = worldIndex(index);
             auto &cell = cells_[offset(grid)];
+            // 静态点云上的细枝只占体素的一部分。相邻射线穿过同格并不能推翻实测表面。
+            // 此规则只继承连续版本的世界格，不修改底层概率、原始证据或换入先验。
+            if (retain_static_hits && cell.state == Cell::RecentHit) {
+                return;
+            }
             const auto updated = capture(source, grid);
             if (updated.state != Cell::Unverified || cell.state != Cell::Free) {
                 cell = updated;

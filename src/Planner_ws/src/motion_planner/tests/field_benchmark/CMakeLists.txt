@@ -9,7 +9,7 @@ if(NOT EXISTS "${DIFF_CORRIDOR_ROOT}/include/DiffCorridorAtlas.hpp")
 endif()
 set(MAPPING_ROS OFF CACHE BOOL "" FORCE)
 add_subdirectory(../../../boundary_mapping mapping)
-set(search_source ../../src/frontend/search/local_route.cpp)
+set(search_source ../../src/frontend/search/local_route.cpp ../../src/frontend/channel/diversity.cpp)
 set_source_files_properties(${search_source} PROPERTIES COMPILE_OPTIONS -ffunction-sections)
 add_library(forest_solver STATIC curvature/woodbury.cpp frontend/guide.cpp curvature/inverse.cpp
     certification/schedule.cpp core/solve.cpp core/prepare.cpp geometry/field.cpp routing/graph.cpp routing/atlas.cpp

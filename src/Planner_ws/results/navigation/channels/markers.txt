@@ -1,0 +1,2 @@
+/planner/channels [('', 0, ''), ('Branch guides', 6, ''), ('Branch NUBS', 36, ''), ('Relays', 0, ''), ('Branch scores', 0, '* B1 J=7.01 s'), ('Branch guides', 6, ''), ('Relays', 0, ''), ('Branch scores', 0, 'B2 no certificate'), ('Branch guides', 5, ''), ('Relays', 0, ''), ('Branch scores', 0, 'B3 guide'), ('Handoff', 0, '')]
+/planner/channel_corridors [('', 0, ''), ('Branch CIRI', 324, ''), ('Branch CIRI', 240, '')]

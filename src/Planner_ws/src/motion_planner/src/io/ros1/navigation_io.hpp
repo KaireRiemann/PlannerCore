@@ -39,6 +39,8 @@ class Interface {
     ros::Publisher command_, status_, scene_;
     ros::WallTimer timer_;
     ros::Publisher cycles_;
+    ros::Publisher channels_;
+    ros::Publisher corridors_;
 
     /** @brief 发布单次作业结果及安全复核耗时，独立于低频界面刷新。
      * @param stamp 本次轨迹采样时刻，ROS 时间。

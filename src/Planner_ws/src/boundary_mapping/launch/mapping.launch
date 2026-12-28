@@ -12,6 +12,7 @@
   <arg name="cloud" default="/cloud_registered" />
   <arg name="odom" default="/Odometry" />
   <arg name="retain_static_evidence" default="false"/>
+  <arg name="retain_static_hits" default="false"/>
   <arg name="hold_static_near_field" default="false"/>
   <arg name="has_body_velocity" default="false"/>
   <arg name="publish_forest_tf" default="false" />
@@ -42,6 +43,7 @@
     <param name="ray_updates" type="str" value="$(arg ray_updates)"/>
     <remap from="cloud" to="$(arg cloud)" />
     <remap from="odom" to="$(arg odom)" />
+    <param name="retain_static_hits" value="$(arg retain_static_hits)" type="bool"/>
     <param name="hold_static_near_field" value="$(arg hold_static_near_field)" type="bool"/>
     <param name="retain_static_evidence" value="$(arg retain_static_evidence)" type="bool"/>
     <param name="has_body_velocity" value="$(arg has_body_velocity)" type="bool"/>

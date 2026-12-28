@@ -96,6 +96,8 @@ Interface::Interface(ros::NodeHandle &node, Settings settings)
     pause_ = node.advertiseService("pause", &Interface::pause, this);
     command_ = node.advertise<nav_msgs::Odometry>("sim_reference", 1);
     status_ = node.advertise<NavigationStatus>("navigation", 1);
+    channels_ = node.advertise<visualization_msgs::MarkerArray>("channels", 1);
+    corridors_ = node.advertise<visualization_msgs::MarkerArray>("channel_corridors", 1);
     scene_ = node.advertise<visualization_msgs::MarkerArray>("scene", 1);
     constexpr int history = 100;
     cycles_ = node.advertise<PlanningCycle>("cycles", history);
@@ -236,6 +238,8 @@ void Interface::report(const Sample &sample, double now_s) {
     }
     if (status.goal_m && status.plan_ms > 0) {
         line << " last_solve=" << outcome(status.last) << " " << status.plan_ms << "ms"
+             << " channel=" << (status.executing ? status.executing->channel_id : 0)
+             << " candidates=" << status.channels.size() << " switches=" << status.channel_switches
              << " joins=" << status.replacements << "/" << status.replans
              << " brakes=" << status.brakes << " revoked=" << status.revoked;
     }
@@ -317,6 +321,13 @@ void Interface::publishCycle(ros::Time stamp, const Sample &sample, double contr
         message.iterations = stages.iterations;
         message.evaluations = stages.evaluations;
         message.solves = stages.solves;
+        message.candidates = stages.candidates;
+        message.feasible = stages.feasible;
+        message.warm_solves = stages.warm_solves;
+        message.shared_regions = stages.shared_regions;
+        message.selection_ms = stages.selection_ms;
+        message.carry_verified = stages.carry_verified;
+        message.kept_after_failure = stages.kept_after_failure;
     }
     cycles_.publish(message);
 }
@@ -337,6 +348,8 @@ void Interface::display(ros::Time stamp, const Sample &sample) {
     }
     message.planning = status.planning;
     message.joins = status.joins;
+    message.channel_switches = status.channel_switches;
+    message.candidate_count = static_cast<int>(status.channels.size());
     message.searches = status.searches;
     message.brakes = status.brakes;
     message.revoked = status.revoked;
@@ -369,6 +382,7 @@ void Interface::display(ros::Time stamp, const Sample &sample) {
     }
     if (const auto &active = status.executing) {
         message.iterations = active->iterations;
+        message.channel_id = active->channel_id;
         message.expanded = active->route.expanded;
         message.final_leg = active->route.final;
         message.remaining_s = active->start_s + active->ends_s.back() - stamp.toSec();
@@ -386,6 +400,14 @@ void Interface::display(ros::Time stamp, const Sample &sample) {
     }
     if (scene_.getNumSubscribers() > 0) {
         scene_.publish(drawFlight(status, message, trail_));
+    }
+
+    // 独立图层各自发送 DELETEALL，未订阅候选凸域时不枚举半空间交线。
+    if (channels_.getNumSubscribers() > 0) {
+        channels_.publish(drawChannels(status, message, false));
+    }
+    if (corridors_.getNumSubscribers() > 0) {
+        corridors_.publish(drawChannels(status, message, true));
     }
 }
 

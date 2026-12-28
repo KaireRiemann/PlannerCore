@@ -9,6 +9,9 @@ Settings readSettings(const ros::NodeHandle &node) {
             throw std::invalid_argument("missing or invalid navigation setting " + key);
         }
     };
+    read("channel_limit", settings.channel_limit);
+    read("solve_limit", settings.solve_limit);
+    read("switch_gain", settings.switch_gain);
     read("horizon_m", settings.search.horizon_m);
     read("ciri_iterations", settings.search.ciri_iterations);
     read("coarse_stride", settings.search.coarse_stride);

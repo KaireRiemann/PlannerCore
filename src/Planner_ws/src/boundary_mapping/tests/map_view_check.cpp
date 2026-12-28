@@ -171,6 +171,30 @@ void checkStaticEvidence() {
     require(restored.inspect({1, 0, 0}, {stamp_ns + 4, age_ns, 0}) != Cell::Free, "restored prior");
 }
 
+/** @brief 静态森林中穿越票不能擦除同格的细枝，默认模式和断帧仍按本次证据分类。 */
+void checkRetainedHit() {
+    auto config = testConfig();
+    config.observation_frames = 1;
+    mapping::Mapper mapper(config, ":memory:", "static_hits");
+    const std::vector<mapping::Point> clear(10, background_m);
+    mapper.integrate(origin_m, clear, stamp_ns);
+    mapper.integrate(origin_m, {{3.5, 0.5, 0.5}}, stamp_ns + 1);
+    const MapView hit(mapper);
+
+    // 比较同一帧、同一世界格的普通快照和静态保守快照，底图不受读取顺序影响。
+    mapper.integrate(origin_m, clear, stamp_ns + 2);
+    const MapView normal(mapper, &hit);
+    const MapView retained(mapper, &hit, StaticHold::Disabled, true);
+    const Query current{stamp_ns + 2, age_ns, 0};
+    require(normal.inspect({3, 0, 0}, current) == Cell::Free, "default hit retention");
+    require(retained.checkSegment(start_m, end_m, current) == Verdict::Blocked, "static hit lost");
+
+    // 不允许跨遗漏版本复制体素证据。
+    mapper.integrate(origin_m, clear, stamp_ns + 3);
+    const MapView gap(mapper, &hit, StaticHold::Disabled, true);
+    require(gap.inspect({3, 0, 0}, {stamp_ns + 3, age_ns, 0}) == Cell::Free, "hit crossed gap");
+}
+
 /** @brief 静态近场仅暂停已经证实的连续近场格老化，不能复活远处或未知格。 */
 void checkStaticHold() {
     auto config = testConfig();
@@ -232,6 +256,7 @@ int main() {
         checkHistory();
         checkHits();
         checkStaticEvidence();
+        checkRetainedHit();
         checkStaticHold();
     } catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;

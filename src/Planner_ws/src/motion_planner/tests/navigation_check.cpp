@@ -1,3 +1,5 @@
+#include "planning/selection.hpp"
+#include "frontend/channel/diversity.hpp"
 #include "runtime/navigation.hpp"
 #include "planning/continuation.hpp"
 #include "line_scene.hpp"
@@ -84,6 +86,94 @@ void testLocalOptimum() {
             "greedy visibility shortcut");
 }
 
+/** @brief 双侧已观测平面应发现两条绕障路线，时限到期不再扩展。 */
+void testDiversity() {
+    const auto map = mapping::fixtures::detourScene(static_cast<std::uint64_t>(start_s * ns_per_s), true);
+    const Query query{map.stampNs(), static_cast<std::uint64_t>(ns_per_s), 0.2};
+    const Position start_m(1, 0.5, 0);
+    const Position end_m(7, 0.5, 0);
+    SearchOptions options;
+    options.coarse_stride = 1;
+    const auto deadline = Clock::now() + std::chrono::seconds(1);
+
+    // 第二次仅增加路径重合代价，仍须独立通过机体扫掠和最短可见弦剪枝。
+    const auto first = search(map, query, start_m, end_m, options, deadline);
+    require(first && first->final, "missing base route");
+    options.avoid_m.push_back(first->points_m);
+    const auto other = search(map, query, start_m, end_m, options, deadline);
+    require(other && other->final, "missing second route");
+    Route route;
+    route.raw_m = other->points_m;
+    require(simplify(map, query, options, route), "invalid detour");
+    require(separated(map, query, first->points_m, route.guide_m), "duplicate channel");
+    require(!separated(map, query, route.guide_m, route.guide_m), "self mismatch");
+    require(!search(map, query, start_m, end_m, options, Clock::now()), "late search");
+}
+
+/** @brief 两侧绕行均要独立膨胀、优化和认证，重复弦可复用而不能跨快照继承。 */
+void testCompetition() {
+    auto settings = narrowLimits();
+    settings.search.horizon_m = 10;
+    settings.search.coarse_stride = 1;
+    auto sample = std::make_shared<mapping::planning::MapSample>();
+    sample->frame_id = "world";
+    sample->map_id = "two-sided";
+    sample->position_m = Position(1, 0.5, 0);
+    sample->view = std::make_shared<const MapView>(
+        mapping::fixtures::detourScene(static_cast<std::uint64_t>(start_s * ns_per_s), true));
+
+    Request job;
+    job.sample = sample;
+    job.head.col(Location) = sample->position_m;
+    job.goal_m = Position(7, 0.5, 0);
+    job.generation = 1;
+    job.switch_s = start_s + settings.lead_s;
+    job.deadline = Clock::now() + std::chrono::seconds(2);
+    Prefix prefix;
+    prefix.points_m.push_back(sample->position_m);
+    Stages stages;
+    auto pool = branches(job, settings, prefix, stages);
+    require(pool.size() == 2, "expected two passages");
+    auto repeated = pool.front();
+    std::vector<Route> cache;
+    require(inflateBranch(job, settings, pool.front(), cache, stages), "primary inflation");
+    require(inflateBranch(job, settings, repeated, cache, stages) && stages.shared_regions > 0,
+            "duplicate CIRI expansion");
+
+    // 两条已证轨迹中只交付一条；不将单通道或过期作业计为多次成功。
+    const auto result = plan(job, settings);
+    require(result.flight && result.isValid() && result.stages.solves == 2 &&
+            result.stages.feasible == 2, "two verified curves");
+    // 以第一条解作为父轨，横向阻断应产生迟滞；预留制动后不允许继续施加旧轨吸引。
+    Request rolling = job;
+    rolling.previous = result.flight;
+    rolling.parent = result.flight->parent + 1;
+    const auto active = inspectActive(rolling, settings);
+    require(active.isValid(), "lost verified carry");
+    auto alternative = result.channels.front();
+    if (alternative.selected) {
+        alternative = result.channels.back();
+    }
+    require(switchCost(*result.flight, rolling, settings, active, alternative) > 0 &&
+            alternative.switches, "no switching hysteresis");
+    rolling.reuse_until_s = rolling.switch_s + settings.lead_s;
+    const auto urgent = inspectActive(rolling, settings);
+    require(!urgent.isValid() && switchCost(*result.flight, rolling, settings, urgent, alternative) == 0,
+            "emergency switch penalty");
+
+    int selected = 0;
+    for (const auto &view : result.channels) {
+        require(view.isValid(), "invalid channel snapshot");
+        selected += view.selected;
+    }
+    require(selected == 1, "multiple winners");
+    settings.solve_limit = 1;
+    require(plan(job, settings).stages.solves == 1, "solve budget");
+    job.deadline = Clock::now();
+    const auto late = plan(job, settings);
+    require(!late.flight && late.outcome == Outcome::Late, "late delivery");
+}
+
 /** @brief 验证视线剪枝不受种子边长截断，且障碍命中不能被直连跨越。 */
 void testSightline() {
     const auto settings = narrowLimits();
@@ -143,10 +233,15 @@ void testRouteChoice() {
     prefix.durations_s.push_back(1.0);
     prefix.retained_indices.push_back(0);
     Stages stages;
-    const auto route = extend(job, settings, prefix, stages);
-    require(route && route->final && stages.comparisons == 1 && stages.reroutes == 1, "kept U-turn");
+    auto pool = branches(job, settings, prefix, stages);
+    require(!pool.empty(), "empty candidate pool");
+    std::vector<Route> cache;
+    require(inflateBranch(job, settings, pool.front(), cache, stages), "failed corridor");
+    const auto &route = pool.front().route;
+    prefix = pool.front().prefix;
+    require(route.final && stages.comparisons >= 1 && stages.reroutes == 1, "kept U-turn");
     require(prefix.isValid() && prefix.durations_s.empty() && prefix.retained_indices.empty(), "stale timing");
-    require(route->guide_m.at(1).x() > job.head.col(Location).x(), "first edge retreats");
+    require(route.guide_m.at(1).x() > job.head.col(Location).x(), "first edge retreats");
 }
 
 /** @brief 在窄通道中验证轨迹接续、静止末端与新增障碍的扫掠复核。 */
@@ -176,6 +271,13 @@ void testTrajectory() {
     job.parent = 1;
     const Query query{static_cast<std::uint64_t>(join_s * ns_per_s),
                       static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
+    const auto carry = inspectActive(job, settings);
+    require(carry.isValid() && (carry.path_m.front() - job.head.col(Location)).norm() < 1e-9,
+            "carry time origin");
+    auto whole = job;
+    whole.switch_s = flight.start_s;
+    whole.head = flight.evaluate(whole.switch_s);
+    require(carry.value.snap_energy < quality(flight, whole, settings).snap_energy, "executed snap counted");
     const auto reused = continuation(job, settings, query);
     require(reused.isValid() && !reused.retained_indices.empty() && !reused.durations_s.empty(), "no reusable guide");
     const double knot_s = flight.start_s + flight.ends_s.front();
@@ -190,6 +292,8 @@ void testTrajectory() {
     require(continuation(job, settings, query).regions.empty(), "reused unsafe guide");
     job.reuse_until_s.reset();
     const auto next = plan(job, settings);
+    require(next.flight && next.flight->channel_id == initial.flight->channel_id &&
+            next.stages.warm_solves > 0 && next.stages.carry_verified, "unstable channel or timing");
     require(next.flight && job.head.col(Speed).norm() > settings.tolerance_m_s, "moving join");
     constexpr double tolerance = 1e-7;
     require((next.flight->evaluate(join_s) - job.head).cwiseAbs().maxCoeff() < tolerance, "PVAJ");
@@ -251,6 +355,63 @@ void testOffsetStop() {
     const State terminal = branch->evaluate(start_s + branch->ends_s.back());
     require((branch->evaluate(start_s) - stop.head).norm() < 1e-7 &&
             terminal.rightCols(State::ColsAtCompileTime - Speed).norm() < 1e-7, "offset stop boundary");
+}
+
+/** @brief 独立核对一段幂基的起点，并恢复其右端状态。
+ * @param block 归一化世界系位置升幂系数（米）。
+ * @param span_s 物理时长（秒）。
+ * @param previous 上一段末端的米秒制 PVAJ。
+ * @return 同单位的本段末端状态，首端不连续时抛出断言异常。
+ */
+State checkedEnd(const Flight::Polynomial &block, double span_s, const State &previous) {
+    constexpr double tolerance = 1e-7;
+    State state = State::Zero();
+    for (int rank = Location; rank <= Jerk; ++rank) {
+        for (int power = rank; power <= degree; ++power) {
+            double multiplier = 1;
+            for (int order = 0; order < rank; ++order) {
+                multiplier *= (power - order) / span_s;
+            }
+            const Position term = multiplier * block.row(power).transpose();
+            if (power == rank) {
+                require((term - previous.col(rank)).norm() < tolerance, "jerk stop discontinuity");
+            }
+            state.col(rank) += term;
+        }
+    }
+    return state;
+}
+
+/** @brief 对正在加速的非零 PVAJ，逐个核对紧凑制动的接缝、停车状态和障碍拒绝。 */
+void testJerkStop() {
+    const Settings settings;
+    Request job;
+    job.generation = 1;
+    job.sample = scene(start_s);
+    job.switch_s = start_s;
+    job.head.col(Location) = job.sample->position_m;
+    job.head.col(Speed) = Position(2.6, 0, 0);
+    job.head.col(Acceleration) = Position(8.0, 0, 0);
+    job.head.col(Jerk) = Position(-2.0, 0, 0);
+    const auto flight = jerkStop(job, settings);
+    require(flight && flight->braking && flight->isValid(), "missing compact stop");
+
+    // 用每段独立的右端点幂基核对下一段起点，避免仅验证左右同一次 evaluate 调用。
+    constexpr double tolerance = 1e-7;
+    State previous = job.head;
+    double begin_s = 0;
+    for (std::size_t piece = 0; piece < flight->ends_s.size(); ++piece) {
+        const double span_s = flight->ends_s[piece] - begin_s;
+        previous = checkedEnd(flight->coefficients[piece], span_s, previous);
+        begin_s = flight->ends_s[piece];
+    }
+    require(previous.rightCols(State::ColsAtCompileTime - Speed).norm() < tolerance, "stop residual");
+    // 把停车点平移进障碍内部，保持首端在障碍前，验证拒绝来自实际穿越。
+    const double obstacle_center_m = 3.5;
+    job.head.col(Location).x() += obstacle_center_m - previous.col(Location).x();
+    require(job.head.col(Location).x() + settings.half_extent_m < 3, "bad stop fixture");
+    job.sample = scene(start_s, true);
+    require(!jerkStop(job, settings), "compact stop crossed obstacle");
 }
 
 /** @brief 冻结仿真时刻等待异步求解返回，不让主机调度决定仿真截止时间。
@@ -398,8 +559,13 @@ void testTightGoal() {
     Prefix prefix;
     prefix.points_m.push_back(job.sample->position_m);
     Stages stages;
-    const auto route = extend(job, settings, prefix, stages);
-    require(route && route->final && route->guide_m.back() == job.goal_m, "missed reachable terminal");
+    auto pool = branches(job, settings, prefix, stages);
+    require(!pool.empty(), "empty candidate pool");
+    std::vector<Route> cache;
+    require(inflateBranch(job, settings, pool.front(), cache, stages), "failed corridor");
+    const auto &route = pool.front().route;
+    prefix = pool.front().prefix;
+    require(route.final && route.guide_m.back() == job.goal_m, "missed reachable terminal");
 }
 
 /** @brief 验证旧请求失效、静止确认、暂停取消和地图看门狗。 */
@@ -450,12 +616,15 @@ void testSupervisor() {
 int main() {
     try {
         testLocalOptimum();
+        testDiversity();
+        testCompetition();
         testSightline();
         testShortcut();
         testRouteChoice();
         testTrajectory();
         testCruiseStop();
         testOffsetStop();
+        testJerkStop();
         testSupervisor();
         testBlockedGoal();
         testTightGoal();

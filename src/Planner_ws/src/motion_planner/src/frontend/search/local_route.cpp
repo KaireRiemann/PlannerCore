@@ -1,4 +1,5 @@
 #include "frontend/search/local_route.hpp"
+#include "frontend/channel/diversity.hpp"
 #include <algorithm>
 #include <limits>
 #include <queue>
@@ -13,13 +14,14 @@ struct Vertex {
     Position point_m;
     std::optional<GridIndex> parent;
     double cost_m;
+    double length_m = 0;
     bool closed = false;
 
     /** @brief 校验世界位置及累计弧长。
      * @return 输入量有限且弧长非负时为真。
      */
     bool isValid() const {
-        return point_m.allFinite() && std::isfinite(cost_m) && cost_m >= 0;
+        return point_m.allFinite() && std::isfinite(cost_m) && cost_m >= length_m && length_m >= 0;
     }
 };
 
@@ -119,23 +121,27 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
         }
 
         // 前方观测边界无法继续延伸时，保留已有足够长度的接力路径。
-        if (route.expanded - last_progress > plateau_budget && from.cost_m > options.edge_m &&
-            visits.at(best).cost_m >= options.edge_m && partial_only) {
+        if (route.expanded - last_progress > plateau_budget && from.length_m > options.edge_m &&
+            visits.at(best).length_m >= options.edge_m && partial_only) {
             break;
         }
-        if (!partial_only && remaining_m <= options.edge_m && from.cost_m + remaining_m <= options.horizon_m &&
+        if (!partial_only && remaining_m <= options.edge_m && from.length_m + remaining_m <= options.horizon_m &&
             connects(map, query, from.point_m, goal)) {
             best = current;
             route.final = true;
             break;
         }
-        if (partial_only && from.cost_m >= options.horizon_m - spacing) {
+        if (partial_only && from.length_m >= options.horizon_m - spacing) {
             // 只有接力搜索才在视距前沿早停。可连接真实目标时保留全部预算内的邻边。
             if (closest_m < distance_m - spacing) {
                 break;
             }
             continue;
         }
+
+        // 只给额外分支按离开当前格的距离加权，物理窗口与接力点仍按米计算。
+        const double radius_m = std::max(spacing, options.edge_m / 2);
+        const double weight = overlapWeight(from.point_m, options.avoid_m, radius_m);
 
         // 三进制枚举 26 邻域。松弛成功后才入堆，避免重复几何查询。
         constexpr int side = 3;
@@ -148,12 +154,14 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
                 continue;
             }
             const Position point = next.cast<double>() * spacing;
-            const double cost_m = from.cost_m + (point - from.point_m).norm();
-            if (cost_m > options.horizon_m || (found != visits.end() && found->second.cost_m <= cost_m) ||
+            const double step_m = (point - from.point_m).norm();
+            const double length_m = from.length_m + step_m;
+            const double cost_m = from.cost_m + (1 + weight) * step_m;
+            if (length_m > options.horizon_m || (found != visits.end() && found->second.cost_m <= cost_m) ||
                 !connects(map, query, from.point_m, point)) {
                 continue;
             }
-            const Vertex candidate{point, current, cost_m};
+            const Vertex candidate{point, current, cost_m, length_m};
             if (!candidate.isValid()) {
                 continue;
             }
@@ -162,8 +170,8 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
             const double alignment = options.forward.dot(point - start);
             const double deviation_m = std::max(0.0, (point - start).norm() - alignment);
             const double bias_m = options.forward.isZero() ? 0.0 : deviation_m * options.edge_m /
-                std::max(options.edge_m, cost_m);
-            // 可达终点以欧氏距离作为一致启发，方向仅打破平局。弹出并直连时，
+                std::max(options.edge_m, length_m);
+            // 基础搜索以欧氏距离作为一致启发，方向仅打破平局。弹出并直连时，
             // 总路长恰好达到优先队列下界。远端接力仍限时优先向观测前沿推进。
             const double distance_left_m = (goal - point).norm();
             const double estimate_m = partial_only ? cost_m + bias_m + frontier_gain * distance_left_m :
@@ -258,22 +266,10 @@ std::optional<std::vector<std::size_t>> shortestVisible(const MapView &map, cons
 
 }  // namespace
 
-/** @brief 按整段机体视线剪枝，再按最大边长分段构造共享交点的凸域。
- * @param map 冻结局部地图。
- * @param query 机体及证据约束。
- * @param options 边长限制和扩张量。
- * @param[in,out] route 将已证实路径简化并绑定走廊。
- * @param body_m 物理机体半边长（米），不重复扣除搜索的重叠余量。
- * @return 每条引导边均得到完整凸域时为真。
- */
-bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &options, Route &route,
-                   double body_m) {
-    if (!options.isValid() || route.raw_m.size() < 2 || !(body_m >= 0 && body_m <= query.half_extent_m)) {
+bool simplify(const MapView &map, const Query &query, const SearchOptions &options, Route &route) {
+    if (!options.isValid() || route.raw_m.size() < 2) {
         return false;
     }
-    // 简化时仍留搜索净空，扩张时只扣真实机体。两相邻凸域各自保留种子周围的公共球。
-    auto physical = query;
-    physical.half_extent_m = body_m;
     route.guide_m.clear();
     route.regions.clear();
     const auto successors = shortestVisible(map, query, route.raw_m);
@@ -295,15 +291,29 @@ bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &
         for (int index = 1; index <= count; ++index) {
             const double fraction = static_cast<double>(index) / count;
             const Position end = index == count ? route.raw_m[last] : Position(start + delta * fraction);
-            const auto region = map.inflatePolytope(route.guide_m.back(), end, options.expansion_m,
-                                                    physical, options.ciri_iterations);
-            if (!region) {
-                return false;
-            }
-            route.regions.push_back(*region);
             route.guide_m.push_back(end);
         }
         first = last;
+    }
+    return true;
+}
+
+bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &options, Route &route,
+                   double body_m) {
+    if (!(body_m >= 0 && body_m <= query.half_extent_m) || !simplify(map, query, options, route)) {
+        return false;
+    }
+
+    // 搜索额外余量只决定引导，实际膨胀只扣一次物理包络。
+    auto physical = query;
+    physical.half_extent_m = body_m;
+    for (std::size_t edge = 1; edge < route.guide_m.size(); ++edge) {
+        const auto region = map.inflatePolytope(route.guide_m[edge - 1], route.guide_m[edge],
+                                                options.expansion_m, physical, options.ciri_iterations);
+        if (!region) {
+            return false;
+        }
+        route.regions.push_back(*region);
     }
     return route.isValid();
 }

@@ -47,6 +47,7 @@ class MappingRuntime::Impl {
     bool log_frame_stats_ = true;
     bool has_body_velocity_ = false;
     bool retain_static_evidence_ = false;
+    bool retain_static_hits_ = false;
     planning::StaticHold static_hold_ = planning::StaticHold::Disabled;
     std::shared_ptr<const planning::MapView> previous_static_;
     std::string map_id_;
@@ -154,7 +155,8 @@ class MappingRuntime::Impl {
         }
         sample.mapping_ms = mapping_ms;
         const auto start = ros::WallTime::now();
-        sample.view = std::make_shared<const planning::MapView>(*map, previous_static_.get(), static_hold_);
+        sample.view = std::make_shared<const planning::MapView>(
+            *map, previous_static_.get(), static_hold_, retain_static_hits_);
         sample.snapshot_ms = (ros::WallTime::now() - start).toSec() * 1e3;
         if (retain_static_evidence_) {
             previous_static_ = sample.view;
@@ -369,6 +371,10 @@ public:
         retain_static_evidence_ = priv.param("retain_static_evidence", false);
         if (retain_static_evidence_ && cfg.fine_grid) {
             throw std::invalid_argument("static evidence requires a single resolution");
+        }
+        retain_static_hits_ = priv.param("retain_static_hits", false);
+        if (retain_static_hits_ && !retain_static_evidence_) {
+            throw std::invalid_argument("static hit retention requires consecutive static snapshots");
         }
         if (priv.param("hold_static_near_field", false)) {
             if (!retain_static_evidence_) {

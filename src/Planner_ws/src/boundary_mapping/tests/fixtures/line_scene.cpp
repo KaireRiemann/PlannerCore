@@ -22,7 +22,7 @@ planning::MapSample lineScene(std::uint64_t stamp_ns, bool hit) {
     return sample;
 }
 
-planning::MapView detourScene(std::uint64_t first_ns) {
+planning::MapView detourScene(std::uint64_t first_ns, bool both_sides) {
     Config config;
     config.resolution = 1.0;
     config.blind = 0.0;
@@ -33,7 +33,8 @@ planning::MapView detourScene(std::uint64_t first_ns) {
     std::shared_ptr<const planning::MapView> view;
     auto stamp_ns = first_ns;
     for (const double height_m : {-0.5, 0.5}) {
-        for (const double lateral_m : {-1.5, -0.5, 0.5, 1.5}) {
+        const double upper_m = both_sides ? 2.5 : 1.5;
+        for (double lateral_m = -1.5; lateral_m <= upper_m; lateral_m += config.resolution) {
             const Point background{8.5, lateral_m, height_m};
             mapper.integrate({0.5, lateral_m, height_m}, {background, background}, stamp_ns);
             view = std::make_shared<const planning::MapView>(mapper, view.get());

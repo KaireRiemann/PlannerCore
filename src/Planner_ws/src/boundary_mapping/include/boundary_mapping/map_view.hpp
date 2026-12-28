@@ -73,10 +73,11 @@ public:
      * @param previous_static 仅静态、单层场景可选的同一 Mapper 上一帧，非所有权借用至构造结束。
      * 仅连续在窗且仍严格空闲的体素可保留原始观测时刻，不延长证据寿命。
      * @param hold 仅静态单层仿真可在连续近场内暂停既有空闲证据老化，默认关闭。
+     * @param retain_static_hits 静态无噪声场景下连续在窗的实测命中保持阻断，默认关闭。
      * @throws std::invalid_argument 未启用观测、无有效采样时间或窗口不可用。
      */
     explicit MapView(const Mapper &source, const MapView *previous_static = nullptr,
-                     StaticHold hold = StaticHold::Disabled);
+                     StaticHold hold = StaticHold::Disabled, bool retain_static_hits = false);
 
     /** @brief 获取当前 Mapper 生命周期内的扫描序号。
      * @return 观测帧递增序号，重建地图后重新计数。

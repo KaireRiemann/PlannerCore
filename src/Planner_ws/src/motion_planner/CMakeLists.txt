@@ -15,9 +15,12 @@ catkin_package(INCLUDE_DIRS include DEPENDS EIGEN3
 include(cmake/OfflineBackend.cmake)
 
 add_library(motion_runtime STATIC
+  src/frontend/channel/diversity.cpp
   src/frontend/search/local_route.cpp
   src/frontend/search/shortcut.cpp
   src/planning/plan.cpp
+  src/planning/selection.cpp
+  src/planning/jerk_stop.cpp
   src/planning/continuation.cpp
   src/execution/flight.cpp
   src/frontend/preview.cpp

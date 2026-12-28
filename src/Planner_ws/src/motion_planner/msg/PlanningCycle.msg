@@ -32,3 +32,11 @@ float64 reused_m
 int32 comparisons
 int32 reroutes
 int32 pruned
+# 当前作业内的几何引导数、硬验证通过解数与精确切片复核。
+int32 candidates
+int32 feasible
+int32 warm_solves
+int32 shared_regions
+float64 selection_ms
+bool carry_verified
+bool kept_after_failure

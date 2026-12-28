@@ -172,11 +172,74 @@ Scene drawFlight(const Status &status, const NavigationStatus &message, const Pa
         text.pose.position = world(trail.back() + Position(0, 0, 1.6));
         std::ostringstream line_text;
         line_text << message.phase << "   #" << status.sequence;
+        if (message.channel_id > 0) {
+            line_text << "   C" << message.channel_id << "   switches " << message.channel_switches;
+        }
         if (status.goal_m) {
             line_text << "   " << std::fixed << std::setprecision(1)
                       << (*status.goal_m - trail.back()).norm() << " m";
         }
         text.text = line_text.str();
+    }
+    return scene;
+}
+
+Scene drawChannels(const Status &status, const NavigationStatus &message, bool corridors) {
+    Scene scene;
+    auto &reset = scene.markers.emplace_back();
+    reset.header = message.header;
+    reset.action = Marker::DELETEALL;
+    if (status.channels.empty()) {
+        return scene;
+    }
+
+    // 颜色对应池内顺序，星号仅标记后端推荐。已提交的持久通道编号在机体上方。
+    constexpr unsigned blue = 0x60adff;
+    constexpr unsigned amber = 0xffac44;
+    constexpr unsigned violet = 0xe984ff;
+    constexpr double label_step_m = 0.32;
+    std::size_t slot = 0;
+    for (const auto &view : status.channels) {
+        if (!view.isValid()) {
+            continue;
+        }
+        unsigned color = violet;
+        if (slot == 0) {
+            color = blue;
+        } else if (slot == 1) {
+            color = amber;
+        }
+        ++slot;
+        if (corridors) {
+            if (view.regions.empty()) {
+                continue;
+            }
+            auto &wire = add(scene, "Branch CIRI", Marker::LINE_LIST, color, 0.012);
+            for (const auto &region : view.regions) {
+                drawRegion(region, wire);
+            }
+            continue;
+        }
+
+        // 仅通过认证的曲线显示粗线和物理代价。错开同一目标的多个标签。
+        line(scene, view.guide_m, "Branch guides", color, 0.025);
+        line(scene, view.curve_m, "Branch NUBS", color, 0.055);
+        add(scene, "Relays", Marker::SPHERE, color, 0.18).pose.position = world(view.guide_m.back());
+        auto &label = add(scene, "Branch scores", Marker::TEXT_VIEW_FACING, color, 0.22);
+        label.pose.position = world(view.guide_m.back() + Position::UnitZ() * (label_step_m * slot));
+        std::ostringstream text;
+        text << (view.selected ? "* " : "") << "B" << slot;
+        if (view.cost_s) {
+            text << (view.switches ? " switch" : "") << " J=" << std::fixed << std::setprecision(2)
+                 << *view.cost_s << " s";
+        } else {
+            text << (view.regions.empty() ? " guide" : " no certificate");
+        }
+        label.text = text.str();
+    }
+    if (!corridors) {
+        auto &joint = add(scene, "Handoff", Marker::SPHERE, 0xffea78, 0.23);
+        joint.pose.position = world(status.channels.front().guide_m.front());
     }
     return scene;
 }

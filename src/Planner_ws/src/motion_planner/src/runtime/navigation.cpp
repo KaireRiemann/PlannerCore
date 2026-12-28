@@ -11,6 +11,7 @@ Navigation::Navigation(Settings settings) : settings_(std::move(settings)) {
 }
 
 void Navigation::invalidate() {
+    status_.channels.clear();
     refresh_ = true;
     discard_job_ = job_.valid();
     status_.scheduled.reset();
@@ -118,14 +119,29 @@ void Navigation::start(double now_s, bool refine_final) {
     job_ = std::async(std::launch::async, plan, request, settings_);
 }
 
+bool Navigation::canResume(const Plan &candidate, double now_s) const {
+    if (!status_.executing || !status_.executing->braking || status_.hazard) {
+        return true;
+    }
+
+    // 刹车已接管，恢复飞行时需在最新地图重证主动停车和主轨的附加余量。
+    // 不具备这些条件时继续既有减速，停车后从真实静止反馈规划。
+    auto padded = settings_;
+    padded.half_extent_m += settings_.search_margin_m;
+    return candidate->prepared &&
+           candidate->prepared->review(*last_->view, settings_, now_s) == Verdict::Clear &&
+           candidate->review(*last_->view, padded, now_s) == Verdict::Clear;
+}
+
 void Navigation::collect(double now_s) {
     if (!job_.valid() || job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
         return;
     }
-    const Result result = job_.get();
+    Result result = job_.get();
     if (discard_job_) {
         return;
     }
+    status_.channels = std::move(result.channels);
     status_.cycle.completed = result.stages;
     status_.cycle.replan = moving_job_;
     status_.cycle.urgent = urgent_job_;
@@ -151,7 +167,7 @@ void Navigation::collect(double now_s) {
         ++status_.rejected;
         return;
     }
-    if (candidate->review(*last_->view, settings_, now_s) != Verdict::Clear) {
+    if (candidate->review(*last_->view, settings_, now_s) != Verdict::Clear || !canResume(candidate, now_s)) {
         ++status_.rejected;
         status_.last = Outcome::Unverified;
         return;
@@ -204,7 +220,10 @@ Plan Navigation::reserve(double now_s) const {
             break;
         }
     }
-    // 仅当前分离点仍可用。直停或沿旧轨停车不可行时尝试从障碍侧面停下。
+    // 仅当前分离点仍可用。先尝试紧凑的连续 jerk 制动，再尝试向障碍侧面偏移停车。
+    if (auto compact = jerkStop(stop, settings_)) {
+        return compact;
+    }
     return offsetBrake(stop, settings_);
 }
 
@@ -267,6 +286,11 @@ bool Navigation::commit(Plan candidate) {
         status_.max_error = status_.max_error.cwiseMax(difference.cwiseAbs()).eval();
         ++status_.joins;
         if (!candidate->braking) {
+            // 只统计同任务、两条正常轨迹之间真正执行的换道。备选解和落选计划均不计。
+            if (!active->braking && active->generation == candidate->generation &&
+                active->channel_id != candidate->channel_id) {
+                ++status_.channel_switches;
+            }
             ++status_.replacements;
             if (status_.hazard) {
                 ++status_.recoveries;
@@ -279,6 +303,7 @@ bool Navigation::commit(Plan candidate) {
 
     // 只有实际切入才计制动。接管后所有旧父轨的作业和预报失效。
     if (candidate->braking) {
+        status_.channels.clear();
         ++status_.brakes;
         next_s_ = candidate->start_s;
         discard_job_ = job_.valid();
@@ -301,7 +326,8 @@ bool Navigation::commit(Plan candidate) {
 
 void Navigation::advance(double now_s, bool updated) {
     auto &pending = status_.scheduled;
-    if (updated && pending && pending->review(*last_->view, settings_, now_s) != Verdict::Clear) {
+    if (updated && pending && (pending->review(*last_->view, settings_, now_s) != Verdict::Clear ||
+                               !canResume(pending, now_s))) {
         pending.reset();
         ++status_.rejected;
         next_s_ = now_s;
@@ -432,6 +458,7 @@ std::optional<State> Navigation::tick(Sample sample, double now_s) {
             } else {
                 output = active->evaluate(now_s);
                 if (now_s >= active->start_s + active->ends_s.back()) {
+                    status_.channels.clear();
                     active.reset();
                     next_s_ = now_s + settings_.lead_s;
                 }

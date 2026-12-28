@@ -38,3 +38,7 @@ bool has_hazard
 bool has_backup
 float64 prefix_s
 float64 brake_in_s
+# 仅同任务正常主轨接管才统计换道，停车或无执行参考时通道编号为零。
+uint64 channel_id
+int32 channel_switches
+int32 candidate_count

@@ -118,7 +118,7 @@ def summarize(events):
         if event.revision:
             scans.setdefault(event.revision, event)
     groups = [(jobs, ("reuse_ms", "search_ms", "corridor_ms", "guide_ms", "solve_ms", "verify_ms",
-                      "backup_ms", "worker_ms", "iterations")),
+                      "backup_ms", "selection_ms", "worker_ms", "iterations")),
               (reviews, ("safety_ms", "controller_ms")),
               ([event for event in reviews if event.reserve_ms > 0], ("reserve_ms",)),
               (list(scans.values()), ("mapping_ms", "snapshot_ms", "map_age_ms")),
@@ -132,7 +132,10 @@ def summarize(events):
             metrics[key] = dict(count=len(values), mean=float(np.mean(values)),
                                 p50_p95_p99_max=np.percentile(values, [50, 95, 99, 100]).tolist())
     frontend = {key: sum(getattr(event, key) for event in jobs)
-                for key in ("comparisons", "reroutes", "pruned")}
+                for key in ("comparisons", "reroutes", "pruned", "candidates", "feasible", "solves",
+                            "warm_solves", "shared_regions", "carry_verified", "kept_after_failure")}
+    frontend["multiple_solved"] = sum(event.solves > 1 for event in jobs)
+    frontend["multiple_feasible"] = sum(event.feasible > 1 for event in jobs)
     return dict(metrics=metrics, frontend=frontend, outcomes=Counter(event.outcome for event in jobs),
                 replans=Counter(event.outcome for event in jobs if event.replan),
                 prepared=Counter(event.backup_pieces for event in jobs if event.outcome == "READY"))
@@ -169,7 +172,7 @@ def run(goals=GOALS_M, cycles_path=None, planar=False, hover_s=0.0):
     extent_m = rospy.get_param("/planner/half_extent_m")
     results = []
     counters = ("joins", "replans", "replacements", "forecasts", "reserves", "recoveries", "brakes",
-                "emergencies", "revoked", "reused_plans", "reused_edges", "reused_boxes", "rejected")
+                "emergencies", "revoked", "reused_plans", "reused_edges", "reused_boxes", "rejected", "channel_switches")
     continuity = ("max_position_error_m", "max_velocity_error_m_s", "max_acceleration_error_m_s2",
                   "max_jerk_error_m_s3")
     for generation, target_m in enumerate(goals, start=1):

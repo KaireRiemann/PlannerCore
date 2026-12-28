@@ -49,6 +49,16 @@ Visualization Manager:
           Marker Topic: /planner/scene
           Queue Size: 1
           Enabled: true
+        - Class: rviz/MarkerArray
+          Name: Candidates, scores and handoff
+          Marker Topic: /planner/channels
+          Queue Size: 1
+          Enabled: true
+        - Class: rviz/MarkerArray
+          Name: Candidate CIRI layers
+          Marker Topic: /planner/channel_corridors
+          Queue Size: 1
+          Enabled: false
         - Class: rviz/Odometry
           Name: Body pose
           Topic: /Odometry

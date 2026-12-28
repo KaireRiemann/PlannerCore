@@ -32,6 +32,8 @@ struct Status {
     FaultCause fault = FaultCause::None;
     Cycle cycle;
     State max_error = State::Zero();
+    std::vector<ChannelView> channels;
+    int channel_switches = 0;
     int reused_plans = 0;
     int reused_edges = 0;
     int reused_boxes = 0;
@@ -64,7 +66,8 @@ struct Status {
      * @return 计数非负、耗时与接续误差有限时为真。
      */
     bool isValid() const {
-        return cycle.isValid() && max_error.allFinite() && reused_plans >= 0 &&
+        return channel_switches >= 0 && channel_switches <= replacements &&
+               cycle.isValid() && max_error.allFinite() && reused_plans >= 0 &&
                reused_boxes >= 0 && reused_edges >= reused_boxes &&
                brakes >= 0 && rejected >= 0 && joins >= 0 && searches >= 0 && revoked >= 0 &&
                forecasts >= 0 && reserves >= 0 && urgent_attempts >= 0 && urgent_attempts <= replans &&
@@ -115,6 +118,12 @@ class Navigation {
      * @param refine_final 是否仅对仍然安全的终段尝试缩短路程。
      */
     void start(double now_s, bool refine_final);
+    /** @brief 正在安全制动时只允许有额外净空和可用备份的主轨提前接手。
+     * @param candidate 已通过主轨复核的候选，非空且仅在控制线程借用。
+     * @param now_s 当前 ROS 秒。
+     * @return 常规接续或制动退出证据充分时为真，已出现风险则交给紧急调度。
+     */
+    bool canResume(const Plan &candidate, double now_s) const;
     /** @brief 回收异步解，拒绝过期父轨、目标、切换点或地图失效的结果。
      * @param now_s 当前 ROS 秒。
      */

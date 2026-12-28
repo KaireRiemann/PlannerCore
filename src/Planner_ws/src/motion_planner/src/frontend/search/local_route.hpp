@@ -22,6 +22,8 @@ struct SearchOptions {
     int nodes = 4000;
     int coarse_stride = 2;
     int ciri_iterations = 2;
+    // 仅在补充搜索中使用，基础搜索保持原始距离权重。
+    std::vector<Path> avoid_m;
     Position forward = Position::Zero();
 
     /** @brief 校验局部搜索距离、盒扩张量及展开预算。
@@ -75,6 +77,15 @@ struct Route {
  */
 std::optional<SearchPath> search(const MapView &map, const Query &query, const Position &start_m,
                             const Position &goal_m, const SearchOptions &options, Clock::time_point deadline);
+
+/** @brief 对有序折点求最短可见子序列，按种子长度等分，尚未膨胀。
+ * @param map 同一只读快照。
+ * @param query 世界系机体包络及使用时刻。
+ * @param options 已校验搜索几何限制。
+ * @param[in,out] route 输入原始折线，成功写入米制引导并清除旧走廊。
+ * @return 存在完整可见链时为真，失败时不得使用部分引导。
+ */
+bool simplify(const MapView &map, const Query &query, const SearchOptions &options, Route &route);
 
 /** @brief 对已认证凸域链剪枝，首尾不变，修改后必须重新分时。
  * @param[in,out] route 世界系折线与一一绑定的凸域，非法输入保持原样。

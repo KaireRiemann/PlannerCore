@@ -73,14 +73,28 @@ void shortcutCorridors(Route &route, double radius_m, double edge_m) {
     if (!route.isValid() || !(radius_m > 0 && edge_m > 0)) {
         return;
     }
-    // 优先尝试跨度最大的跳接，保留首尾凸域及原始搜索记录。
+    // 先尝试跨度最大的跳接，再沿直弦二分扩大公共球，避免新节点压在交叠边界。
     for (std::size_t first = 0; first + 2 < route.regions.size(); ++first) {
         for (std::size_t last = route.regions.size() - 1; last > first + 1; --last) {
             const auto point = bridge(route, first, last, radius_m, edge_m);
             if (!point) {
                 continue;
             }
-            route.guide_m[first + 1] = *point;
+            constexpr int refinements = 6;
+            double lower_m = radius_m;
+            double upper_m = edge_m / 2;
+            Position joint_m = *point;
+            for (int step = 0; step < refinements && upper_m > lower_m; ++step) {
+                const double trial_m = (lower_m + upper_m) / 2;
+                const auto wider = bridge(route, first, last, trial_m, edge_m);
+                if (wider) {
+                    joint_m = *wider;
+                    lower_m = trial_m;
+                } else {
+                    upper_m = trial_m;
+                }
+            }
+            route.guide_m[first + 1] = joint_m;
             route.guide_m.erase(route.guide_m.begin() + first + 2, route.guide_m.begin() + last + 1);
             route.regions.erase(route.regions.begin() + first + 1, route.regions.begin() + last);
             break;

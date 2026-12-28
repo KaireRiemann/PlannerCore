@@ -12,12 +12,16 @@ using Sample = std::shared_ptr<const mapping::planning::MapSample>;
 using State = Eigen::Matrix<double, 3, 4>;
 enum Derivative { Location, Speed, Acceleration, Jerk };
 constexpr int degree = mapping::planning::septic_degree;
+constexpr double time_weight = 10.0;
 constexpr double ns_per_s = 1e9;
 constexpr double control_period_s = 0.01;
 constexpr double handoff_guard_s = 2.0 * control_period_s;
 
 struct Settings {
     SearchOptions search;
+    int channel_limit = 3;
+    int solve_limit = 2;
+    double switch_gain = 0.04;
     double reuse_m = 7.5;
     double cruise_m_s = 5.7;
     double max_speed_m_s = 6.0;
@@ -41,7 +45,8 @@ struct Settings {
      */
     bool isValid() const {
         const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
-        return positive(max_speed_m_s) && positive(max_acceleration_m_s2) && positive(max_jerk_m_s3) &&
+        return channel_limit >= 1 && solve_limit >= 1 && solve_limit <= channel_limit &&
+               switch_gain >= 0 && switch_gain < 1 && positive(max_speed_m_s) && positive(max_acceleration_m_s2) && positive(max_jerk_m_s3) &&
                positive(snap_weight) && positive(cruise_m_s) && cruise_m_s <= max_speed_m_s && std::isfinite(reuse_m) && reuse_m >= 0 &&
                std::isfinite(search_margin_m) && search_margin_m >= 0 &&
                search.isValid() && positive(half_extent_m) && positive(timeout_s) &&
@@ -104,6 +109,9 @@ struct Flight {
     double start_s = 0.0;
     std::uint64_t generation = 0;
     std::uint64_t parent = 0;
+    // 同目标、同通道的正常接续继承首次提交序号，制动计划不参与通道身份。
+    std::uint64_t channel_id = 0;
+    std::optional<double> explored_s;
     int iterations = 0;
     int reused_edges = 0;
     int reused_boxes = 0;
@@ -154,6 +162,14 @@ struct Stages {
     double backup_ms = 0.0;
     double guide_length_m = 0.0;
     double reused_m = 0.0;
+    double selection_ms = 0;
+    bool explored = false;
+    bool carry_verified = false;
+    bool kept_after_failure = false;
+    int warm_solves = 0;
+    int candidates = 0;
+    int shared_regions = 0;
+    int feasible = 0;
     int backup_pieces = 0;
     int comparisons = 0;
     int reroutes = 0;
@@ -167,7 +183,9 @@ struct Stages {
      */
     bool isValid() const {
         const double sum = reuse_ms + search_ms + corridor_ms + guide_ms + solve_ms + verify_ms + backup_ms;
-        return std::isfinite(sum) && reuse_ms >= 0 && search_ms >= 0 && corridor_ms >= 0 &&
+        return std::isfinite(sum + selection_ms) && selection_ms >= 0 && candidates >= 0 &&
+               (!kept_after_failure || carry_verified) && warm_solves >= 0 && warm_solves <= solves &&
+               shared_regions >= 0 && feasible >= 0 && feasible <= solves && reuse_ms >= 0 && search_ms >= 0 && corridor_ms >= 0 &&
                guide_ms >= 0 && solve_ms >= 0 && verify_ms >= 0 &&
                comparisons >= reroutes && reroutes >= 0 && pruned >= 0 &&
                backup_ms >= 0 && backup_pieces >= 0 && std::isfinite(guide_length_m) &&
@@ -175,7 +193,26 @@ struct Stages {
     }
 };
 
+/** 后台只携带几何和采样，不保留整棵父轨或地图。 */
+struct ChannelView {
+    Path guide_m;
+    Path curve_m;
+    std::vector<Polytope> regions;
+    std::optional<double> cost_s;
+    bool selected = false;
+    bool switches = false;
+
+    /** @brief 诊断中只有本帧通过硬验证的候选才有曲线及等效秒数。
+     * @return 计划、引导与评价相符时为真。
+     */
+    bool isValid() const {
+        return guide_m.size() >= 2 && (!selected || cost_s) &&
+               (cost_s ? std::isfinite(*cost_s) && curve_m.size() >= 2 : curve_m.empty());
+    }
+};
+
 struct Result {
+    std::vector<ChannelView> channels;
     Stages stages;
     Plan flight;
     Outcome outcome = Outcome::Error;
@@ -203,6 +240,13 @@ Result plan(const Request &job, const Settings &settings);
  * @return 通过运动学与最新地图全段复核的独立计划，无证实停车轨时为空。
  */
 Plan brake(const Request &job, const Settings &settings);
+
+/** @brief 在单段和双段停车无法容纳时，尝试连续梯形 jerk 的紧凑停车。
+ * @param job 当前分离时刻与世界系 PVAJ，使用本周期冻结的地图。
+ * @param settings 实体及运动硬限。
+ * @return 完整扫掠和各阶物理凸包均通过才返回只读停车轨，失败为空。
+ */
+Plan jerkStop(const Request &job, const Settings &settings);
 
 /** @brief 在常规停车分支全部失效后，从当前参考状态尝试有限个偏移停车点。
  * @param job 同一控制周期的世界系 PVAJ、ROS 切换时间和只读快照。
