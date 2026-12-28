@@ -19,7 +19,8 @@ bool earlier(const Index &left, const Index &right) {
 }
 }
 
-Roadmap::Roadmap(const nav::MapView &map, const nav::Query &body, const nav::Position &origin) {
+Roadmap::Roadmap(const nav::MapView &map, const nav::Query &body, const nav::Position &origin,
+                 EdgeCache *cache) {
     const double spacing_m = map.resolutionM();
     const Index root = (origin / spacing_m).array().round().cast<int>();
     const nav::Position initial = root.cast<double>() * spacing_m;
@@ -32,10 +33,14 @@ Roadmap::Roadmap(const nav::MapView &map, const nav::Query &body, const nav::Pos
     ids.emplace(root, 0);
     std::vector<Index> grid{root};
     points_m_.push_back(initial);
-    constexpr int side = 3;
-    constexpr int stencil = side * side * side;
+    constexpr int side = Neighborhood::side;
+    constexpr int stencil = Neighborhood::stencil;
+    if (cache) {
+        cache->begin(map, body);
+    }
     for (std::size_t vertex = 0; vertex < grid.size(); ++vertex) {
         edges_.emplace_back();
+        auto *star = cache ? &cache->visit(map, body, grid[vertex]) : nullptr;
         for (int code = 0; code < stencil; ++code) {
             const Index offset(code % side - 1, code / side % side - 1, code / (side * side) - 1);
             const Index next = grid[vertex] + offset;
@@ -44,7 +49,16 @@ Roadmap::Roadmap(const nav::MapView &map, const nav::Query &body, const nav::Pos
                 continue;
             }
             const nav::Position target = next.cast<double>() * spacing_m;
-            if (map.checkSegment(points_m_[vertex], target, body) != nav::Verdict::Clear) {
+            const bool known = star && star->tested.test(code);
+            const bool clear = known ? star->clear.test(code)
+                                     : map.checkSegment(points_m_[vertex], target, body) == nav::Verdict::Clear;
+            if (star) {
+                ++cache->checks;
+                cache->hits += known;
+                star->tested.set(code);
+                star->clear.set(code, clear);
+            }
+            if (!clear) {
                 continue;
             }
 

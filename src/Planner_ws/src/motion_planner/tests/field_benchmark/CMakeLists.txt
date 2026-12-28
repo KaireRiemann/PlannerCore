@@ -13,7 +13,7 @@ set(search_source ../../src/frontend/search/local_route.cpp)
 set_source_files_properties(${search_source} PROPERTIES COMPILE_OPTIONS -ffunction-sections)
 add_library(forest_solver STATIC curvature/woodbury.cpp frontend/guide.cpp curvature/inverse.cpp
     certification/schedule.cpp core/solve.cpp core/prepare.cpp geometry/field.cpp routing/graph.cpp routing/atlas.cpp
-    refinement/mesh.cpp ${search_source})
+    refinement/mesh.cpp routing/neighborhood.cpp ${search_source})
 target_compile_features(forest_solver PUBLIC cxx_std_17)
 target_include_directories(forest_solver PUBLIC . ../../include ../../src ../../../boundary_mapping/mapping)
 target_include_directories(forest_solver SYSTEM PUBLIC "${DIFF_CORRIDOR_ROOT}/include")
@@ -54,3 +54,7 @@ target_link_options(forest_global PRIVATE -Wl,--gc-sections)
 
 add_executable(forest_overlap runtime/overlap.cpp runtime/ciri.cpp)
 target_link_libraries(forest_overlap PRIVATE forest_replay)
+
+add_executable(forest_edges runtime/fifth/edges.cpp)
+target_link_libraries(forest_edges PRIVATE forest_replay)
+target_link_options(forest_edges PRIVATE -Wl,--gc-sections)

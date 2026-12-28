@@ -1,5 +1,5 @@
 #pragma once
-#include "frontend/guide.hpp"
+#include "routing/neighborhood.hpp"
 
 namespace forest {
 struct Mission {
@@ -32,8 +32,25 @@ public:
      * @param map 冻结地图。
      * @param body 物理机体与证据时间。
      * @param origin 世界系传感器原点（米），格点对齐后不可用则拒绝。
+     * @param[in,out] cache 可空非拥有缓存，仅构造期间借用。为空则每条边重新扫掠。
      */
-    Roadmap(const nav::MapView &map, const nav::Query &body, const nav::Position &origin);
+    Roadmap(const nav::MapView &map, const nav::Query &body, const nav::Position &origin,
+            EdgeCache *cache = nullptr);
+
+    /** @brief 验证增量图在同一帧的顶点、编号及完整邻接序列。
+     * @param other 同一地图和起点的全量基准。
+     * @return 所有数据逐项一致时为真。
+     */
+    bool matches(const Roadmap &other) const {
+        return points_m_ == other.points_m_ && edges_ == other.edges_;
+    }
+
+    /** @brief 查询可达分量规模。
+     * @return 顶点数。
+     */
+    std::size_t size() const {
+        return points_m_.size();
+    }
 
     /** @brief 固定方向配对，从连通分量选取跨局部时域的任务，不看走廊或优化结果。
      * @return 不重复的无向任务，每对端点相距严格大于局部距离上限。
