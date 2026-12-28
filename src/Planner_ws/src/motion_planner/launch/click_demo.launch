@@ -2,11 +2,12 @@
   <!-- 独立仿真 master。渲染器只接收理想执行器命令，真值不接入规划。 -->
   <arg name="rviz" default="true"/>
   <arg name="height_m" default="2.0"/>
-  <arg name="resolution" default="0.3333333333333333"/>
+  <arg name="resolution" default="0.25"/>
   <arg name="config" default="$(find motion_planner)/config/navigation.yaml"/>
   <param name="/use_sim_time" value="false"/>
   <node pkg="boundary_mapping" type="forest_live" name="forest_sim" required="true" output="log">
     <param name="ideal_tracking" value="true"/>
+    <param name="long_range" value="true"/>
     <param name="lidar" value="2"/>
     <remap from="~reference" to="/planner/sim_reference"/>
     <remap from="~cloud" to="/cloud_registered"/>
@@ -25,7 +26,8 @@
     <arg name="map_id" value="navigation_forest"/>
     <arg name="resolution" value="$(arg resolution)"/>
     <arg name="observation_frames" value="8"/>
-    <arg name="range" value="12.0"/>
+    <arg name="horizontal_radius_m" value="20.0"/>
+    <arg name="range" value="20.0"/>
     <arg name="blind" value="0.2"/>
     <arg name="lidar_translation" value="[0.0,0.0,0.0]"/>
     <arg name="lidar_rotation" value="[1,0,0,0,1,0,0,0,1]"/>

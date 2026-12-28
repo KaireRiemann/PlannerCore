@@ -10,8 +10,6 @@
 namespace beam_scene {
 using Vec = Eigen::Vector3d;
 using Frame = livox_ros_driver2::BeamFrame;
-// 森林配置中真实回波限于 12 m，MARSIM 未命中标记在两倍量程。
-constexpr double horizon_m = 12.;
 constexpr double plane_x_m = -1.875;
 constexpr double altitude_m = 1.125;
 // 将森林上空的 MARSIM 采样平移到局部测试系，沿用标准稠密审计范围。

@@ -88,24 +88,35 @@ MapView::MapView(const Mapper &source, const MapView *previous_static) {
     const GridIndex size = upper_ - lower_;
     const bool retain = previous_static && !source.fineMap() && revision_ == previous_static->revision_ + 1 &&
                         stamp_ns_ > previous_static->stamp_ns_ && resolution_m_ == previous_static->resolution_m_;
-    cells_.resize(static_cast<std::size_t>(size.x()) * size.y() * size.z());
+    const auto count = static_cast<std::size_t>(size.x()) * size.y() * size.z();
+    cells_.reserve(count);
     for (int z = lower_.z(); z < upper_.z(); ++z) {
         for (int y = lower_.y(); y < upper_.y(); ++y) {
             for (int x = lower_.x(); x < upper_.x(); ++x) {
                 const GridIndex grid{x, y, z};
-                auto &cell = cells_[offset(grid)];
-                cell = capture(source, grid);
-
-                // 观测环换出不等于证据过期。新命中、移窗和未知分类均中断继承。
-                if (!retain || cell.state != Cell::Unverified || !previous_static->contains(grid)) {
-                    continue;
+                // 未观测格的概率不变。历史命中可能刚离开证据环，需要重新分类。
+                if (retain && previous_static->contains(grid)) {
+                    const auto &prior = previous_static->cells_[previous_static->offset(grid)];
+                    if (prior.state != Cell::RecentHit) {
+                        cells_.push_back(prior);
+                        continue;
+                    }
                 }
-                const auto &prior = previous_static->cells_[previous_static->offset(grid)];
-                if (prior.state == Cell::Free) {
-                    cell = prior;
-                }
+                cells_.push_back(capture(source, grid));
             }
         }
+    }
+
+    // 只重算本帧触及的格。斜擦可能改变概率，却不能续期原来的穿越证据。
+    if (retain) {
+        frame->forEachObserved([&](const Index &index, const mapping::Evidence &) {
+            const auto grid = worldIndex(index);
+            auto &cell = cells_[offset(grid)];
+            const auto updated = capture(source, grid);
+            if (updated.state != Cell::Unverified || cell.state != Cell::Free) {
+                cell = updated;
+            }
+        });
     }
 }
 

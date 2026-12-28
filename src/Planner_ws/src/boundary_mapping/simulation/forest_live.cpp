@@ -8,6 +8,7 @@
 #include <sensor_msgs/point_cloud2_iterator.h>
 #include <algorithm>
 #include <cmath>
+#include <yaml-cpp/yaml.h>
 
 namespace {
 class Vehicle {
@@ -58,11 +59,12 @@ public:
  * @param[in,out] sensor 带 OpenGL 上下文的渲染器，限主线程。
  * @param od 当前采样的世界系姿态。
  * @param time_s 扫描图案起点（秒）。
+ * @param range_m 与渲染器配置一致的回波上限（米）。
  * @param scenario 可选实验帧号，普通森林飞行为空。
  * @param[in,out] beams 旁路发布器，默认未启用。
  * @return 当前时刻真实有效的 XYZ 点云，允许为空。
  */
-sensor_msgs::PointCloud2 scan(marsim::MarsimRender &sensor, const nav_msgs::Odometry &od, double time_s,
+sensor_msgs::PointCloud2 scan(marsim::MarsimRender &sensor, const nav_msgs::Odometry &od, double time_s, double range_m,
                               std::optional<unsigned> scenario, ros::Publisher &beams) {
     using namespace beam_scene;
     const auto &position = od.pose.pose.position;
@@ -100,7 +102,7 @@ sensor_msgs::PointCloud2 scan(marsim::MarsimRender &sensor, const nav_msgs::Odom
             }
             const Vec unit = delta / distance;
             std::optional<double> depth;
-            if (distance <= horizon_m) {
+            if (distance <= range_m) {
                 depth = distance;
             }
             if (scenario) {
@@ -178,7 +180,18 @@ int main(int argc, char **argv) try {
         throw std::runtime_error("MARSIM needs DISPLAY or xvfb-run");
     }
     const std::string prefix = publish_beams ? "beams_" : "forest_";
-    marsim::MarsimRender sensor(std::string(SCENE_DIR) + prefix + std::to_string(lidar) + ".yaml");
+    // 由同一份传感器配置决定渲染和回波截断，保留原专项实验的量程。
+    const bool long_range = nh.param("long_range", false);
+    if (long_range && (publish_beams || lidar != 2)) {
+        throw std::invalid_argument("long range requires the 360 degree cloud sensor");
+    }
+    const std::string profile = long_range ? "long_range_" : prefix;
+    const auto path = std::string(SCENE_DIR) + profile + std::to_string(lidar) + ".yaml";
+    const double range_m = YAML::LoadFile(path)["sensing_horizon"].as<double>();
+    if (!(range_m > 0 && std::isfinite(range_m))) {
+        throw std::invalid_argument("invalid sensing horizon");
+    }
+    marsim::MarsimRender sensor(path);
     if (!glfwGetCurrentContext() || !glGetString(GL_RENDERER)) {
         throw std::runtime_error("MARSIM could not initialize OpenGL");
     }
@@ -208,7 +221,7 @@ int main(int argc, char **argv) try {
             time_s = index * period_s;
             ++index;
         }
-        auto points = scan(sensor, od, time_s, scenario, beams);
+        auto points = scan(sensor, od, time_s, range_m, scenario, beams);
         odom.publish(od);
         cloud.publish(points);
         rate.sleep();

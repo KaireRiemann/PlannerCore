@@ -132,9 +132,10 @@ class MappingRuntime::Impl {
     }
 
     /** @brief 单写线程交付融合快照，静态模式只保留上次快照，不链接整条历史。
+     * @param mapping_ms 当前扫描融合墙钟毫秒，不含冻结。
      * @param odom 与扫描同戳的机体位姿，世界系米及单位四元数。
      */
-    void submit(const Odom &odom) {
+    void submit(const Odom &odom, double mapping_ms) {
         if (!sink_) {
             return;
         }
@@ -149,7 +150,10 @@ class MappingRuntime::Impl {
             const auto &body = odom.twist.twist.linear;
             sample.velocity_m_s = sample.orientation * planning::Position(body.x, body.y, body.z);
         }
+        sample.mapping_ms = mapping_ms;
+        const auto start = ros::WallTime::now();
         sample.view = std::make_shared<const planning::MapView>(*map, previous_static_.get());
+        sample.snapshot_ms = (ros::WallTime::now() - start).toSec() * 1e3;
         if (retain_static_evidence_) {
             previous_static_ = sample.view;
         }
@@ -178,10 +182,11 @@ class MappingRuntime::Impl {
         }
 
         // 先完成地图写入，再冻结交付，避免调试图层遍历延迟规划读取。
+        const auto start = ros::WallTime::now();
         const auto stats = map->integrate(scan.origin, scan.points, c->header.stamp.toNSec());
         last = c->header.stamp;
         ++frames;
-        submit(*o);
+        submit(*o, (ros::WallTime::now() - start).toSec() * 1e3);
         if (monitor) {
             monitor->submit(*map, *o);
         }
@@ -367,6 +372,22 @@ public:
         priv.param<std::string>("frame", frame, "world");
         priv.param("resolution", cfg.resolution, cfg.resolution);
         priv.param("range", cfg.range, cfg.range);
+
+        // 传感器可以位于中心块的任一边缘，只有两侧完整的块能计入保证半径。
+        const double radius_m = priv.param("horizontal_radius_m", 0.0);
+        constexpr int max_side_blocks = 31;
+        if (!std::isfinite(radius_m) || radius_m < 0 || !(cfg.resolution > 0.0)) {
+            throw std::invalid_argument("invalid horizontal coverage");
+        }
+        if (radius_m > 0.0) {
+            const double side = std::ceil(radius_m / (history::N * cfg.resolution));
+            if (!(side >= 1 && side <= max_side_blocks)) {
+                throw std::invalid_argument("requested horizontal window exceeds 63 blocks");
+            }
+            const int width = 2 * static_cast<int>(side) + 1;
+            cfg.blocks = {width, width, cfg.blocks.back()};
+        }
+
         priv.param("blind", cfg.blind, cfg.blind);
         int cache_blocks = 256;
         priv.param("cache_blocks", cache_blocks, cache_blocks);

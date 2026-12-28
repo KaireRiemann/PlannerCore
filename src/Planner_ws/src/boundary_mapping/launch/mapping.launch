@@ -15,6 +15,7 @@
   <arg name="publish_forest_tf" default="false" />
   <arg name="lidar_translation" default="[0.02268, -0.02329, 0.06687]" />
   <arg name="resolution" default="0.25" />
+  <arg name="horizontal_radius_m" default="0.0"/>
   <arg name="range" default="8.0" />
   <arg name="cache_blocks" default="256" />
   <arg name="blind" default="0.5" />
@@ -44,6 +45,7 @@
     <param name="database" type="str" value="$(arg database)" />
     <param name="map_id" type="str" value="$(arg map_id)" />
     <param name="resolution" type="double" value="$(arg resolution)" />
+    <param name="horizontal_radius_m" type="double" value="$(arg horizontal_radius_m)"/>
     <param name="range" type="double" value="$(arg range)" />
     <param name="cache_blocks" type="int" value="$(arg cache_blocks)" />
     <param name="blind" type="double" value="$(arg blind)" />
