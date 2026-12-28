@@ -58,3 +58,7 @@ target_link_libraries(forest_overlap PRIVATE forest_replay)
 add_executable(forest_edges runtime/fifth/edges.cpp)
 target_link_libraries(forest_edges PRIVATE forest_replay)
 target_link_options(forest_edges PRIVATE -Wl,--gc-sections)
+
+add_executable(forest_choices runtime/fifth/static.cpp)
+target_link_libraries(forest_choices PRIVATE forest_replay)
+target_link_options(forest_choices PRIVATE -Wl,--gc-sections)
