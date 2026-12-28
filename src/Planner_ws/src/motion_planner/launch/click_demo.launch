@@ -3,7 +3,6 @@
   <arg name="rviz" default="true"/>
   <arg name="height_m" default="2.0"/>
   <arg name="resolution" default="0.3333333333333333"/>
-  <arg name="metric" default="jump"/>
   <arg name="config" default="$(find motion_planner)/config/navigation.yaml"/>
   <param name="/use_sim_time" value="false"/>
   <node pkg="boundary_mapping" type="forest_live" name="forest_sim" required="true" output="log">
@@ -15,7 +14,6 @@
   </node>
   <rosparam ns="planner" command="load" file="$(arg config)"/>
   <param name="planner/click_height_m" value="$(arg height_m)"/>
-  <param name="planner/metric" value="$(arg metric)"/>
   <remap from="planner/goal" to="/move_base_simple/goal"/>
   <include file="$(find boundary_mapping)/launch/mapping.launch">
     <arg name="runtime_package" value="motion_planner"/>

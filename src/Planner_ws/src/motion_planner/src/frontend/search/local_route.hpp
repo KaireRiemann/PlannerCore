@@ -29,6 +29,20 @@ struct SearchOptions {
     }
 };
 
+struct SearchPath {
+    Path points_m;
+    int expanded = 0;
+    bool final = false;
+
+    /** @brief 检查搜索结果包含至少一条世界系边。
+     * @return 节点数合法且端点有限时为真。
+     */
+    bool isValid() const {
+        return expanded >= 0 && points_m.size() >= 2 &&
+               points_m.front().allFinite() && points_m.back().allFinite();
+    }
+};
+
 struct Route {
     Path raw_m;
     Path guide_m;
@@ -50,11 +64,20 @@ struct Route {
  * @param query 含机体和证据寿命的查询。
  * @param start_m 世界系切换点（米）。
  * @param goal_m 世界系最终目标（米），可在窗口外。
- * @param options 路径与走廊限制。
+ * @param options 路径长度和搜索预算。
  * @param deadline 单调时钟截止时刻。
  * @return 直达、局部接力或绕行路线，无已证实进展、超时或无解时为空。
  */
-std::optional<Route> search(const MapView &map, const Query &query, const Position &start_m,
+std::optional<SearchPath> search(const MapView &map, const Query &query, const Position &start_m,
                             const Position &goal_m, const SearchOptions &options, Clock::time_point deadline);
+
+/** @brief 从已检路径提取引导边并逐面扩张安全盒。
+ * @param map 本次规划的冻结地图。
+ * @param query 包络与时效约束。
+ * @param options 边长与扩张量。
+ * @param[in,out] route 输入非空搜索结果，成功后逐段绑定走廊，失败时丢弃。
+ * @return 每段完整验证才为真。
+ */
+bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &options, Route &route);
 
 }  // namespace motion_planner::navigation

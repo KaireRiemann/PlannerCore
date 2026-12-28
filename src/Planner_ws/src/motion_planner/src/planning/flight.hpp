@@ -1,7 +1,8 @@
 #pragma once
 
 #include "frontend/search/local_route.hpp"
-#include "optimization/solver/preconditioner.hpp"
+#include <cmath>
+#include <limits>
 #include <boundary_mapping/map_sample.hpp>
 #include <memory>
 
@@ -17,7 +18,7 @@ constexpr double handoff_guard_s = 2.0 * control_period_s;
 
 struct Settings {
     SearchOptions search;
-    optimization::MetricOptions metric{optimization::MetricMode::Spatial, trajectory::EnergyForm::Jump};
+    double reuse_m = 2.0;
     double half_extent_m = 0.2;
     double search_margin_m = 0.08;
     double evidence_s = 8.0;
@@ -30,21 +31,26 @@ struct Settings {
     double tracking_m = 0.25;
     double click_height_m = 2.0;
 
-    /** @brief 校验静态仿真的时域与机体约束，仅消费已解析的度量策略。
+    /** @brief 校验静态仿真的时域、引导长度与机体约束。
      * @return 时间预算有序且所有限值有限为真。
      */
     bool isValid() const {
         const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
-        return metric.isValid() && std::isfinite(search_margin_m) && search_margin_m >= 0 &&
+        return std::isfinite(reuse_m) && reuse_m >= 0 && std::isfinite(search_margin_m) && search_margin_m >= 0 &&
                search.isValid() && positive(half_extent_m) && positive(timeout_s) &&
                positive(evidence_s) && evidence_s > timeout_s + lead_s && lead_s > handoff_guard_s &&
                evidence_s < std::numeric_limits<std::uint32_t>::max() && positive(replan_s) &&
-               replan_s > lead_s && positive(settle_s) && positive(tolerance_m) &&
+               replan_s >= lead_s && positive(settle_s) && positive(tolerance_m) &&
                positive(tolerance_m_s) && positive(tracking_m) && std::isfinite(click_height_m);
     }
 };
 
+struct Flight;
+using Plan = std::shared_ptr<const Flight>;
+
 struct Request {
+    Plan previous;
+    std::optional<double> reuse_until_s;
     Sample sample;
     State head = State::Zero();
     Position goal_m = Position::Zero();
@@ -57,7 +63,8 @@ struct Request {
      * @return 所有边界有限、地图与任务有效时为真。
      */
     bool isValid() const {
-        return sample && sample->isValid() && generation > 0 && head.allFinite() &&
+        return (!previous || (parent > 0 && (!reuse_until_s || std::isfinite(*reuse_until_s)))) &&
+               sample && sample->isValid() && generation > 0 && head.allFinite() &&
                goal_m.allFinite() && std::isfinite(switch_s) && switch_s >= sample->view->stampNs() / ns_per_s;
     }
 };
@@ -88,6 +95,8 @@ struct Flight {
     std::uint64_t generation = 0;
     std::uint64_t parent = 0;
     int iterations = 0;
+    int reused_edges = 0;
+    int reused_boxes = 0;
     bool braking = false;
 
     /** @brief 检查已通过优化器硬复核的不可变七次轨迹的时域与分段。
@@ -115,10 +124,33 @@ struct Flight {
     Forecast forecast(const MapView &map, const Settings &settings, double now_s) const;
 };
 
-using Plan = std::shared_ptr<const Flight>;
 enum class Outcome { Ready, SearchFailed, SeedFailed, Infeasible, Unverified, Late, Error };
 
+/** 单个后台作业内累计的各阶段墙钟耗时，含失败和冷启动重试。 */
+struct Stages {
+    double reuse_ms = 0.0;
+    double search_ms = 0.0;
+    double corridor_ms = 0.0;
+    double guide_ms = 0.0;
+    double solve_ms = 0.0;
+    double verify_ms = 0.0;
+    int evaluations = 0;
+    int iterations = 0;
+    int solves = 0;
+
+    /** @brief 检查各阶段耗时和求解器计数。
+     * @return 计数非负且无非法计时为真。
+     */
+    bool isValid() const {
+        const double sum = reuse_ms + search_ms + corridor_ms + guide_ms + solve_ms + verify_ms;
+        return std::isfinite(sum) && reuse_ms >= 0 && search_ms >= 0 && corridor_ms >= 0 &&
+               guide_ms >= 0 && solve_ms >= 0 && verify_ms >= 0 &&
+               evaluations >= 0 && iterations >= 0 && solves >= 0;
+    }
+};
+
 struct Result {
+    Stages stages;
     Plan flight;
     Outcome outcome = Outcome::Error;
     double elapsed_ms = 0.0;
@@ -127,7 +159,7 @@ struct Result {
      * @return 仅成功状态持有有效曲线，且单调耗时合法时为真。
      */
     bool isValid() const {
-        return elapsed_ms >= 0 && std::isfinite(elapsed_ms) &&
+        return stages.isValid() && elapsed_ms >= 0 && std::isfinite(elapsed_ms) &&
                (flight ? outcome == Outcome::Ready && flight->isValid() : outcome != Outcome::Ready);
     }
 };

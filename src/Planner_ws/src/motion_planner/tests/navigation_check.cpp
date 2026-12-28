@@ -1,4 +1,5 @@
 #include "runtime/navigation.hpp"
+#include "planning/continuation.hpp"
 #include "line_scene.hpp"
 #include <iostream>
 #include <thread>
@@ -50,6 +51,18 @@ void testTrajectory() {
     const double join_s = job.switch_s + flight.ends_s.back() / 3.0;
     job.head = flight.evaluate(join_s);
     job.switch_s = join_s;
+    job.previous = initial.flight;
+    job.parent = 1;
+    const Query query{static_cast<std::uint64_t>(join_s * ns_per_s),
+                      static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
+    const auto reused = continuation(job, settings, query);
+    require(reused.isValid() && reused.retained > 0 && !reused.durations_s.empty(), "no reusable guide");
+    const double knot_s = flight.start_s + flight.ends_s.front();
+    require(std::abs(reused.durations_s.front() - (knot_s - join_s)) < 1e-9 &&
+            (reused.points_m.back() - flight.evaluate(knot_s).col(Location)).norm() < 1e-9, "timing lost");
+    job.reuse_until_s = join_s;
+    require(continuation(job, settings, query).boxes.empty(), "reused unsafe guide");
+    job.reuse_until_s.reset();
     const auto next = plan(job, settings);
     require(next.flight && job.head.col(Speed).norm() > settings.tolerance_m_s, "moving join");
     constexpr double tolerance = 1e-7;

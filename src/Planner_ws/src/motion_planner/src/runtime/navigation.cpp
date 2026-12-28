@@ -57,12 +57,20 @@ void Navigation::start(double now_s) {
     request.generation = status_.generation;
     request.parent = status_.sequence;
     request.switch_s = now_s + settings_.lead_s;
-    const auto lead = std::chrono::duration<double>(settings_.lead_s);
+    const auto lead = std::chrono::duration<double>(settings_.lead_s - handoff_guard_s);
     request.deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(lead);
 
     // 在旧轨未来状态接续。没有旧轨时必须已有静止反馈。
     if (status_.executing) {
         request.head = status_.executing->evaluate(request.switch_s);
+        // 换目标与制动后仅继承边界。风险时只取制动分离点前的安全引导。
+        const auto &active = status_.executing;
+        if (active->generation == request.generation && !active->braking) {
+            request.previous = active;
+            if (status_.backup) {
+                request.reuse_until_s = status_.backup->start_s;
+            }
+        }
         ++status_.replans;
         if (status_.hazard) {
             ++status_.urgent_attempts;
@@ -125,6 +133,8 @@ Plan Navigation::reserve(double now_s) const {
     stop.sample = last_;
     stop.generation = status_.generation;
     stop.parent = status_.sequence;
+    stop.previous = status_.executing;
+    stop.reuse_until_s = status_.hazard->clear_until_s;
 
     // 留出调度余量，倒序检查分离点并始终包含当前点。每个停车候选须独立复核到停止。
     const double latest_s = status_.hazard->clear_until_s - handoff_guard_s;

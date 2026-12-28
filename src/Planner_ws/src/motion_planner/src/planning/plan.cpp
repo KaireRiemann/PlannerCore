@@ -1,4 +1,4 @@
-#include "planning/flight.hpp"
+#include "planning/continuation.hpp"
 #include "config/offline.hpp"
 #include "optimization/parameterization/guide.hpp"
 #include "optimization/solver/verified.hpp"
@@ -62,10 +62,11 @@ std::optional<Problem> bindRoute(const Route &route, const State &head, const op
  * @param state 已按原始硬限复核的解。
  * @param iterations 求解步数。
  * @param braking 是否为当前时刻接管的制动段。
+ * @param prefix 已复用的引导和走廊统计，停车段为空前缀。
  * @return 不再借用求解器工作区的不可变计划。
  */
 Plan bake(const Request &request, Route route, const Problem &problem, const optimization::Variables &state,
-          int iterations, bool braking) {
+          int iterations, bool braking, const Prefix &prefix) {
     auto flight = std::make_shared<Flight>();
     flight->start_s = request.switch_s;
     flight->parent = request.parent;
@@ -73,6 +74,8 @@ Plan bake(const Request &request, Route route, const Problem &problem, const opt
     flight->route = std::move(route);
     flight->iterations = iterations;
     flight->braking = braking;
+    flight->reused_edges = static_cast<int>(prefix.boxes.size());
+    flight->reused_boxes = prefix.retained;
 
     // 保存相对秒数，避免从两个大时间戳相减恢复小段时长。
     Problem::Curve curve;
@@ -93,46 +96,56 @@ Plan bake(const Request &request, Route route, const Problem &problem, const opt
     return flight;
 }
 
-/** @brief 在同一截止时间内完成搜索和连续硬复核。
+/** @brief 在给定前缀上完成一次普通 L-BFGS 求解，保留物理时间与 PVAJ 的关联。
  * @param job 冻结规划请求。
  * @param settings 本次仿真策略。
- * @return 经原始地图验证的停车候选，失败携带阶段原因。
+ * @param prefix 从旧轨提取的带时引导，冷启动仅含起点。
+ * @param[in,out] result 累计各阶段耗时，只有完全通过的候选才会写入。
+ * @return 失败时注明所在阶段，成功时为 Ready。
  */
-Result generate(const Request &job, const Settings &settings) {
-    const auto &view = *job.sample->view;
-    const Query query{static_cast<std::uint64_t>(std::ceil(job.switch_s * ns_per_s)),
-                      static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
-    // 优先远离观测边界，附加搜索余量不能使真实包络可行的窄门永久不可达。
-    auto preferred = query;
-    preferred.half_extent_m += settings.search_margin_m;
-    auto route = search(view, preferred, job.head.col(Location), job.goal_m, settings.search, job.deadline);
-    if (!route && settings.search_margin_m > 0) {
-        route = search(view, query, job.head.col(Location), job.goal_m, settings.search, job.deadline);
-    }
+Outcome generate(const Request &job, const Settings &settings, const Prefix &prefix, Result &result) {
+    auto &stages = result.stages;
+    auto route = extend(job, settings, prefix, stages);
     if (!route) {
-        return {nullptr, Outcome::SearchFailed};
+        return Outcome::SearchFailed;
     }
 
-    // 优化使用软收紧副本，验收使用原始盒、速度、加速度及 jerk。
+    // 保留真实边界，新增段根据折线分时。普通双循环直接使用标量初始逆度量。
+    const auto timing = Clock::now();
     optimization::SolveOptions solve;
     solve.budget.deadline = job.deadline;
-    solve.metric = settings.metric;
     auto problem = bindRoute(*route, job.head, solve);
+    stages.guide_ms += elapsedMs(timing);
     if (!problem) {
-        return {nullptr, Outcome::SeedFailed};
+        return Outcome::SeedFailed;
     }
-    const auto soft = optimization::reserveForReplay(*problem);
-    const auto solution = optimization::VerifiedSolver<degree>(soft, *problem, solve).solve();
-    if (!solution.isValid()) {
-        return {nullptr, Outcome::Infeasible};
+    for (std::size_t piece = 0; piece < prefix.durations_s.size(); ++piece) {
+        problem->guide.durations_s(piece) = prefix.durations_s[piece];
     }
 
-    // 每条局部计划自带静止末端，滚动接续失败时可沿已验证的剩余段停车。
-    const auto flight = bake(job, std::move(*route), *problem, solution.best->physical, solution.iterations, false);
-    if (!flight->isValid() || flight->review(view, settings, job.switch_s) != Verdict::Clear) {
-        return {nullptr, Outcome::Unverified};
+    // 内部硬约束筛选计入后端时间，独立的最终地图扫掠另计。
+    const auto optimize = Clock::now();
+    const auto soft = optimization::reserveForReplay(*problem);
+    const auto solution = optimization::VerifiedSolver<degree>(soft, *problem, solve).solve();
+    stages.solve_ms += elapsedMs(optimize);
+    stages.evaluations += solution.evaluations;
+    stages.iterations += solution.iterations;
+    ++stages.solves;
+    if (!solution.isValid()) {
+        return Outcome::Infeasible;
     }
-    return {flight, Outcome::Ready};
+
+    const auto verify = Clock::now();
+    auto flight = bake(job, std::move(*route), *problem, solution.best->physical,
+                       solution.iterations, false, prefix);
+    const bool valid = flight->isValid() &&
+                       flight->review(*job.sample->view, settings, job.switch_s) == Verdict::Clear;
+    stages.verify_ms += elapsedMs(verify);
+    if (!valid) {
+        return Outcome::Unverified;
+    }
+    result.flight = std::move(flight);
+    return Outcome::Ready;
 }
 }  // namespace
 
@@ -141,14 +154,71 @@ Result plan(const Request &job, const Settings &settings) {
         return {};
     }
     const auto start = Clock::now();
-    Result result = generate(job, settings);
-    const auto finish = Clock::now();
-    if (finish >= job.deadline) {
-        result = {nullptr, Outcome::Late};
+    Result result;
+    const Query query{static_cast<std::uint64_t>(std::ceil(job.switch_s * ns_per_s)),
+                      static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
+    const Prefix prefix = continuation(job, settings, query);
+    result.stages.reuse_ms = elapsedMs(start);
+    result.outcome = generate(job, settings, prefix, result);
+
+    // 原拓扑不再可行时在同一预算内放弃引导重试，绝不改变首端状态。
+    if (!result.flight && (!prefix.boxes.empty() || settings.search_margin_m > 0.0) &&
+        Clock::now() < job.deadline) {
+        Prefix cold;
+        cold.points_m.push_back(job.head.col(Location));
+        auto retry = settings;
+        retry.search_margin_m = 0.0;
+        result.outcome = generate(job, retry, cold, result);
     }
-    result.elapsed_ms = std::chrono::duration<double, std::milli>(finish - start).count();
+    if (Clock::now() >= job.deadline) {
+        result.flight.reset();
+        result.outcome = Outcome::Late;
+    }
+    result.elapsed_ms = elapsedMs(start);
     return result;
 }
+
+namespace {
+/** @brief 校验一个解析停车终点，直达盒和真实运动学约束必须同时成立。
+ * @param job 切换状态与冻结地图。
+ * @param settings 机体与证据预算。
+ * @param stop 期望静止位置，世界系米。
+ * @param span_s 减速持续时间，秒。
+ * @return 经整段连续复核的停车分支，不可行时为空。
+ */
+Plan stoppingLeg(const Request &job, const Settings &settings, const Position &stop, double span_s) {
+    const auto &map = *job.sample->view;
+    const Position start = job.head.col(Location);
+    const Query query{static_cast<std::uint64_t>(std::ceil((job.switch_s + span_s) * ns_per_s)),
+                      static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
+    const auto box = map.inflateSeed(start, stop, settings.search.expansion_m, query);
+    if (!box) {
+        return {};
+    }
+
+    // 保持首端加速度与 jerk，任意候选终点都由七次夹持边界重新生成。
+    Problem request;
+    request.head = job.head;
+    request.tail.col(Location) = stop;
+    request.policy = optimization::replayPolicy<degree>();
+    request.guide.points_m.resize(0, Position::RowsAtCompileTime);
+    request.guide.durations_s = Eigen::VectorXd::Constant(1, span_s);
+    request.corridors.assign(1, halfSpaces(*box));
+    Problem::Curve curve;
+    curve.generate(request.guide.points_m, request.head, request.tail, request.guide.durations_s);
+    const int depth = optimization::SolveOptions{}.verification_depth;
+    if (optimization::verify(request, curve.normalizedCoefficients(), request.guide.durations_s,
+                             depth) != optimization::Check::Clear) {
+        return {};
+    }
+    Route route{{start, stop}, {start, stop}, {*box}};
+    const auto flight = bake(job, std::move(route), request, request.guide, 0, true, {});
+    if (!flight->isValid() || flight->review(map, settings, job.switch_s) != Verdict::Clear) {
+        return {};
+    }
+    return flight;
+}
+}  // namespace
 
 Plan brake(const Request &job, const Settings &settings) {
     if (!job.isValid() || !settings.isValid()) {
@@ -156,40 +226,24 @@ Plan brake(const Request &job, const Settings &settings) {
     }
 
     // 五次 Hermite 速度由初始 v、a、j 衰减到静止，积分给出停车位移。
-    Problem request;
-    request.head = job.head;
-    request.policy = optimization::replayPolicy<degree>();
-    request.guide.points_m.resize(0, Position::RowsAtCompileTime);
-    const auto &map = *job.sample->view;
-    const auto start = job.head.col(Location);
-    constexpr double minimum_s = 0.3;
+    constexpr int minimum_ticks = 3;
+    constexpr int maximum_ticks = 18;
     constexpr double increment_s = 0.1;
-    constexpr double maximum_s = 1.8;
-    constexpr int check_depth = 10;
-    for (double span_s = minimum_s; span_s <= maximum_s; span_s += increment_s) {
-        const Position stop = start + span_s * (job.head.col(Speed) / 2.0 +
+    for (int ticks = minimum_ticks; ticks <= maximum_ticks; ++ticks) {
+        const double span_s = ticks * increment_s;
+        const Position stop = job.head.col(Location) + span_s * (job.head.col(Speed) / 2.0 +
             span_s * (job.head.col(Acceleration) / 10.0 + span_s * job.head.col(Jerk) / 120.0));
-        const Query query{static_cast<std::uint64_t>(std::ceil((job.switch_s + span_s) * ns_per_s)),
-                          static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
-        const auto box = map.inflateSeed(start, stop, settings.search.expansion_m, query);
-        if (!box) {
-            continue;
+        if (auto flight = stoppingLeg(job, settings, stop, span_s)) {
+            return flight;
         }
 
-        // 只在整盒、解析样条及最终扫掠均通过时允许接管。
-        request.tail.col(Location) = stop;
-        request.guide.durations_s = Eigen::VectorXd::Constant(1, span_s);
-        request.corridors.assign(1, halfSpaces(*box));
-        Problem::Curve curve;
-        curve.generate(request.guide.points_m, request.head, request.tail, request.guide.durations_s);
-        if (optimization::verify(request, curve.normalizedCoefficients(), request.guide.durations_s,
-                                 check_depth) != optimization::Check::Clear) {
-            continue;
-        }
-        Route route{{start, stop}, {start, stop}, {*box}};
-        const auto flight = bake(job, std::move(route), request, request.guide, 0, true);
-        if (flight->isValid() && flight->review(map, settings, job.switch_s) == Verdict::Clear) {
-            return flight;
+        // 弯道上直推终点可能越出自由空间。按平均半速在旧轨上取备选终点，重新验收。
+        const double projected_s = job.switch_s + span_s / 2.0;
+        if (job.previous && job.reuse_until_s && projected_s <= *job.reuse_until_s) {
+            const Position curved = job.previous->evaluate(projected_s).col(Location);
+            if (auto flight = stoppingLeg(job, settings, curved, span_s)) {
+                return flight;
+            }
         }
     }
     return {};

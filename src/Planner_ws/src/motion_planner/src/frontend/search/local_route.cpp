@@ -159,6 +159,8 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
     return route.raw_m.size() >= 2;
 }
 
+}  // namespace
+
 /** @brief 贪心保留最长可扩张种子线，所有交点同时属于相邻两盒。
  * @param map 冻结局部地图。
  * @param query 机体及证据约束。
@@ -166,7 +168,10 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
  * @param[in,out] route 将已证实路径简化并绑定走廊。
  * @return 每条引导边均得到完整安全盒时为真。
  */
-bool simplify(const MapView &map, const Query &query, const SearchOptions &options, Route &route) {
+bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &options, Route &route) {
+    if (route.raw_m.size() < 2) {
+        return false;
+    }
     route.guide_m.push_back(route.raw_m.front());
     std::size_t first = 0;
     while (first + 1 < route.raw_m.size()) {
@@ -186,9 +191,8 @@ bool simplify(const MapView &map, const Query &query, const SearchOptions &optio
     }
     return route.isValid();
 }
-}  // namespace
 
-std::optional<Route> search(const MapView &map, const Query &query, const Position &start_m,
+std::optional<SearchPath> search(const MapView &map, const Query &query, const Position &start_m,
                             const Position &goal_m, const SearchOptions &options, Clock::time_point deadline) {
     if (!options.isValid() || !goal_m.allFinite() || !map.locate(start_m) || Clock::now() >= deadline ||
         options.horizon_m / options.edge_m > options.nodes ||
@@ -216,10 +220,7 @@ std::optional<Route> search(const MapView &map, const Query &query, const Positi
     } else if (!trace(map, query, start_m, goal_m, options, deadline, route)) {
         return std::nullopt;
     }
-    if (!simplify(map, query, options, route)) {
-        return std::nullopt;
-    }
-    return route;
+    return SearchPath{std::move(route.raw_m), route.expanded, route.final};
 }
 
 }  // namespace motion_planner::navigation

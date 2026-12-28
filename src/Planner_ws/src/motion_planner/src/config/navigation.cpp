@@ -1,5 +1,4 @@
 #include "config/navigation.hpp"
-#include "config/replay_options.hpp"
 
 namespace motion_planner::navigation {
 
@@ -14,7 +13,7 @@ Settings readSettings(const ros::NodeHandle &node) {
     read("edge_m", settings.search.edge_m);
     read("expansion_m", settings.search.expansion_m);
     read("max_expanded", settings.search.nodes);
-    settings.metric = optimization::parseMetric(node.param<std::string>("metric", "jump"));
+    read("reuse_m", settings.reuse_m);
     read("half_extent_m", settings.half_extent_m);
     read("search_margin_m", settings.search_margin_m);
     read("evidence_s", settings.evidence_s);
