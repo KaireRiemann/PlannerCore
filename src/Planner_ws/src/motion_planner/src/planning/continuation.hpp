@@ -7,18 +7,19 @@ namespace motion_planner::navigation {
 /** 重用结点来自旧轨的实际多项式，时间从新切换点累计，几何与时长仅作初值。 */
 struct Prefix {
     Path points_m;
-    std::vector<Box> boxes;
+    std::vector<Polytope> regions;
     std::vector<double> durations_s;
     double length_m = 0;
     int retained = 0;
+    Position exit_velocity_m_s = Position::Zero();
 
     /** @brief 验证前缀的一一绑定，无可重用边时只含切换点。
      * @return 走廊、结点与段数相容且长度有效时为真。
      */
     bool isValid() const {
-        return points_m.size() == boxes.size() + 1 && boxes.size() == durations_s.size() &&
+        return exit_velocity_m_s.allFinite() && points_m.size() == regions.size() + 1 && regions.size() == durations_s.size() &&
                std::isfinite(length_m) && length_m >= 0 && retained >= 0 &&
-               static_cast<std::size_t>(retained) <= boxes.size();
+               static_cast<std::size_t>(retained) <= regions.size();
     }
 };
 

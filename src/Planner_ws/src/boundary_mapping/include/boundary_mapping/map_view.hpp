@@ -45,6 +45,24 @@ struct Query {
     bool isValid() const;
 };
 
+/** 世界系半空间，内部满足 normal·p <= limit_m，法向为单位向量。 */
+struct Facet {
+    Position normal = Position::Zero();
+    double limit_m = 0.0;
+};
+
+/** 闭盒与附加斜切半空间的交集，约束机体参考点。 */
+struct Polytope {
+    Box bounds;
+    std::vector<Facet> cuts;
+
+    /** @brief 检查点是否同时满足外盒和全部分离平面。
+     * @param point_m 世界系米。
+     * @return 非有限输入或任一越界返回假。
+     */
+    bool contains(const Position &point_m) const;
+};
+
 /** 单次融合后的不可变局部地图。所有查询可并发执行，无 ROS 或存储访问。 */
 class MapView {
 public:
@@ -147,6 +165,23 @@ public:
      */
     std::optional<Box> inflateSeed(const Position &start_m, const Position &end_m,
                                    double expansion_m, const Query &query) const;
+
+    /** @brief 在已观测自由空间中生成包含种子边的凸多面体。
+     * @param start_m 世界系种子起点（米）。
+     * @param end_m 世界系种子终点（米）。
+     * @param padding_m 各方向最大扩张（米），须为正。
+     * @param query 机体外包及最晚使用时刻。
+     * @return 每个非自由格均被严格分离才有值，越窗处裁剪，接触则失败。
+     */
+    std::optional<Polytope> inflatePolytope(const Position &start_m, const Position &end_m,
+                                           double padding_m, const Query &query) const;
+
+    /** @brief 逐格重验历史凸域，不能仅验证中心线。
+     * @param region 世界系参考点凸域（米）。
+     * @param query 当前地图版本的包络与时效。
+     * @return 每个非自由格均有分离面才为真，未知、接触和非法输入均拒绝。
+     */
+    bool certifies(const Polytope &region, const Query &query) const;
 
 private:
     struct Evidence {

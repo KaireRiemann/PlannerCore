@@ -61,7 +61,7 @@ void testTrajectory() {
     require(std::abs(reused.durations_s.front() - (knot_s - join_s)) < 1e-9 &&
             (reused.points_m.back() - flight.evaluate(knot_s).col(Location)).norm() < 1e-9, "timing lost");
     job.reuse_until_s = join_s;
-    require(continuation(job, settings, query).boxes.empty(), "reused unsafe guide");
+    require(continuation(job, settings, query).regions.empty(), "reused unsafe guide");
     job.reuse_until_s.reset();
     const auto next = plan(job, settings);
     require(next.flight && job.head.col(Speed).norm() > settings.tolerance_m_s, "moving join");

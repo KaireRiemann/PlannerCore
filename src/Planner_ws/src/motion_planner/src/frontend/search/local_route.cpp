@@ -52,15 +52,15 @@ struct QueueItem {
 
 using Visits = std::unordered_map<GridIndex, Vertex, Hash>;
 
-/** @brief 对角边必须容纳整段的走廊种子，不能通过角点穿越未证实格。
+/** @brief 对角边必须容纳整段的机体扫掠，不能通过角点穿越未证实格。
  * @param map 只读地图。
  * @param query 同一机体及最晚使用时刻。
  * @param start 世界起点（米）。
  * @param end 世界终点（米）。
- * @return 参考点包围盒完全可用时为真。
+ * @return 整条边安全时为真。
  */
 bool connects(const MapView &map, const Query &query, const Position &start, const Position &end) {
-    return map.checkRegion({start.cwiseMin(end), start.cwiseMax(end)}, query) == Verdict::Clear;
+    return map.checkSegment(start, end, query) == Verdict::Clear;
 }
 
 /** @brief 以三维 A* 搜索，无法直达时取本轮已验证的最接近目标节点。
@@ -76,7 +76,10 @@ bool connects(const MapView &map, const Query &query, const Position &start, con
 bool trace(const MapView &map, const Query &query, const Position &start, const Position &goal,
            const SearchOptions &options, Clock::time_point deadline, Route &route) {
     // 格点选在体素交界处，每条边按完整机体复核，首尾保留连续坐标。
-    const double spacing = map.resolutionM();
+    const double spacing = map.resolutionM() * options.coarse_stride;
+    const double heuristic_gain = 1.35;
+    const int plateau_budget = std::max(1, static_cast<int>(std::ceil(options.horizon_m / spacing)));
+    int last_progress = 0;
     const GridIndex root = (start / spacing).array().round().cast<int>();
     const double distance_m = (start - goal).norm();
     Visits visits;
@@ -85,7 +88,7 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
     pending.push({root, distance_m});
     GridIndex best = root;
     double closest_m = distance_m;
-    constexpr double heuristic_gain = 1.2;
+
 
     // 每次只延伸已知空间，只有真实目标连接成功才允许结束任务。
     while (!pending.empty() && route.expanded < options.nodes) {
@@ -104,6 +107,13 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
         if (remaining_m < closest_m) {
             best = current;
             closest_m = remaining_m;
+            last_progress = route.expanded;
+        }
+
+        // 前方观测边界无法继续延伸时，保留已有足够长度的接力路径。
+        if (route.expanded - last_progress > plateau_budget && from.cost_m > options.edge_m &&
+            visits.at(best).cost_m >= options.edge_m && distance_m > options.horizon_m) {
+            break;
         }
         if (remaining_m <= options.edge_m && from.cost_m + remaining_m <= options.horizon_m &&
             connects(map, query, from.point_m, goal)) {
@@ -140,7 +150,12 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
                 continue;
             }
             visits.insert_or_assign(next, candidate);
-            pending.push({next, cost_m + heuristic_gain * (goal - point).norm()});
+            // 仅改变队列顺序，路程预算仍使用物理弧长。首段优先沿当前速度推进。
+            const double alignment = options.forward.dot(point - start);
+            const double deviation_m = std::max(0.0, (point - start).norm() - alignment);
+            const double bias_m = options.forward.isZero() ? 0.0 : deviation_m * options.edge_m /
+                std::max(options.edge_m, cost_m);
+            pending.push({next, cost_m + bias_m + heuristic_gain * (goal - point).norm()});
         }
     }
 
@@ -161,12 +176,12 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
 
 }  // namespace
 
-/** @brief 贪心保留最长可扩张种子线，所有交点同时属于相邻两盒。
+/** @brief 贪心保留最长可扩张种子线，所有交点同时属于相邻凸域。
  * @param map 冻结局部地图。
  * @param query 机体及证据约束。
  * @param options 边长限制和扩张量。
  * @param[in,out] route 将已证实路径简化并绑定走廊。
- * @return 每条引导边均得到完整安全盒时为真。
+ * @return 每条引导边均得到完整凸域时为真。
  */
 bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &options, Route &route) {
     if (route.raw_m.size() < 2) {
@@ -181,11 +196,11 @@ bool buildCorridor(const MapView &map, const Query &query, const SearchOptions &
                !connects(map, query, start, route.raw_m[last]))) {
             --last;
         }
-        const auto box = map.inflateSeed(start, route.raw_m[last], options.expansion_m, query);
+        const auto box = map.inflatePolytope(start, route.raw_m[last], options.expansion_m, query);
         if (!box) {
             return false;
         }
-        route.boxes.push_back(*box);
+        route.regions.push_back(*box);
         route.guide_m.push_back(route.raw_m[last]);
         first = last;
     }
@@ -217,8 +232,30 @@ std::optional<SearchPath> search(const MapView &map, const Query &query, const P
             route.raw_m.push_back(start_m + (local - start_m) * (double(edge) / edges));
         }
         route.raw_m.push_back(local);
-    } else if (!trace(map, query, start_m, goal_m, options, deadline, route)) {
-        return std::nullopt;
+    } else {
+        // 粗层仍按原分辨率扫掠。窄门、短后缀或没有足够进展时退回细层。
+        auto coarse = options;
+        if (std::sqrt(3.0) * map.resolutionM() * coarse.coarse_stride > options.edge_m) {
+            coarse.coarse_stride = 1;
+        }
+        const bool found = trace(map, query, start_m, goal_m, coarse, deadline, route);
+        const bool short_path = !found || (route.raw_m.back() - start_m).norm() < options.edge_m;
+        if (coarse.coarse_stride > 1 && !route.final && short_path && route.expanded < options.nodes) {
+            auto fine = options;
+            fine.coarse_stride = 1;
+            fine.nodes -= route.expanded;
+            Route repair;
+            if (trace(map, query, start_m, goal_m, fine, deadline, repair) &&
+                (!found || (repair.raw_m.back() - goal_m).norm() < (route.raw_m.back() - goal_m).norm())) {
+                repair.expanded += route.expanded;
+                route = std::move(repair);
+            } else {
+                route.expanded += repair.expanded;
+            }
+        }
+        if (route.raw_m.empty()) {
+            return std::nullopt;
+        }
     }
     return SearchPath{std::move(route.raw_m), route.expanded, route.final};
 }

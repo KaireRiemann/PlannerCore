@@ -41,7 +41,7 @@ Verdict sweep(const MapView &map, const Settings &settings, mapping::planning::S
 }  // namespace
 
 bool Flight::isValid() const {
-    if (!route.isValid() || coefficients.size() != route.boxes.size() || polygons.size() != coefficients.size() ||
+    if (!route.isValid() || coefficients.size() != route.regions.size() || polygons.size() != coefficients.size() ||
         ends_s.size() != coefficients.size() || generation == 0 || !(start_s > 0.0)) {
         return false;
     }

@@ -51,6 +51,13 @@ void checkSpace(const MapView &view) {
     require(view.checkSegment(start_m, end_m, fresh) == Verdict::Clear, "line");
     const Query touching{stamp_ns, age_ns, 0.5};
     require(view.checkSegment(start_m, end_m, touching) == Verdict::Indeterminate, "touch");
+    // 凸域必须保留种子、排除未知格，并在证据过期时拒绝复用。
+    const auto region = view.inflatePolytope(start_m, end_m, 1.0, fresh);
+    require(region && region->contains(start_m) && region->contains(end_m) &&
+            !region->contains(start_m + Position::UnitY()) && view.certifies(*region, fresh), "polytope");
+    require(!view.certifies(*region, {stamp_ns + age_ns + 1, age_ns, 0.1}), "expired polytope");
+    require(!view.inflatePolytope(start_m, end_m, 1.0, touching), "touching polytope");
+
     // 比单行证据更宽的扩张请求应被裁剪，不能吞掉未知邻格。
     const auto box = view.inflateSeed(start_m, end_m, 1.0, fresh);
     require(box && box->upper_m.y() > start_m.y() && box->upper_m.y() < 1.0 &&

@@ -1,5 +1,6 @@
 #include "io/ros1/flight_scene.hpp"
 #include <iomanip>
+#include <Eigen/Geometry>
 #include <sstream>
 
 namespace motion_planner::navigation {
@@ -42,6 +43,50 @@ Marker &add(Scene &scene, const std::string &label, int type, unsigned rgb, doub
     marker.color.b = (rgb & 255) / 255.0;
     marker.color.a = 1.0;
     return marker;
+}
+
+/** @brief 两平面相交成直线，其余平面裁剪出真实凸域棱边，平行或退化时跳过。
+ * @param region 世界系安全域（米），仅用于显示。
+ * @param[in,out] wire 当前帧线段列表，不持有地图引用。
+ */
+void drawRegion(const Polytope &region, Marker &wire) {
+    auto planes = region.cuts;
+    for (int axis = 0; axis < Position::RowsAtCompileTime; ++axis) {
+        planes.push_back({Position::Unit(axis), region.bounds.upper_m(axis)});
+        planes.push_back({-Position::Unit(axis), -region.bounds.lower_m(axis)});
+    }
+
+    // 以两法向张成的平面内最近点作参数原点。
+    constexpr double tolerance = 1e-8;
+    for (auto first = planes.begin(); first != planes.end(); ++first) {
+        for (auto next = first + 1; next != planes.end(); ++next) {
+            const Position direction = first->normal.cross(next->normal);
+            if (direction.squaredNorm() < tolerance) {
+                continue;
+            }
+            const Position origin = (first->limit_m * next->normal - next->limit_m * first->normal)
+                .cross(direction) / direction.squaredNorm();
+            double begin = -std::numeric_limits<double>::infinity();
+            double end = -begin;
+            for (const auto &plane : planes) {
+                const double slope = direction.dot(plane.normal);
+                const double gap = plane.limit_m - origin.dot(plane.normal);
+                if (std::abs(slope) <= tolerance && gap < -tolerance) {
+                    end = begin;
+                    break;
+                }
+                if (slope > tolerance) {
+                    end = std::min(end, gap / slope);
+                } else if (slope < -tolerance) {
+                    begin = std::max(begin, gap / slope);
+                }
+            }
+            if (std::isfinite(end - begin) && end - begin > tolerance) {
+                wire.points.push_back(world(origin + begin * direction));
+                wire.points.push_back(world(origin + end * direction));
+            }
+        }
+    }
 }
 
 /** @brief 用折线显示测量轨迹或搜索引导。
@@ -103,14 +148,9 @@ Scene drawFlight(const Status &status, const NavigationStatus &message, const Pa
 
     // 走廊表示已含机体净空的参考点可行域。
     if (const auto &active = status.executing; active && !active->braking) {
-        for (const auto &box : active->route.boxes) {
-            const Position extent = box.upper_m - box.lower_m;
-            auto &marker = add(scene, "Safe corridor", Marker::CUBE, 0x389eff, 1.0);
-            marker.pose.position = world((box.lower_m + box.upper_m) / 2.0);
-            marker.scale.x = extent.x();
-            marker.scale.y = extent.y();
-            marker.scale.z = extent.z();
-            marker.color.a = 0.17;
+        auto &wire = add(scene, "Safe corridor", Marker::LINE_LIST, 0x389eff, 0.012);
+        for (const auto &region : active->route.regions) {
+            drawRegion(region, wire);
         }
         line(scene, active->route.raw_m, "Search", 0xa2afc0, 0.025);
         line(scene, active->route.guide_m, "Guide", 0x36c9fd, 0.045);

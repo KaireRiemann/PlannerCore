@@ -7,6 +7,7 @@
 namespace motion_planner::navigation {
 
 using mapping::planning::Box;
+using mapping::planning::Polytope;
 using mapping::planning::MapView;
 using mapping::planning::Position;
 using mapping::planning::Query;
@@ -19,13 +20,16 @@ struct SearchOptions {
     double edge_m = 1.6;
     double expansion_m = 0.65;
     int nodes = 4000;
+    int coarse_stride = 2;
+    Position forward = Position::Zero();
 
     /** @brief 校验局部搜索距离、盒扩张量及展开预算。
      * @return 所有输入有限且单边不长于规划范围时为真。
      */
     bool isValid() const {
         return std::isfinite(horizon_m) && edge_m > 0 && edge_m <= horizon_m &&
-               std::isfinite(expansion_m) && expansion_m > 0 && nodes > 0;
+               std::isfinite(expansion_m) && expansion_m > 0 && nodes > 0 &&
+               coarse_stride >= 1 && forward.allFinite();
     }
 };
 
@@ -46,15 +50,15 @@ struct SearchPath {
 struct Route {
     Path raw_m;
     Path guide_m;
-    std::vector<Box> boxes;
+    std::vector<Polytope> regions;
     int expanded = 0;
     bool final = false;
 
-    /** @brief 校验局部引导和按边绑定的闭盒。
+    /** @brief 校验局部引导和按边绑定的凸域。
      * @return 首尾一致且全部边均有走廊时为真。
      */
     bool isValid() const {
-        return raw_m.size() >= 2 && guide_m.size() >= 2 && guide_m.size() == boxes.size() + 1 &&
+        return raw_m.size() >= 2 && guide_m.size() >= 2 && guide_m.size() == regions.size() + 1 &&
                raw_m.front() == guide_m.front() && raw_m.back() == guide_m.back() && expanded >= 0;
     }
 };
@@ -71,7 +75,7 @@ struct Route {
 std::optional<SearchPath> search(const MapView &map, const Query &query, const Position &start_m,
                             const Position &goal_m, const SearchOptions &options, Clock::time_point deadline);
 
-/** @brief 从已检路径提取引导边并逐面扩张安全盒。
+/** @brief 从已检路径提取引导边并构造凸走廊。
  * @param map 本次规划的冻结地图。
  * @param query 包络与时效约束。
  * @param options 边长与扩张量。

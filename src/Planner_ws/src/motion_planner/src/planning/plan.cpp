@@ -8,19 +8,23 @@ namespace {
 using Problem = optimization::Problem<degree>;
 
 /** @brief 将参考点闭盒转换为世界系外法向半空间，不重复膨胀机体。
- * @param box 已证实的单段安全盒，单位米。
+ * @param region 已证实的单段安全凸域，单位米。
  * @return 后端位置约束，值持有各平面。
  */
-optimization::Corridor halfSpaces(const Box &box) {
+optimization::Corridor halfSpaces(const Polytope &region) {
+    const auto &box = region.bounds;
     optimization::Corridor planes;
     for (int axis = 0; axis < Position::RowsAtCompileTime; ++axis) {
         planes.push_back({Position::Unit(axis), -box.upper_m(axis)});
         planes.push_back({-Position::Unit(axis), box.lower_m(axis)});
     }
+    for (const auto &cut : region.cuts) {
+        planes.push_back({cut.normal, -cut.limit_m});
+    }
     return planes;
 }
 
-/** @brief 将每个 Mapping 安全盒绑定到一段物理时间，保留运动中非零首端导数。
+/** @brief 将每个 Mapping 凸域绑定到一段物理时间，保留运动中非零首端导数。
  * @param route 已简化的可行折线与走廊。
  * @param head 未来切换时刻的世界系 PVAJ。
  * @param solve 时间尺度及求解预算。
@@ -31,7 +35,7 @@ std::optional<Problem> bindRoute(const Route &route, const State &head, const op
     request.head = head;
     request.tail.col(Location) = route.guide_m.back();
     request.policy = optimization::replayPolicy<degree>();
-    for (const auto &box : route.boxes) {
+    for (const auto &box : route.regions) {
         request.corridors.push_back(halfSpaces(box));
     }
 
@@ -74,7 +78,7 @@ Plan bake(const Request &request, Route route, const Problem &problem, const opt
     flight->route = std::move(route);
     flight->iterations = iterations;
     flight->braking = braking;
-    flight->reused_edges = static_cast<int>(prefix.boxes.size());
+    flight->reused_edges = static_cast<int>(prefix.regions.size());
     flight->reused_boxes = prefix.retained;
 
     // 保存相对秒数，避免从两个大时间戳相减恢复小段时长。
@@ -163,7 +167,7 @@ Result plan(const Request &job, const Settings &settings) {
     result.outcome = generate(job, settings, prefix, result);
 
     // 原拓扑不再可行时在同一预算内放弃引导重试，绝不改变首端状态。
-    if (!result.flight && (!prefix.boxes.empty() || settings.search_margin_m > 0.0) &&
+    if (!result.flight && (!prefix.regions.empty() || settings.search_margin_m > 0.0) &&
         Clock::now() < job.deadline) {
         Prefix cold;
         cold.points_m.push_back(job.head.col(Location));
@@ -192,7 +196,7 @@ Plan stoppingLeg(const Request &job, const Settings &settings, const Position &s
     const Position start = job.head.col(Location);
     // 停车分支没有前端走廊。这里只限制地图定义域，实际包络由下方连续扫掠认证，
     // 避免要求斜向制动的整个轴对齐大盒都为空闲。
-    const auto domain = map.bounds();
+    const Polytope domain{map.bounds(), {}};
     // 保持首端加速度与 jerk，任意候选终点都由七次夹持边界重新生成。
     Problem request;
     request.head = job.head;
