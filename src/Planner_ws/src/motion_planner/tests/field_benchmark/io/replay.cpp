@@ -4,11 +4,17 @@
 #include <memory>
 
 namespace forest {
-void replay(const std::string &file, const Visit &visit, bool every_frame) {
+void replay(const std::string &file, const Visit &visit, bool every_frame, Window window) {
     // 与森林录包回放共用分辨率、量程和静态窗口证据继承规则。
     mapping::Config config;
     config.blind = 0.2;
     config.range = 12;
+    if (window == Window::Global) {
+        // 水平每块 4 m，窗口半宽覆盖 12 m 量程、5.5 m 位移和块中心量化误差。
+        constexpr int horizontal_blocks = 11;
+        constexpr int vertical_blocks = 3;
+        config.blocks = {horizontal_blocks, horizontal_blocks, vertical_blocks};
+    }
     config.cache_blocks = 32;
     config.ray_updates = mapping::RayUpdates::Direct;
     mapping::Mapper mapper(config, ":memory:", "forest");
