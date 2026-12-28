@@ -7,7 +7,31 @@ namespace motion_planner::navigation {
 
 enum class Phase { WaitInput, WaitGoal, Planning, Executing, Stopping, Paused, Recovery, Settling, Arrived, Fault };
 
+/** 本周期的异步结果与安全检查计时。结果只在回收当帧发布一次。 */
+struct Cycle {
+    std::optional<Stages> completed;
+    bool replan = false;
+    bool urgent = false;
+    bool reviewed = false;
+    double safety_ms = 0.0;
+    double reserve_ms = 0.0;
+
+    /** @brief 检查各阶段计时及作业标签。
+     * @return 时间有限，预警作业来自执行轨且后台结果有效时为真。
+     */
+    bool isValid() const {
+        return (!urgent || replan) && (!completed || completed->isValid()) &&
+               std::isfinite(safety_ms) && std::isfinite(reserve_ms) &&
+               safety_ms >= reserve_ms && reserve_ms >= 0;
+    }
+};
+
 struct Status {
+    Cycle cycle;
+    State max_error = State::Zero();
+    int reused_plans = 0;
+    int reused_edges = 0;
+    int reused_boxes = 0;
     Phase phase = Phase::WaitInput;
     Outcome last = Outcome::Ready;
     std::uint64_t generation = 0;
@@ -37,7 +61,9 @@ struct Status {
      * @return 计数非负、耗时与接续误差有限时为真。
      */
     bool isValid() const {
-        return brakes >= 0 && rejected >= 0 && joins >= 0 && searches >= 0 && revoked >= 0 &&
+        return cycle.isValid() && max_error.allFinite() && reused_plans >= 0 &&
+               reused_boxes >= 0 && reused_edges >= reused_boxes &&
+               brakes >= 0 && rejected >= 0 && joins >= 0 && searches >= 0 && revoked >= 0 &&
                forecasts >= 0 && reserves >= 0 && urgent_attempts >= 0 && urgent_attempts <= replans &&
                replacements >= 0 && replacements <= replans && emergencies >= 0 && recoveries >= 0 &&
                (!hazard || hazard->isValid()) && (!backup || (backup->braking && backup->isValid())) &&
@@ -56,6 +82,8 @@ class Navigation {
     double previous_s_ = 0;
     bool paused_ = false;
     bool discard_job_ = false;
+    bool moving_job_ = false;
+    bool urgent_job_ = false;
     bool refresh_ = false;
 
     /** @brief 由远及近寻找经最新地图和运动学验证的未来停车分支。

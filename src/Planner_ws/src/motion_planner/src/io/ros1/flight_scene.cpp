@@ -65,14 +65,18 @@ void line(Scene &scene, const Path &path, const std::string &label, unsigned rgb
  * @param[in,out] scene 当前帧标记。
  * @param flight 只读计划，可为空。
  * @param scheduled 是否为尚未生效的后继轨迹。
+ * @param message 同帧安全区间，失效的旧轨远端不再显示为可执行。
  * @param now_s 当前绝对 ROS 秒。
  */
-void curve(Scene &scene, const Plan &flight, bool scheduled, double now_s) {
+void curve(Scene &scene, const Plan &flight, bool scheduled, const NavigationStatus &message, double now_s) {
     if (!flight) {
         return;
     }
     const double first_s = std::max(now_s, flight->start_s);
-    const double end_s = flight->start_s + flight->ends_s.back();
+    double end_s = flight->start_s + flight->ends_s.back();
+    if (!scheduled && message.has_hazard) {
+        end_s = std::min(end_s, now_s + message.prefix_s);
+    }
     constexpr int samples = 64;
     Path points;
     for (int row = 0; row <= samples; ++row) {
@@ -80,7 +84,11 @@ void curve(Scene &scene, const Plan &flight, bool scheduled, double now_s) {
         points.push_back(flight->evaluate(stamp_s).col(Location));
     }
     const unsigned color = flight->braking ? 0xff624c : 0x24ffc0;
-    line(scene, points, scheduled ? "Pending" : "NUBS", scheduled ? 0xc28bff : color, 0.095);
+    if (scheduled && flight->braking) {
+        line(scene, points, "Reserve", 0xffb740, 0.065);
+    } else {
+        line(scene, points, scheduled ? "Pending" : "NUBS", scheduled ? 0xc28bff : color, 0.095);
+    }
     if (!scheduled && !flight->route.final) {
         add(scene, "Local stop", Marker::SPHERE, 0xff9b44, 0.28).pose.position = world(points.back());
     }
@@ -107,8 +115,11 @@ Scene drawFlight(const Status &status, const NavigationStatus &message, const Pa
         line(scene, active->route.raw_m, "Search", 0xa2afc0, 0.025);
         line(scene, active->route.guide_m, "Guide", 0x36c9fd, 0.045);
     }
-    curve(scene, status.executing, false, message.header.stamp.toSec());
-    curve(scene, status.scheduled, true, message.header.stamp.toSec());
+    curve(scene, status.executing, false, message, message.header.stamp.toSec());
+    curve(scene, status.scheduled, true, message, message.header.stamp.toSec());
+    if (status.backup && !status.scheduled) {
+        curve(scene, status.backup, true, message, message.header.stamp.toSec());
+    }
     line(scene, trail, "Odometry", 0xf2f7ff, 0.065);
     if (status.goal_m) {
         add(scene, "Goal", Marker::SPHERE, 0xff4767, 0.36).pose.position = message.goal;

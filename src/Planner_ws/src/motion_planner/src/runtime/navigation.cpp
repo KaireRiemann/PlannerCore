@@ -1,4 +1,5 @@
 #include "runtime/navigation.hpp"
+#include "planning/continuation.hpp"
 #include <stdexcept>
 
 namespace motion_planner::navigation {
@@ -80,6 +81,8 @@ void Navigation::start(double now_s) {
     }
     next_s_ = now_s + settings_.replan_s;
     discard_job_ = false;
+    moving_job_ = static_cast<bool>(status_.executing);
+    urgent_job_ = status_.hazard.has_value();
     job_ = std::async(std::launch::async, plan, request, settings_);
 }
 
@@ -91,6 +94,10 @@ void Navigation::collect(double now_s) {
     if (discard_job_) {
         return;
     }
+    status_.cycle.completed = result.stages;
+    status_.cycle.replan = moving_job_;
+    status_.cycle.urgent = urgent_job_;
+
     // 风险窗口内失败后允许下一个控制周期重试，成功时由 scheduled 抑制重复提交。
     if (status_.hazard) {
         next_s_ = now_s;
@@ -184,7 +191,9 @@ void Navigation::protect(double now_s) {
         backup->review(map, settings_, now_s) == Verdict::Clear) {
         return;
     }
+    const auto start = Clock::now();
     backup = reserve(now_s);
+    status_.cycle.reserve_ms += elapsedMs(start);
     if (!backup) {
         emergency();
         return;
@@ -208,6 +217,7 @@ bool Navigation::commit(Plan candidate) {
             return false;
         }
         status_.join_error = std::max(status_.join_error, error);
+        status_.max_error = status_.max_error.cwiseMax(difference.cwiseAbs()).eval();
         ++status_.joins;
         if (!candidate->braking) {
             ++status_.replacements;
@@ -228,6 +238,11 @@ bool Navigation::commit(Plan candidate) {
     }
     if (candidate->route.expanded > 0) {
         ++status_.searches;
+    }
+    if (candidate->reused_edges > 0) {
+        ++status_.reused_plans;
+        status_.reused_edges += candidate->reused_edges;
+        status_.reused_boxes += candidate->reused_boxes;
     }
     active = std::move(candidate);
     status_.backup.reset();
@@ -303,6 +318,7 @@ void Navigation::dispatch(double now_s) {
 }
 
 std::optional<State> Navigation::tick(Sample sample, double now_s) {
+    status_.cycle = {};
     if (status_.phase == Phase::Fault || !std::isfinite(now_s) || now_s < previous_s_) {
         status_.phase = Phase::Fault;
         return std::nullopt;
@@ -321,8 +337,11 @@ std::optional<State> Navigation::tick(Sample sample, double now_s) {
     const bool updated = last_ != sample;
     last_ = std::move(sample);
     try {
+        const auto start = Clock::now();
+        status_.cycle.reviewed = (updated || refresh_) && static_cast<bool>(status_.executing);
         collect(now_s);
         advance(now_s, updated);
+        status_.cycle.safety_ms = elapsedMs(start);
         if (status_.phase == Phase::Fault) {
             return std::nullopt;
         }

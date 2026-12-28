@@ -7,7 +7,7 @@ find_package(Threads REQUIRED)
 find_package(catkin REQUIRED COMPONENTS
   boundary_mapping geometry_msgs message_generation nav_msgs roscpp std_msgs std_srvs visualization_msgs)
 
-add_message_files(FILES PlannerStatus.msg NavigationStatus.msg)
+add_message_files(FILES PlannerStatus.msg NavigationStatus.msg PlanningCycle.msg)
 generate_messages(DEPENDENCIES std_msgs geometry_msgs)
 catkin_package(INCLUDE_DIRS include DEPENDS EIGEN3
   CATKIN_DEPENDS boundary_mapping geometry_msgs message_runtime nav_msgs roscpp std_msgs std_srvs visualization_msgs)

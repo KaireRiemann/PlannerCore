@@ -20,6 +20,13 @@ class Interface {
     ros::ServiceServer cancel_, pause_;
     ros::Publisher command_, status_, scene_;
     ros::WallTimer timer_;
+    ros::Publisher cycles_;
+
+    /** @brief 发布单次作业结果及安全复核耗时，独立于低频界面刷新。
+     * @param stamp 本次轨迹采样时刻，ROS 时间。
+     * @param controller_ms 本次控制决策墙钟毫秒，含最新地图复核，不含 ROS 发布。
+     */
+    void publishCycle(ros::Time stamp, double controller_ms);
     Path trail_;
     double next_display_s_ = 0;
 

@@ -1,6 +1,7 @@
 #include "io/ros1/navigation_io.hpp"
 #include "io/ros1/flight_scene.hpp"
 #include <motion_planner/NavigationStatus.h>
+#include <motion_planner/PlanningCycle.h>
 #include <nav_msgs/Odometry.h>
 #include <visualization_msgs/MarkerArray.h>
 
@@ -68,6 +69,8 @@ Interface::Interface(ros::NodeHandle &node, Settings settings)
     command_ = node.advertise<nav_msgs::Odometry>("sim_reference", 1);
     status_ = node.advertise<NavigationStatus>("navigation", 1);
     scene_ = node.advertise<visualization_msgs::MarkerArray>("scene", 1);
+    constexpr int history = 100;
+    cycles_ = node.advertise<PlanningCycle>("cycles", history);
     timer_ = node.createWallTimer(ros::WallDuration(control_period_s), &Interface::tick, this);
 }
 
@@ -117,7 +120,9 @@ void Interface::tick(const ros::WallTimerEvent &) {
 
     // 理想模型仅做平移，机体朝向 +X，子系线速度与世界系一致。
     const auto stamp = ros::Time::now();
+    const auto start = Clock::now();
     const auto state = controller_.tick(sample, stamp.toSec());
+    const double controller_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     if (state) {
         nav_msgs::Odometry command;
         command.header.stamp = stamp;
@@ -130,11 +135,47 @@ void Interface::tick(const ros::WallTimerEvent &) {
         command.twist.twist.linear.z = state->col(Speed).z();
         command_.publish(command);
     }
+    publishCycle(stamp, controller_ms);
     constexpr double display_hz = 10.0;
     if (stamp.toSec() >= next_display_s_) {
         display(stamp, sample);
         next_display_s_ = stamp.toSec() + 1.0 / display_hz;
     }
+}
+
+void Interface::publishCycle(ros::Time stamp, double controller_ms) {
+    const auto &status = controller_.status();
+    const auto &cycle = status.cycle;
+    if ((!cycle.reviewed && !cycle.completed) || cycles_.getNumSubscribers() == 0) {
+        return;
+    }
+    PlanningCycle message;
+    message.header.stamp = stamp;
+    message.header.frame_id = "world";
+    message.reviewed = cycle.reviewed;
+    message.safety_ms = cycle.safety_ms;
+    message.reserve_ms = cycle.reserve_ms;
+    message.controller_ms = controller_ms;
+
+    // 求解器数据按后台作业回收时刻记录，不能把上一帧的结果重复计入。
+    if (cycle.completed) {
+        const auto &stages = *cycle.completed;
+        message.completed = true;
+        message.replan = cycle.replan;
+        message.urgent = cycle.urgent;
+        message.outcome = outcome(status.last);
+        message.reuse_ms = stages.reuse_ms;
+        message.search_ms = stages.search_ms;
+        message.corridor_ms = stages.corridor_ms;
+        message.guide_ms = stages.guide_ms;
+        message.solve_ms = stages.solve_ms;
+        message.verify_ms = stages.verify_ms;
+        message.worker_ms = status.plan_ms;
+        message.iterations = stages.iterations;
+        message.evaluations = stages.evaluations;
+        message.solves = stages.solves;
+    }
+    cycles_.publish(message);
 }
 
 void Interface::display(ros::Time stamp, const Sample &sample) {
@@ -159,6 +200,30 @@ void Interface::display(ros::Time stamp, const Sample &sample) {
     message.rejected = status.rejected;
     message.max_join_error = status.join_error;
     message.planning_ms = status.plan_ms;
+
+    // 区分真正切入的制动、仅预留的分支以及通过正常接续解除的预警。
+    message.replans = status.replans;
+    message.replacements = status.replacements;
+    message.urgent_attempts = status.urgent_attempts;
+    message.forecasts = status.forecasts;
+    message.reserves = status.reserves;
+    message.recoveries = status.recoveries;
+    message.emergencies = status.emergencies;
+    message.reused_plans = status.reused_plans;
+    message.reused_edges = status.reused_edges;
+    message.reused_boxes = status.reused_boxes;
+    message.max_position_error_m = status.max_error.col(Location).maxCoeff();
+    message.max_velocity_error_m_s = status.max_error.col(Speed).maxCoeff();
+    message.max_acceleration_error_m_s2 = status.max_error.col(Acceleration).maxCoeff();
+    message.max_jerk_error_m_s3 = status.max_error.col(Jerk).maxCoeff();
+    if (status.hazard) {
+        message.has_hazard = true;
+        message.prefix_s = status.hazard->clear_until_s - stamp.toSec();
+    }
+    if (status.backup) {
+        message.has_backup = true;
+        message.brake_in_s = status.backup->start_s - stamp.toSec();
+    }
     if (const auto &active = status.executing) {
         message.iterations = active->iterations;
         message.expanded = active->route.expanded;

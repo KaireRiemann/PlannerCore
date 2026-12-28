@@ -12,7 +12,7 @@ import rospy
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import Odometry
 from scipy.spatial import cKDTree
-from motion_planner.msg import NavigationStatus
+from motion_planner.msg import NavigationStatus, PlanningCycle
 
 WORLD = "world"
 RANGE_M = 12.0
@@ -70,6 +70,10 @@ def run(goal, spatial):
     scene = load_scene()
     samples = Queue()
     reports = Queue()
+    cycles = Queue()
+    commands = Queue()
+    rospy.Subscriber("/planner/cycles", PlanningCycle, cycles.put)
+    rospy.Subscriber("/planner/sim_reference", Odometry, commands.put)
     rospy.Subscriber("/Odometry", Odometry, samples.put)
     rospy.Subscriber("/planner/navigation", NavigationStatus, reports.put)
     topic = "/move_base_simple/goal" if spatial else "/planner/click"
@@ -114,7 +118,7 @@ def run(goal, spatial):
         while not reports.empty():
             status = reports.get_nowait()
             if status.phase == "FAULT":
-                raise RuntimeError("navigation fault")
+                raise RuntimeError(f"navigation fault at {positions[-1]} v={speeds[-1]}\n{status}")
             arrived = status.phase == "ARRIVED"
         if arrived and inside_s is not None and stamp_s - inside_s >= SETTLE_S:
             break
@@ -131,19 +135,39 @@ def run(goal, spatial):
         raise RuntimeError(f"expected blocked direct path and clear execution: {distance}, {direct}, {executed}")
     if not status.joins or not status.searches or status.max_join_error > 1e-7 or status.generation != 1:
         raise RuntimeError(f"missing continuous replanning or A* detour {status}")
+    # 单独记录正常重规划、预留制动与真实接管。异步回收和换轨是两个不同事件。
+    events = []
+    while not cycles.empty():
+        event = cycles.get_nowait()
+        events.append({key: getattr(event, key) for key in event.__slots__ if key != "header"})
+    stamps = []
+    while not commands.empty():
+        stamps.append(commands.get_nowait().header.stamp.to_sec())
+    if len(stamps) < 2 or not events:
+        raise RuntimeError("missing execution diagnostics")
     return dict(goal_m=goal.tolist(), distance_m=distance, elapsed_s=stamp_s - message.header.stamp.to_sec(),
                 measured_frames=len(positions), length_m=float(np.linalg.norm(np.diff(positions, axis=0), axis=1).sum()),
                 min_clearance_lower_m=executed, direct_sample_distance_m=direct + SPACING_M / 2,
                 max_speed_m_s=float(max(speeds)), final_speed_m_s=float(speeds[-1]),
                 final_error_m=float(np.linalg.norm(positions[-1] - goal)), settled_s=stamp_s - inside_s,
                 committed=status.sequence, joined=status.joins, max_join_error=status.max_join_error,
-                searches=status.searches, brakes=status.brakes, revoked=status.revoked, rejected=status.rejected)
+                searches=status.searches, brakes=status.brakes, revoked=status.revoked, rejected=status.rejected,
+                replans=status.replans, replacements=status.replacements, urgent_attempts=status.urgent_attempts,
+                forecasts=status.forecasts, reserves=status.reserves, recoveries=status.recoveries,
+                reused_plans=status.reused_plans, reused_edges=status.reused_edges, reused_boxes=status.reused_boxes,
+                max_position_error_m=status.max_position_error_m, max_velocity_error_m_s=status.max_velocity_error_m_s,
+                max_acceleration_error_m_s2=status.max_acceleration_error_m_s2, max_jerk_error_m_s3=status.max_jerk_error_m_s3,
+                max_command_gap_s=float(np.max(np.diff(stamps))), cycles=events)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--goal", type=float, nargs=AXES, default=[14.0, 0.0, 2.0])
     parser.add_argument("--spatial", action="store_true")
+    parser.add_argument("--cycles", action="store_true", help="包含逐次后台与安全复核计时")
     args = parser.parse_args(rospy.myargv()[1:])
     rospy.init_node("click_forest_check")
-    print(json.dumps(run(np.asarray(args.goal), args.spatial), allow_nan=False))
+    report = run(np.asarray(args.goal), args.spatial)
+    if not args.cycles:
+        report.pop("cycles")
+    print(json.dumps(report, allow_nan=False))
