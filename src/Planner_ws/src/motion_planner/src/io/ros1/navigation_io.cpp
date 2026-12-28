@@ -59,7 +59,6 @@ geometry_msgs::Point point(const Position &value) {
 
 Interface::Interface(ros::NodeHandle &node, Settings settings)
     : settings_(std::move(settings)), controller_(settings_) {
-    constexpr double command_hz = 100.0;
     click_ = node.subscribe<geometry_msgs::PoseStamped>("click", 1,
         [this](const geometry_msgs::PoseStamped::ConstPtr &message) { acceptGoal(*message, true); });
     goal_ = node.subscribe<geometry_msgs::PoseStamped>("goal", 1,
@@ -69,7 +68,7 @@ Interface::Interface(ros::NodeHandle &node, Settings settings)
     command_ = node.advertise<nav_msgs::Odometry>("sim_reference", 1);
     status_ = node.advertise<NavigationStatus>("navigation", 1);
     scene_ = node.advertise<visualization_msgs::MarkerArray>("scene", 1);
-    timer_ = node.createWallTimer(ros::WallDuration(1.0 / command_hz), &Interface::tick, this);
+    timer_ = node.createWallTimer(ros::WallDuration(control_period_s), &Interface::tick, this);
 }
 
 void Interface::update(mapping::planning::MapSample sample) {

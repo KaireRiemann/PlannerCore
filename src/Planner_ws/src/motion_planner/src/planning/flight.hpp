@@ -12,6 +12,8 @@ using State = Eigen::Matrix<double, 3, 4>;
 enum Derivative { Location, Speed, Acceleration, Jerk };
 constexpr int degree = mapping::planning::septic_degree;
 constexpr double ns_per_s = 1e9;
+constexpr double control_period_s = 0.01;
+constexpr double handoff_guard_s = 2.0 * control_period_s;
 
 struct Settings {
     SearchOptions search;
@@ -35,7 +37,7 @@ struct Settings {
         const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
         return metric.isValid() && std::isfinite(search_margin_m) && search_margin_m >= 0 &&
                search.isValid() && positive(half_extent_m) && positive(timeout_s) &&
-               positive(evidence_s) && evidence_s > timeout_s + lead_s && positive(lead_s) &&
+               positive(evidence_s) && evidence_s > timeout_s + lead_s && lead_s > handoff_guard_s &&
                evidence_s < std::numeric_limits<std::uint32_t>::max() && positive(replan_s) &&
                replan_s > lead_s && positive(settle_s) && positive(tolerance_m) &&
                positive(tolerance_m_s) && positive(tracking_m) && std::isfinite(click_height_m);
@@ -57,6 +59,22 @@ struct Request {
     bool isValid() const {
         return sample && sample->isValid() && generation > 0 && head.allFinite() &&
                goal_m.allFinite() && std::isfinite(switch_s) && switch_s >= sample->view->stampNs() / ns_per_s;
+    }
+};
+
+/** 已证实的安全前缀及其后首个无法证实的区间，均为 ROS 绝对秒。 */
+struct Forecast {
+    Verdict verdict = Verdict::Indeterminate;
+    double clear_until_s = 0.0;
+    double interval_end_s = 0.0;
+
+    /** @brief 检查前缀与不确定区间的时序。
+     * @return 时间有限、有序且安全结论不带剩余区间时为真。
+     */
+    bool isValid() const {
+        return std::isfinite(clear_until_s) && std::isfinite(interval_end_s) &&
+               clear_until_s <= interval_end_s &&
+               (verdict != Verdict::Clear || clear_until_s == interval_end_s);
     }
 };
 
@@ -88,6 +106,13 @@ struct Flight {
      * @return 每段都覆盖至其结束时刻才为 Clear，缺证与碰撞分开报告。
      */
     Verdict review(const MapView &map, const Settings &settings, double now_s) const;
+    /** @brief 按时间二分首个未通过的连续扫掠区间，失败上界不作为精确碰撞时刻。
+     * @param map 本周期冻结快照。
+     * @param settings 机体半边长和证据寿命。
+     * @param now_s ROS 绝对秒，只认证剩余曲线。
+     * @return 已验证前缀终点及下一小段的复核结论，缺证不能放行。
+     */
+    Forecast forecast(const MapView &map, const Settings &settings, double now_s) const;
 };
 
 using Plan = std::shared_ptr<const Flight>;

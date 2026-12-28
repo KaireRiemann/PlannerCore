@@ -1,6 +1,7 @@
 #include "runtime/navigation.hpp"
 #include "line_scene.hpp"
 #include <iostream>
+#include <thread>
 
 namespace {
 using namespace motion_planner::navigation;
@@ -60,8 +61,98 @@ void testTrajectory() {
     // 单次新命中即可阻止继续执行原曲线。
     const auto changed = scene(start_s, true);
     require(flight.review(*changed->view, settings, start_s) == Verdict::Blocked, "hit ignored");
+    const auto prefix = flight.forecast(*changed->view, settings, flight.start_s);
+    require(prefix.isValid() && prefix.verdict == Verdict::Blocked &&
+            prefix.clear_until_s > flight.start_s + settings.lead_s &&
+            prefix.interval_end_s - prefix.clear_until_s <= control_period_s, "forecast window");
+    constexpr double obstacle_edge_m = 3.0;
+    const double boundary_m = obstacle_edge_m - settings.half_extent_m;
+    require(flight.evaluate(prefix.clear_until_s).col(Location).x() < boundary_m &&
+            flight.evaluate(prefix.interval_end_s).col(Location).x() >= boundary_m, "missed first contact");
     const auto safe = brake(job, settings);
     require(safe && safe->braking && (safe->evaluate(join_s) - job.head).norm() < tolerance, "brake join");
+}
+
+/** @brief 冻结仿真时刻等待异步求解返回，不让主机调度决定仿真截止时间。
+ * @param[in,out] controller 单线程控制实例。
+ * @param sample 同一地图与里程计。
+ * @param now_s 固定 ROS 秒。
+ */
+void collectJob(Navigation &controller, const Sample &sample, double now_s) {
+    const auto deadline = Clock::now() + std::chrono::seconds(2);
+    while (controller.status().planning && Clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        controller.tick(sample, now_s);
+        if (controller.status().hazard && controller.status().rejected > 0) {
+            break;
+        }
+    }
+    require(Clock::now() < deadline, "worker timeout");
+}
+
+/** @brief 验证远端阻塞后可多次失败，旧轨保持至预定停车时刻，持续阻塞不推迟制动。 */
+void testDelayedStop() {
+    Settings settings;
+    settings.lead_s = 0.1;
+    Navigation controller(settings);
+    const auto first = scene(start_s);
+    controller.setGoal(target_m);
+    controller.tick(first, start_s);
+    collectJob(controller, first, start_s);
+    const double launch_s = start_s + settings.lead_s;
+    controller.tick(first, launch_s);
+    const auto original = controller.status().executing;
+    require(original && original->route.final, "no committed leg");
+
+    // 通道被切断，规划器找不到前向进展，但近端仍能安全制动。
+    const auto hit = scene(launch_s, true);
+    controller.tick(hit, launch_s);
+    const auto backup = controller.status().backup;
+    require(backup && backup->start_s > launch_s + settings.lead_s, "premature brake");
+    collectJob(controller, hit, launch_s);
+    const auto &status = controller.status();
+    require(status.executing == original && status.urgent_attempts >= 2 &&
+            status.rejected > 0 && !status.brakes, "retry lost active leg");
+
+    // 从原轨迹生成同戳反馈，再跨过预定切换点。没有新地图也必须切换。
+    const double due_s = backup->start_s;
+    const double before_s = due_s - control_period_s;
+    auto measured = std::make_shared<mapping::planning::MapSample>(*scene(before_s, true));
+    const State expected = original->evaluate(before_s);
+    measured->position_m = expected.col(Location);
+    measured->velocity_m_s = expected.col(Speed);
+    controller.tick(measured, before_s);
+    require(status.executing == original && status.backup == backup, "brake deadline shifted");
+    const auto output = controller.tick(measured, due_s);
+    require(output && status.executing == backup && status.brakes == 1 && !status.revoked &&
+            (original->evaluate(due_s) - *output).norm() < 1e-7, "brake lost continuity");
+}
+
+/** @brief 旧轨远端突发命中时，已经等候接管且避开命中的新目标轨迹仍应优先执行。 */
+void testPendingHandoff() {
+    Settings settings;
+    Navigation controller(settings);
+    const auto first = scene(start_s);
+    controller.setGoal(target_m);
+    controller.tick(first, start_s);
+    collectJob(controller, first, start_s);
+    const double launch_s = start_s + settings.lead_s;
+    controller.tick(first, launch_s);
+
+    // 在同一条窄通道内提前更换目标，保证新终点在阻塞区之前。
+    controller.setGoal(Position(2.5, 0.5, 0.5));
+    controller.tick(first, launch_s);
+    collectJob(controller, first, launch_s);
+    const auto pending = controller.status().scheduled;
+    require(pending && pending->route.final, "retarget was not scheduled");
+    auto hit = scene(launch_s, true);
+    controller.tick(hit, launch_s);
+    require(controller.status().hazard && controller.status().scheduled == pending,
+            "valid pending leg overwritten");
+    controller.tick(hit, pending->start_s);
+    const auto &status = controller.status();
+    require(status.executing == pending && status.recoveries == 1 && !status.brakes && !status.revoked,
+            "prefix handoff failed");
 }
 
 /** @brief 验证旧请求失效、静止确认、暂停取消和地图看门狗。 */
@@ -108,6 +199,8 @@ int main() {
     try {
         testTrajectory();
         testSupervisor();
+        testDelayedStop();
+        testPendingHandoff();
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;

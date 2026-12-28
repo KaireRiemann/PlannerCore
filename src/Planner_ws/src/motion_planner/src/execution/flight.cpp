@@ -18,6 +18,26 @@ mapping::planning::SepticPiece suffix(mapping::planning::SepticPiece polygon, do
     }
     return polygon;
 }
+/** @brief 对右段的闭前缀做连续检查。反向截取右段等价于正向截取左段。
+ * @param map 冻结快照。
+ * @param settings 包络和证据寿命。
+ * @param polygon 以待检区间起点为首端的世界系控制点，按值裁剪。
+ * @param fraction 需要覆盖的比例，范围 (0,1]。
+ * @param until_s 本次检查最晚使用时刻，ROS 秒。
+ * @return 整个区间的 Mapping 扫掠结论。
+ */
+Verdict sweep(const MapView &map, const Settings &settings, mapping::planning::SepticPiece polygon,
+              double fraction, double until_s) {
+    constexpr std::size_t split_budget = 64;
+    if (fraction < 1.0) {
+        std::reverse(polygon.begin(), polygon.end());
+        polygon = suffix(polygon, 1.0 - fraction);
+        std::reverse(polygon.begin(), polygon.end());
+    }
+    const Query query{static_cast<std::uint64_t>(std::ceil(until_s * ns_per_s)),
+                      static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
+    return map.checkMotion(polygon, query, split_budget);
+}
 }  // namespace
 
 bool Flight::isValid() const {
@@ -58,15 +78,12 @@ State Flight::evaluate(double stamp_s) const {
 }
 
 Verdict Flight::review(const MapView &map, const Settings &settings, double now_s) const {
-    constexpr std::size_t split_budget = 64;
     double begin_s = start_s;
     for (std::size_t piece = 0; piece < ends_s.size(); ++piece) {
         const double end_s = start_s + ends_s[piece];
         if (end_s > now_s) {
             const double phase = std::max(0.0, (now_s - begin_s) / (end_s - begin_s));
-            const Query query{static_cast<std::uint64_t>(std::ceil(end_s * ns_per_s)),
-                              static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
-            const auto result = map.checkMotion(suffix(polygons[piece], phase), query, split_budget);
+            const auto result = sweep(map, settings, suffix(polygons[piece], phase), 1.0, end_s);
             if (result != Verdict::Clear) {
                 return result;
             }
@@ -74,6 +91,40 @@ Verdict Flight::review(const MapView &map, const Settings &settings, double now_
         begin_s = end_s;
     }
     return Verdict::Clear;
+}
+
+Forecast Flight::forecast(const MapView &map, const Settings &settings, double now_s) const {
+    double begin_s = start_s;
+    for (std::size_t piece = 0; piece < ends_s.size(); ++piece) {
+        const double end_s = start_s + ends_s[piece];
+        const double from_s = std::max(begin_s, now_s);
+        const double duration_s = end_s - begin_s;
+        begin_s = end_s;
+        if (end_s <= from_s) {
+            continue;
+        }
+        const double phase = 1.0 - (end_s - from_s) / duration_s;
+        const auto right = suffix(polygons[piece], phase);
+        Forecast result{sweep(map, settings, right, 1.0, end_s), from_s, end_s};
+        if (result.verdict == Verdict::Clear) {
+            continue;
+        }
+
+        // 每次从同一起点复核完整前缀，避免把局部缺证跨过去。精度取一个控制周期。
+        while (result.interval_end_s - result.clear_until_s > control_period_s) {
+            const double middle_s = result.clear_until_s + (result.interval_end_s - result.clear_until_s) / 2.0;
+            const double fraction = (middle_s - from_s) / (end_s - from_s);
+            const auto verdict = sweep(map, settings, right, fraction, middle_s);
+            if (verdict == Verdict::Clear) {
+                result.clear_until_s = middle_s;
+            } else {
+                result.interval_end_s = middle_s;
+                result.verdict = verdict;
+            }
+        }
+        return result;
+    }
+    return {Verdict::Clear, begin_s, begin_s};
 }
 
 }  // namespace motion_planner::navigation

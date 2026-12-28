@@ -10,6 +10,7 @@ Navigation::Navigation(Settings settings) : settings_(std::move(settings)) {
 }
 
 void Navigation::invalidate() {
+    refresh_ = true;
     discard_job_ = job_.valid();
     status_.scheduled.reset();
     inside_s_.reset();
@@ -44,6 +45,8 @@ void Navigation::revoke() {
         invalidate();
     }
     status_.executing.reset();
+    status_.hazard.reset();
+    status_.backup.reset();
     inside_s_.reset();
 }
 
@@ -60,6 +63,10 @@ void Navigation::start(double now_s) {
     // 在旧轨未来状态接续。没有旧轨时必须已有静止反馈。
     if (status_.executing) {
         request.head = status_.executing->evaluate(request.switch_s);
+        ++status_.replans;
+        if (status_.hazard) {
+            ++status_.urgent_attempts;
+        }
     } else {
         request.head.col(Location) = last_->position_m;
     }
@@ -75,6 +82,10 @@ void Navigation::collect(double now_s) {
     const Result result = job_.get();
     if (discard_job_) {
         return;
+    }
+    // 风险窗口内失败后允许下一个控制周期重试，成功时由 scheduled 抑制重复提交。
+    if (status_.hazard) {
+        next_s_ = now_s;
     }
     status_.last = result.outcome;
     status_.plan_ms = result.elapsed_ms;
@@ -95,71 +106,153 @@ void Navigation::collect(double now_s) {
         status_.last = Outcome::Unverified;
         return;
     }
+    if (status_.backup && candidate->start_s > status_.backup->start_s) {
+        ++status_.rejected;
+        return;
+    }
     status_.scheduled = candidate;
 }
 
-void Navigation::advance(double now_s, bool updated) {
-    auto &active = status_.executing;
-    auto &next = status_.scheduled;
+void Navigation::emergency() {
+    ++status_.emergencies;
+    revoke();
+    status_.phase = Phase::Fault;
+}
 
-    // 旧版本不会自动失效。碰撞或缺证时停止理想跟踪，不再沿失效轨迹推进。
-    const bool needs_stop = updated && active &&
-                            active->review(*last_->view, settings_, now_s) != Verdict::Clear;
-    if (needs_stop) {
-        Request stop;
-        stop.sample = last_;
-        stop.switch_s = now_s;
-        stop.generation = status_.generation;
-        stop.parent = status_.sequence;
-        stop.head = active->evaluate(now_s);
-        next = brake(stop, settings_);
-        if (!next) {
-            revoke();
-            return;
+Plan Navigation::reserve(double now_s) const {
+    const auto &active = *status_.executing;
+    Request stop;
+    stop.sample = last_;
+    stop.generation = status_.generation;
+    stop.parent = status_.sequence;
+
+    // 留出调度余量，倒序检查分离点并始终包含当前点。每个停车候选须独立复核到停止。
+    const double latest_s = status_.hazard->clear_until_s - handoff_guard_s;
+    const double step_s = settings_.lead_s / 2.0;
+    constexpr int max_probes = 20;
+    const double step_limit_s = std::max(step_s, (latest_s - now_s) / max_probes);
+    for (int probe = 0; probe <= max_probes; ++probe) {
+        stop.switch_s = probe == max_probes ? now_s : std::max(now_s, latest_s - probe * step_limit_s);
+        stop.head = active.evaluate(stop.switch_s);
+        if (auto flight = brake(stop, settings_)) {
+            return flight;
+        }
+        if (stop.switch_s == now_s) {
+            break;
         }
     }
-    if (updated && next && next->review(*last_->view, settings_, now_s) != Verdict::Clear) {
-        next.reset();
-        ++status_.rejected;
-        if (needs_stop) {
-            revoke();
-        }
-    }
-    if (!next || now_s < next->start_s) {
+    return {};
+}
+
+void Navigation::protect(double now_s) {
+    auto &backup = status_.backup;
+    auto &pending = status_.scheduled;
+    const auto &map = *last_->view;
+    const auto report = status_.executing->forecast(map, settings_, now_s);
+    if (report.verdict == Verdict::Clear) {
+        status_.hazard.reset();
+        backup.reset();
         return;
     }
 
-    // 精确比较同一时刻的四阶状态。初次起飞再次确认测量位置和静止条件。
+    // 旧轨仅执行至接续点。优先检查该组合，不用旧轨被替换的尾段否决新轨。
+    if (!status_.hazard) {
+        ++status_.forecasts;
+    }
+    status_.hazard = report;
+    next_s_ = now_s;
+    if (pending && pending->start_s <= report.clear_until_s) {
+        return;
+    }
+    if (pending) {
+        pending.reset();
+        ++status_.rejected;
+    }
+
+    // 已有停车机会不能随控制时钟滑动，只有旧分支失效才重新选取。
+    if (backup && backup->start_s <= report.clear_until_s &&
+        backup->review(map, settings_, now_s) == Verdict::Clear) {
+        return;
+    }
+    backup = reserve(now_s);
+    if (!backup) {
+        emergency();
+        return;
+    }
+    ++status_.reserves;
+}
+
+bool Navigation::commit(Plan candidate) {
+    auto &active = status_.executing;
+    if (candidate->parent != status_.sequence) {
+        return false;
+    }
+
+    // 以计划切换时刻核对四阶状态，控制器晚一个采样周期也不重置多项式相位。
     if (active) {
-        const State difference = active->evaluate(next->start_s) - next->evaluate(next->start_s);
+        const double switch_s = candidate->start_s;
+        const State difference = active->evaluate(switch_s) - candidate->evaluate(switch_s);
         const double error = difference.cwiseAbs().maxCoeff();
         constexpr double join_tolerance = 1e-7;
         if (!difference.allFinite() || error > join_tolerance) {
-            next.reset();
-            ++status_.rejected;
-            // 停车接续失败时，旧轨已经失效，禁止再下发其参考状态。
-            if (needs_stop) {
-                revoke();
-            }
-            return;
+            return false;
         }
         status_.join_error = std::max(status_.join_error, error);
         ++status_.joins;
-    } else if ((last_->position_m - next->route.guide_m.front()).norm() > settings_.tolerance_m ||
+        if (!candidate->braking) {
+            ++status_.replacements;
+            if (status_.hazard) {
+                ++status_.recoveries;
+            }
+        }
+    } else if ((last_->position_m - candidate->route.guide_m.front()).norm() > settings_.tolerance_m ||
                last_->velocity_m_s->norm() > settings_.tolerance_m_s) {
-        next.reset();
-        ++status_.rejected;
-        return;
+        return false;
     }
-    if (next->braking) {
+
+    // 只有实际切入才计制动。接管后所有旧父轨的作业和预报失效。
+    if (candidate->braking) {
         ++status_.brakes;
-        next_s_ = now_s;
+        next_s_ = candidate->start_s;
+        discard_job_ = job_.valid();
     }
-    if (next->route.expanded > 0) {
+    if (candidate->route.expanded > 0) {
         ++status_.searches;
     }
-    active = std::move(next);
+    active = std::move(candidate);
+    status_.backup.reset();
+    status_.hazard.reset();
+    status_.scheduled.reset();
     ++status_.sequence;
+    return true;
+}
+
+void Navigation::advance(double now_s, bool updated) {
+    auto &pending = status_.scheduled;
+    if (updated && pending && pending->review(*last_->view, settings_, now_s) != Verdict::Clear) {
+        pending.reset();
+        ++status_.rejected;
+        next_s_ = now_s;
+    }
+    if (status_.executing && (updated || refresh_)) {
+        protect(now_s);
+    }
+    refresh_ = false;
+
+    // 正常切换优先。候选被拒时原计划继续计时，不能因为没有新地图错过制动点。
+    if (pending && now_s >= pending->start_s) {
+        if (commit(pending)) {
+            return;
+        }
+        ++status_.rejected;
+        pending.reset();
+        if (status_.hazard) {
+            protect(now_s);
+        }
+    }
+    if (!pending && status_.backup && now_s >= status_.backup->start_s && !commit(status_.backup)) {
+        emergency();
+    }
 }
 
 void Navigation::dispatch(double now_s) {
@@ -183,8 +276,10 @@ void Navigation::dispatch(double now_s) {
         return;
     }
     inside_s_.reset();
-    const bool connected = active && active->generation == status_.generation && active->route.final;
-    const bool can_join = active && now_s + settings_.lead_s < active->start_s + active->ends_s.back();
+    const bool connected = !status_.hazard && active && active->generation == status_.generation && active->route.final;
+    const double switch_s = now_s + settings_.lead_s;
+    const bool before_brake = !status_.backup || switch_s + handoff_guard_s <= status_.backup->start_s;
+    const bool can_join = active && switch_s < active->start_s + active->ends_s.back() && before_brake;
     if (!connected && !job_.valid() && !status_.scheduled && now_s >= next_s_ &&
         (can_join || (!active && stopped))) {
         start(now_s);
@@ -218,6 +313,9 @@ std::optional<State> Navigation::tick(Sample sample, double now_s) {
     try {
         collect(now_s);
         advance(now_s, updated);
+        if (status_.phase == Phase::Fault) {
+            return std::nullopt;
+        }
         std::optional<State> output;
         auto &active = status_.executing;
         if (active) {

@@ -23,12 +23,24 @@ struct Status {
     std::optional<Position> goal_m;
     Plan executing;
     Plan scheduled;
+    Plan backup;
+    std::optional<Forecast> hazard;
+    int forecasts = 0;
+    int reserves = 0;
+    int urgent_attempts = 0;
+    int replans = 0;
+    int replacements = 0;
+    int emergencies = 0;
+    int recoveries = 0;
 
     /** @brief 校验任务诊断及累计切换次数。
      * @return 计数非负、耗时与接续误差有限时为真。
      */
     bool isValid() const {
         return brakes >= 0 && rejected >= 0 && joins >= 0 && searches >= 0 && revoked >= 0 &&
+               forecasts >= 0 && reserves >= 0 && urgent_attempts >= 0 && urgent_attempts <= replans &&
+               replacements >= 0 && replacements <= replans && emergencies >= 0 && recoveries >= 0 &&
+               (!hazard || hazard->isValid()) && (!backup || (backup->braking && backup->isValid())) &&
                std::isfinite(join_error) && std::isfinite(plan_ms) && plan_ms >= 0.0;
     }
 };
@@ -44,6 +56,24 @@ class Navigation {
     double previous_s_ = 0;
     bool paused_ = false;
     bool discard_job_ = false;
+    bool refresh_ = false;
+
+    /** @brief 由远及近寻找经最新地图和运动学验证的未来停车分支。
+     * @param now_s 当前 ROS 秒，必须存在主轨和风险预报。
+     * @return 最晚采样可用的停车分支，无法验证则为空。
+     */
+    Plan reserve(double now_s) const;
+    /** @brief 检查旧轨安全前缀，优先保留已复核的正常接续。
+     * @param now_s 当前 ROS 秒。
+     */
+    void protect(double now_s);
+    /** @brief 在同一绝对时刻核对父轨和新轨的 PVAJ 并原子接管。
+     * @param candidate 已在最新地图复核的正常轨迹或制动分支，共享只读。
+     * @return 接续或静止起飞成功时为真。
+     */
+    bool commit(Plan candidate);
+    /** @brief 已无通过复核的安全延续时锁定故障，禁止用静止重启掩盖中断。 */
+    void emergency();
 
     /** @brief 使旧目标的后台作业和待切换计划失效，保留仍可停车的已提交段。 */
     void invalidate();
