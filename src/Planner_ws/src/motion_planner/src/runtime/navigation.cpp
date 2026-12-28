@@ -147,11 +147,19 @@ Plan Navigation::reserve(double now_s) const {
 
     // 留出调度余量，倒序检查分离点并始终包含当前点。每个停车候选须独立复核到停止。
     const double latest_s = status_.hazard->clear_until_s - handoff_guard_s;
+    // 主轨切换时一同提交的分支可保底。先寻找更晚的机会，给正常重试保留时间。
+    const auto &prepared = active.prepared;
+    const bool available = prepared && prepared->parent == status_.sequence &&
+        prepared->start_s >= now_s && prepared->start_s <= latest_s &&
+        prepared->review(*last_->view, settings_, now_s) == Verdict::Clear;
     const double step_s = settings_.lead_s / 2.0;
     constexpr int max_probes = 20;
     const double step_limit_s = std::max(step_s, (latest_s - now_s) / max_probes);
     for (int probe = 0; probe <= max_probes; ++probe) {
         stop.switch_s = probe == max_probes ? now_s : std::max(now_s, latest_s - probe * step_limit_s);
+        if (available && stop.switch_s <= prepared->start_s) {
+            return prepared;
+        }
         stop.head = active.evaluate(stop.switch_s);
         if (auto flight = brake(stop, settings_)) {
             return flight;

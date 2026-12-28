@@ -176,6 +176,10 @@ void Interface::publishCycle(ros::Time stamp, const Sample &sample, double contr
         message.guide_ms = stages.guide_ms;
         message.solve_ms = stages.solve_ms;
         message.verify_ms = stages.verify_ms;
+        message.backup_ms = stages.backup_ms;
+        message.backup_pieces = stages.backup_pieces;
+        message.guide_length_m = stages.guide_length_m;
+        message.reused_m = stages.reused_m;
         message.worker_ms = status.plan_ms;
         message.iterations = stages.iterations;
         message.evaluations = stages.evaluations;

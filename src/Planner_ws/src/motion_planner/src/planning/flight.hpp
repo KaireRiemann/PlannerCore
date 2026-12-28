@@ -106,6 +106,8 @@ struct Flight {
     int reused_edges = 0;
     int reused_boxes = 0;
     bool braking = false;
+    // 不可变的主动备份，不携带父轨引用。新地图重验后才允许将其锁为待切换制动。
+    Plan prepared;
 
     /** @brief 检查已通过优化器硬复核的不可变七次轨迹的时域与分段。
      * @return 每段均有有序时间、系数与走廊时为真。
@@ -142,6 +144,10 @@ struct Stages {
     double guide_ms = 0.0;
     double solve_ms = 0.0;
     double verify_ms = 0.0;
+    double backup_ms = 0.0;
+    double guide_length_m = 0.0;
+    double reused_m = 0.0;
+    int backup_pieces = 0;
     int evaluations = 0;
     int iterations = 0;
     int solves = 0;
@@ -150,10 +156,11 @@ struct Stages {
      * @return 计数非负且无非法计时为真。
      */
     bool isValid() const {
-        const double sum = reuse_ms + search_ms + corridor_ms + guide_ms + solve_ms + verify_ms;
+        const double sum = reuse_ms + search_ms + corridor_ms + guide_ms + solve_ms + verify_ms + backup_ms;
         return std::isfinite(sum) && reuse_ms >= 0 && search_ms >= 0 && corridor_ms >= 0 &&
                guide_ms >= 0 && solve_ms >= 0 && verify_ms >= 0 &&
-               evaluations >= 0 && iterations >= 0 && solves >= 0;
+               backup_ms >= 0 && backup_pieces >= 0 && std::isfinite(guide_length_m) &&
+               guide_length_m >= reused_m && reused_m >= 0 && evaluations >= 0 && iterations >= 0 && solves >= 0;
     }
 };
 

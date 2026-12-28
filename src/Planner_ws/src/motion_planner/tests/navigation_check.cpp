@@ -64,6 +64,11 @@ void testTrajectory() {
 
     // 按绝对时间截取非零速度，而非静止重启，检查四阶连接。
     const auto &flight = *initial.flight;
+    const auto &standby = flight.prepared;
+    require(standby && standby->braking && standby->parent == job.parent + 1 &&
+            standby->review(*job.sample->view, settings, job.switch_s) == Verdict::Clear, "no standby");
+    const double split_s = standby->start_s;
+    require((standby->evaluate(split_s) - flight.evaluate(split_s)).norm() < 1e-7, "standby PVAJ");
     const double join_s = job.switch_s + flight.ends_s.back() / 3.0;
     job.head = flight.evaluate(join_s);
     job.switch_s = join_s;

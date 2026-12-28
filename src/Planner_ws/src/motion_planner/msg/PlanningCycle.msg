@@ -23,3 +23,8 @@ uint64 revision
 float64 mapping_ms
 float64 snapshot_ms
 float64 map_age_ms
+# 工作线程追加的近端停车分支、引导长度与实际复用弦长。
+float64 backup_ms
+int32 backup_pieces
+float64 guide_length_m
+float64 reused_m

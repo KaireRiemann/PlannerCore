@@ -145,9 +145,9 @@ std::optional<Problem> bindRoute(const Route &route, const Request &job, const S
  * @param iterations 求解步数。
  * @param braking 是否为当前时刻接管的制动段。
  * @param prefix 已复用的引导和走廊统计，停车段为空前缀。
- * @return 不再借用求解器工作区的不可变计划。
+ * @return 自持有的计划，发布前仅由当前线程填充备份。
  */
-Plan bake(const Request &request, Route route, const Problem &problem, const optimization::Variables &state,
+std::shared_ptr<Flight> bake(const Request &request, Route route, const Problem &problem, const optimization::Variables &state,
           int iterations, bool braking, const Prefix &prefix) {
     auto flight = std::make_shared<Flight>();
     flight->start_s = request.switch_s;
@@ -229,6 +229,27 @@ Outcome generate(const Request &job, const Settings &settings, const Prefix &pre
     if (!valid) {
         return Outcome::Unverified;
     }
+    // 主轨本身已有完整停车证明；额外预制近端分支，后续地图改变时仍须复核。
+    const auto prepare = Clock::now();
+    const double separation_s = settings.lead_s + settings.replan_s + handoff_guard_s;
+    if (flight->ends_s.back() > separation_s + settings.lead_s && Clock::now() < job.deadline) {
+        Request stop = job;
+        stop.parent = job.parent + 1;
+        stop.previous = flight;
+        stop.switch_s = flight->start_s + separation_s;
+        stop.reuse_until_s = flight->start_s + flight->ends_s.back();
+        stop.head = flight->evaluate(stop.switch_s);
+        flight->prepared = brake(stop, settings);
+        if (flight->prepared) {
+            stages.backup_pieces = static_cast<int>(flight->prepared->ends_s.size());
+        }
+    }
+    stages.backup_ms = elapsedMs(prepare);
+    stages.reused_m = prefix.length_m;
+    const auto &points = flight->route.guide_m;
+    for (std::size_t edge = 1; edge < points.size(); ++edge) {
+        stages.guide_length_m += (points[edge] - points[edge - 1]).norm();
+    }
     result.flight = std::move(flight);
     return Outcome::Ready;
 }
@@ -268,10 +289,12 @@ namespace {
  * @param job 切换状态与冻结地图。
  * @param settings 机体与证据预算。
  * @param stop 期望静止位置，世界系米。
+ * @param via 可选半程时间点位置（米），用于在弯道内分两段减速。
  * @param span_s 减速持续时间，秒。
  * @return 经整段连续复核的停车分支，不可行时为空。
  */
-Plan stoppingLeg(const Request &job, const Settings &settings, const Position &stop, double span_s) {
+Plan stoppingLeg(const Request &job, const Settings &settings, const Position &stop,
+                 const std::optional<Position> &via, double span_s) {
     const auto &map = *job.sample->view;
     const Position start = job.head.col(Location);
     // 停车分支没有前端走廊。这里只限制地图定义域，实际包络由下方连续扫掠认证，
@@ -282,9 +305,16 @@ Plan stoppingLeg(const Request &job, const Settings &settings, const Position &s
     request.head = job.head;
     request.tail.col(Location) = stop;
     request.policy = dynamics(settings);
-    request.guide.points_m.resize(0, Position::RowsAtCompileTime);
-    request.guide.durations_s = Eigen::VectorXd::Constant(1, span_s);
-    request.corridors.assign(1, halfSpaces(domain));
+    const int pieces = via ? 2 : 1;
+    request.guide.points_m.resize(pieces - 1, Position::RowsAtCompileTime);
+    Path guide{start};
+    if (via) {
+        request.guide.points_m.row(0) = via->transpose();
+        guide.push_back(*via);
+    }
+    guide.push_back(stop);
+    request.guide.durations_s = Eigen::VectorXd::Constant(pieces, span_s / pieces);
+    request.corridors.assign(pieces, halfSpaces(domain));
     Problem::Curve curve;
     curve.generate(request.guide.points_m, request.head, request.tail, request.guide.durations_s);
     const int depth = optimization::SolveOptions{}.verification_depth;
@@ -292,7 +322,7 @@ Plan stoppingLeg(const Request &job, const Settings &settings, const Position &s
                              depth) != optimization::Check::Clear) {
         return {};
     }
-    Route route{{start, stop}, {start, stop}, {domain}};
+    Route route{guide, guide, std::vector<Polytope>(pieces, domain)};
     const auto flight = bake(job, std::move(route), request, request.guide, 0, true, {});
     if (!flight->isValid() || flight->review(map, settings, job.switch_s) != Verdict::Clear) {
         return {};
@@ -306,25 +336,31 @@ Plan brake(const Request &job, const Settings &settings) {
         return {};
     }
 
-    // 五次 Hermite 速度由初始 v、a、j 衰减到静止，积分给出停车位移。
-    constexpr int minimum_ticks = 3;
-    constexpr int maximum_ticks = 18;
-    constexpr double increment_s = 0.1;
-    for (int ticks = minimum_ticks; ticks <= maximum_ticks; ++ticks) {
-        const double span_s = ticks * increment_s;
-        const Position stop = job.head.col(Location) + span_s * (job.head.col(Speed) / 2.0 +
-            span_s * (job.head.col(Acceleration) / 10.0 + span_s * job.head.col(Jerk) / 120.0));
-        if (auto flight = stoppingLeg(job, settings, stop, span_s)) {
-            return flight;
-        }
-
-        // 弯道上直推终点可能越出自由空间。按平均半速在旧轨上取备选终点，重新验收。
-        const double projected_s = job.switch_s + span_s / 2.0;
+    // 初始下限来自速度改变量与加速度上限。搜索到两倍额定制动时间加建立和释放加速度的时间。
+    const double speed_m_s = job.head.col(Speed).norm();
+    const double acceleration = settings.max_acceleration_m_s2;
+    const double jerk = settings.max_jerk_m_s3;
+    const double step_s = settings.lead_s;
+    const double first_s = std::max(step_s, speed_m_s / acceleration);
+    const double last_s = 2 * (settings.max_speed_m_s / acceleration + acceleration / jerk) + step_s;
+    const double horizon_s = std::min(last_s, settings.evidence_s);
+    for (double span_s = first_s; span_s <= horizon_s; span_s += step_s) {
+        // 半程速度采用五次平滑停车曲线。其半时刻和末时刻积分分别为 27/64 和 1/2。
+        constexpr double middle_ratio = 27.0 / 64;
+        const double projected_s = job.switch_s + span_s / 2;
         if (job.previous && job.reuse_until_s && projected_s <= *job.reuse_until_s) {
+            const Position via = job.previous->evaluate(job.switch_s + span_s * middle_ratio).col(Location);
             const Position curved = job.previous->evaluate(projected_s).col(Location);
-            if (auto flight = stoppingLeg(job, settings, curved, span_s)) {
+            if (auto flight = stoppingLeg(job, settings, curved, via, span_s)) {
                 return flight;
             }
+        }
+
+        // 直线候选保留首端加速度和 jerk 的 Hermite 积分修正。所有分支均按真实曲线复核。
+        const Position stop = job.head.col(Location) + span_s * (job.head.col(Speed) / 2.0 +
+            span_s * (job.head.col(Acceleration) / 10.0 + span_s * job.head.col(Jerk) / 120.0));
+        if (auto flight = stoppingLeg(job, settings, stop, std::nullopt, span_s)) {
+            return flight;
         }
     }
     return {};
