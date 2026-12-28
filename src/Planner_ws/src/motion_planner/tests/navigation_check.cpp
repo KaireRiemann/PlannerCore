@@ -146,6 +146,11 @@ void testTrajectory() {
     const double knot_s = flight.start_s + flight.ends_s.front();
     require(std::abs(reused.durations_s.front() - (knot_s - join_s)) < 1e-9 &&
             (reused.points_m.back() - flight.evaluate(knot_s).col(Location)).norm() < 1e-9, "timing lost");
+    // 已经直达的终段，不能因为后台再次给出可行解而无增益地续接。
+    Request refinement = job;
+    refinement.refine_final = true;
+    require(plan(refinement, settings).outcome == Outcome::KeptActive, "replaced straight final leg");
+    require(flight.remainingLengthM(flight.start_s + flight.ends_s.back()) == 0, "length beyond end");
     job.reuse_until_s = join_s;
     require(continuation(job, settings, query).regions.empty(), "reused unsafe guide");
     job.reuse_until_s.reset();

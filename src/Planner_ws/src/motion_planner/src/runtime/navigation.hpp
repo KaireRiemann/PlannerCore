@@ -112,8 +112,9 @@ class Navigation {
     void revoke();
     /** @brief 发起一次非阻塞规划，终点始终使用用户的真实目标。
      * @param now_s 当前 ROS 秒，切换点由前瞻时长决定。
+     * @param refine_final 是否仅对仍然安全的终段尝试缩短路程。
      */
-    void start(double now_s);
+    void start(double now_s, bool refine_final);
     /** @brief 回收异步解，拒绝过期父轨、目标、切换点或地图失效的结果。
      * @param now_s 当前 ROS 秒。
      */
@@ -125,8 +126,9 @@ class Navigation {
     void advance(double now_s, bool updated);
     /** @brief 按实测位姿及速度执行到达判定，调度必要的局部重规划。
      * @param now_s 当前 ROS 秒。
+     * @param updated 本周期是否取得新地图。
      */
-    void dispatch(double now_s);
+    void dispatch(double now_s, bool updated);
 
 public:
     /** @brief 建立静态场景的单目标导航会话。

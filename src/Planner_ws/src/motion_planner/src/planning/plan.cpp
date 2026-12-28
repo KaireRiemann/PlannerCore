@@ -183,39 +183,11 @@ std::shared_ptr<Flight> bake(const Request &request, Route route, const Problem 
     return flight;
 }
 
-/** @brief 估计从同一切换时刻飞到局部末端再直达任务目标的总路程。
- * @param flight 已通过连续复核的世界系曲线。
- * @param job 任务目标和 ROS 切换秒。
- * @return 单位米，按七次多项式各段采样，仅用于择优，不能作为安全依据。
- */
-double remainingDistance(const Flight &flight, const Request &job) {
-    Position previous = job.head.col(Location);
-    double distance_m = 0;
-    double begin_s = job.switch_s;
-
-    // 跳过已执行段，按次数的两倍均分各剩余参数区间，避免只看端点漏掉段内绕行。
-    constexpr int intervals = 2 * degree;
-    for (const double offset_s : flight.ends_s) {
-        const double end_s = flight.start_s + offset_s;
-        if (end_s <= begin_s) {
-            continue;
-        }
-        for (int index = 1; index <= intervals; ++index) {
-            const double stamp_s = begin_s + (end_s - begin_s) * index / intervals;
-            const Position point = flight.evaluate(stamp_s).col(Location);
-            distance_m += (point - previous).norm();
-            previous = point;
-        }
-        begin_s = end_s;
-    }
-    return distance_m + (job.goal_m - previous).norm();
-}
-
 /** @brief 同目标旧轨还能覆盖下一次接续时，避免为有限进展接管大幅绕行的新轨。
  * @param candidate 通过当前地图复核的新轨。
  * @param job 只读请求，旧轨与新轨共享切换状态。
  * @param settings 周期（秒）和引导段长度（米）。
- * @return 仅当保留原轨能显著减少路程且原轨仍全程安全时为真。
+ * @return 可安全保留明显更优的原轨，或终段精修没有充分改善时为真。
  */
 bool preferActive(const Flight &candidate, const Request &job, const Settings &settings) {
     const auto &active = job.previous;
@@ -224,10 +196,20 @@ bool preferActive(const Flight &candidate, const Request &job, const Settings &s
         return false;
     }
 
-    // 为绕开遮挡保留两个引导段的绕行余地。若代价明显劣化，还须确认旧轨没有预警。
+    // 可选终段精修只接受同样到达目标、至少缩短一格且到达时间不推迟的候选。
+    const double next_m = candidate.remainingLengthM(job.switch_s);
+    const double active_m = active->remainingLengthM(job.switch_s);
+    if (job.refine_final) {
+        const double deadline_s = active->start_s + active->ends_s.back();
+        return !candidate.route.final || next_m + job.sample->view->resolutionM() > active_m ||
+               candidate.start_s + candidate.ends_s.back() > deadline_s;
+    }
+
+    // 局部路线的终点不同，补上至目标的直线距离。为绕开遮挡保留两个引导段的余地。
     const double allowance_m = 2 * settings.search.edge_m;
-    const double candidate_m = remainingDistance(candidate, job);
-    if (candidate_m <= remainingDistance(*active, job) + allowance_m) {
+    const double candidate_m = next_m + (job.goal_m - candidate.route.guide_m.back()).norm();
+    const double original_m = active_m + (job.goal_m - active->route.guide_m.back()).norm();
+    if (candidate_m <= original_m + allowance_m) {
         return false;
     }
     return active->review(*job.sample->view, settings, job.switch_s) == Verdict::Clear;
@@ -245,6 +227,11 @@ Outcome generate(const Request &job, const Settings &settings, Prefix prefix, Re
     auto route = extend(job, settings, prefix, stages);
     if (!route) {
         return Outcome::SearchFailed;
+    }
+
+    // 可选精修的旧轨已经直达目标，无需为仅到达中间点的路径调用优化器。
+    if (job.refine_final && !route->final) {
+        return Outcome::KeptActive;
     }
 
     // 保留真实边界，新增段根据折线分时。普通双循环直接使用标量初始逆度量。
@@ -298,6 +285,7 @@ Outcome generate(const Request &job, const Settings &settings, Prefix prefix, Re
     const double separation_s = settings.lead_s + settings.replan_s + handoff_guard_s;
     if (flight->ends_s.back() > separation_s + settings.lead_s && Clock::now() < job.deadline) {
         Request stop = job;
+        stop.refine_final = false;
         stop.parent = job.parent + 1;
         stop.previous = flight;
         stop.switch_s = flight->start_s + separation_s;
@@ -332,7 +320,7 @@ Result plan(const Request &job, const Settings &settings) {
     result.outcome = generate(job, settings, prefix, result);
 
     // 原拓扑不再可行时在同一预算内放弃引导重试，绝不改变首端状态。
-    if (!result.flight && (!prefix.regions.empty() || settings.search_margin_m > 0.0) &&
+    if (!result.flight && !job.refine_final && (!prefix.regions.empty() || settings.search_margin_m > 0.0) &&
         Clock::now() < job.deadline) {
         Prefix cold;
         cold.points_m.push_back(job.head.col(Location));

@@ -41,7 +41,7 @@ std::optional<Route> tail(const Request &job, const SearchOptions &options, cons
 Prefix continuation(const Request &job, const Settings &settings, Query query) {
     Prefix prefix;
     prefix.points_m.push_back(job.head.col(Location));
-    if (!job.previous || job.previous->generation != job.generation || job.previous->braking) {
+    if (job.refine_final || !job.previous || job.previous->generation != job.generation || job.previous->braking) {
         return prefix;
     }
     const auto &old = *job.previous;

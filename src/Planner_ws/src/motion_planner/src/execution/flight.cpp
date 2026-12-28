@@ -77,6 +77,29 @@ State Flight::evaluate(double stamp_s) const {
     return state;
 }
 
+double Flight::remainingLengthM(double switch_s) const {
+    double begin_s = std::max(switch_s, start_s);
+    Position previous = evaluate(begin_s).col(Location);
+    double distance_m = 0;
+
+    // 跳过已执行段，按次数的两倍均分各剩余参数区间，避免只看端点漏掉段内绕行。
+    constexpr int intervals = 2 * degree;
+    for (const double offset_s : ends_s) {
+        const double end_s = start_s + offset_s;
+        if (end_s <= begin_s) {
+            continue;
+        }
+        for (int index = 1; index <= intervals; ++index) {
+            const double stamp_s = begin_s + (end_s - begin_s) * index / intervals;
+            const Position point = evaluate(stamp_s).col(Location);
+            distance_m += (point - previous).norm();
+            previous = point;
+        }
+        begin_s = end_s;
+    }
+    return distance_m;
+}
+
 Verdict Flight::review(const MapView &map, const Settings &settings, double now_s) const {
     double begin_s = start_s;
     for (std::size_t piece = 0; piece < ends_s.size(); ++piece) {

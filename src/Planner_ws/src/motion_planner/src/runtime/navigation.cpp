@@ -82,8 +82,9 @@ void Navigation::revoke() {
     inside_s_.reset();
 }
 
-void Navigation::start(double now_s) {
+void Navigation::start(double now_s, bool refine_final) {
     Request request;
+    request.refine_final = refine_final;
     request.sample = last_;
     request.goal_m = *status_.goal_m;
     request.generation = status_.generation;
@@ -136,6 +137,9 @@ void Navigation::collect(double now_s) {
     status_.last = result.outcome;
     status_.plan_ms = result.elapsed_ms;
     const auto &candidate = result.flight;
+    if (result.outcome == Outcome::KeptActive) {
+        return;
+    }
     if (!result.isValid() || !candidate) {
         ++status_.rejected;
         return;
@@ -323,7 +327,7 @@ void Navigation::advance(double now_s, bool updated) {
     }
 }
 
-void Navigation::dispatch(double now_s) {
+void Navigation::dispatch(double now_s, bool updated) {
     const auto &active = status_.executing;
     const bool stopped = last_->velocity_m_s->norm() <= settings_.tolerance_m_s;
     if (!status_.goal_m || paused_) {
@@ -348,9 +352,19 @@ void Navigation::dispatch(double now_s) {
     const double switch_s = now_s + settings_.lead_s;
     const bool before_brake = !status_.backup || switch_s + handoff_guard_s <= status_.backup->start_s;
     const bool can_join = active && switch_s < active->start_s + active->ends_s.back() && before_brake;
-    if (!connected && !job_.valid() && !status_.scheduled && now_s >= next_s_ &&
-        (can_join || (!active && stopped))) {
-        start(now_s);
+    const bool idle = !job_.valid() && !status_.scheduled && now_s >= next_s_;
+    if (idle && !connected && (can_join || (!active && stopped))) {
+        start(now_s, false);
+    }
+
+    // 安全终段通常不再发起作业。新地图到来且剩余弧长明显绕行时，再从同戳状态择优。
+    if (idle && connected && updated && can_join &&
+        active->start_s + active->ends_s.back() > switch_s + settings_.replan_s + handoff_guard_s) {
+        const Position from = active->evaluate(switch_s).col(Location);
+        const double direct_m = (*status_.goal_m - from).norm();
+        if (active->remainingLengthM(switch_s) > direct_m + settings_.search.edge_m) {
+            start(now_s, true);
+        }
     }
     status_.phase = Phase::Recovery;
     if (active) {
@@ -408,7 +422,7 @@ std::optional<State> Navigation::tick(Sample sample, double now_s) {
                 }
             }
         }
-        dispatch(now_s);
+        dispatch(now_s, updated);
         status_.planning = job_.valid();
         return output;
     } catch (const std::exception &) {

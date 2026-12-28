@@ -56,6 +56,7 @@ struct Flight;
 using Plan = std::shared_ptr<const Flight>;
 
 struct Request {
+    bool refine_final = false;
     Plan previous;
     std::optional<double> reuse_until_s;
     Sample sample;
@@ -70,7 +71,8 @@ struct Request {
      * @return 所有边界有限、地图与任务有效时为真。
      */
     bool isValid() const {
-        return (!previous || (parent > 0 && (!reuse_until_s || std::isfinite(*reuse_until_s)))) &&
+        const bool valid_refinement = !refine_final || (previous && !reuse_until_s);
+        return valid_refinement && (!previous || (parent > 0 && (!reuse_until_s || std::isfinite(*reuse_until_s)))) &&
                sample && sample->isValid() && generation > 0 && head.allFinite() &&
                goal_m.allFinite() && std::isfinite(switch_s) && switch_s >= sample->view->stampNs() / ns_per_s;
     }
@@ -118,6 +120,11 @@ struct Flight {
      * @return 世界系位置及一至三阶时间导数，单位 m、m/s、m/s²、m/s³。
      */
     State evaluate(double stamp_s) const;
+    /** @brief 按段采样估算切换点至终点的剩余弧长，仅用于择优，不作为安全判定。
+     * @param switch_s 未来 ROS 绝对时间（秒），早于起点时取全程。
+     * @return 剩余弧长估计值（米），超过终点时返回零。
+     */
+    double remainingLengthM(double switch_s) const;
     /** @brief 在新地图上仅对尚未执行的曲线逐段连续复核。
      * @param map 当前冻结快照。
      * @param settings 机体和证据配置。
