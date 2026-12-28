@@ -312,12 +312,47 @@ void measure(const Inputs &input, const std::string &key, std::size_t offset) {
     }
 }
 
+/** @brief 在等预算下诊断所有联合场分支的拒绝阶段，另试一次慢速初始引导。
+ * @param input 冻结图和任务。
+ * @param key 帧、任务、端点与共享图计时。
+ */
+void diagnose(const Inputs &input, const std::string &key) {
+    const auto paths = input.graph.seeds(input.map, input.body, input.mission, branches);
+    const auto field = jointField(input.map, input.body, paths);
+    if (!field || paths.size() != branches) {
+        throw std::runtime_error("missing joint diagnostic cohort");
+    }
+
+    // 将初始速度降至原来的八成，保持硬限、段数、内点、场及求值上限相同。
+    constexpr double slower_speed_fraction = 0.8;
+    const opt::SolveOptions options;
+    const Strategy strategy{ProofMode::Reuse, true, Metric::Coupled, false, false, main_budget / branches};
+    for (std::size_t seed = 0; seed < paths.size(); ++seed) {
+        for (double fraction : {1.0, slower_speed_fraction}) {
+            auto hard = freeProblem(paths[seed], workspace(input.map, input.body));
+            hard.guide.durations_s /= fraction;
+            const opt::Coordinates coordinates(hard, options.minimum_s, options.scales);
+            const auto trial = solve(hard, coordinates, Mode::Field, *field, strategy);
+
+            // 单支明确记录失败筛选层，诊断结果从不参与主试验选优。
+            const auto &record = trial.solution;
+            const auto &proof = trial.proof;
+            std::cout << key << seed << ',' << fraction << ',' << opt::stopName(record.stop) << ','
+                      << record.evaluations << ',' << proof.sampled_rejections << ',' << record.checks
+                      << ',' << trial.field_checks << ',' << trial.field_passes << ',' << proof.violations
+                      << ',' << proof.unresolved << ',';
+            writeQuality(std::cout, trial, hard, input.map, input.body);
+        }
+    }
+}
+
 /** @brief 建立一次共享图，每个任务读取同一个证据版本。
  * @param frame 录包扫描序号。
  * @param map 冻结全局地图。
  * @param origin 原始传感器世界位置（米）。
+ * @param diagnostic 真时仅记录逐分支证书筛选，不计规划时间。
  */
-void evaluateFrame(int frame, const nav::MapView &map, const nav::Position &origin) {
+void evaluateFrame(int frame, const nav::MapView &map, const nav::Position &origin, bool diagnostic) {
     const nav::Settings settings;
     const auto age_ns = static_cast<std::uint64_t>(settings.evidence_s * nav::ns_per_s);
     const nav::Query body{map.stampNs(), age_ns, settings.half_extent_m};
@@ -334,7 +369,12 @@ void evaluateFrame(int frame, const nav::MapView &map, const nav::Position &orig
             key << endpoint.x() << ',' << endpoint.y() << ',' << endpoint.z() << ',';
         }
         key << (path.back() - path.front()).norm() << ',';
-        measure({map, body, graph, mission}, key.str(), index);
+        const Inputs input{map, body, graph, mission};
+        if (diagnostic) {
+            diagnose(input, key.str());
+        } else {
+            measure(input, key.str(), index);
+        }
         std::cout.flush();
     }
 }
@@ -342,23 +382,33 @@ void evaluateFrame(int frame, const nav::MapView &map, const nav::Position &orig
 }
 
 /** @brief 在加宽的离线森林地图上执行长距离任务。
- * @param argc 程序名及点云文件。
+ * @param argc 程序名、点云文件及可选诊断开关。
  * @param argv 调用期借用的参数表。
  * @return 成功返回零，数据错误或证书不符返回非零。
  */
 int main(int argc, char **argv) {
     constexpr int arguments = 2;
     constexpr int scan_index = 1;
-    if (argc != arguments) {
+    const bool diagnostic = argc == arguments + 1 && std::string(argv[arguments]) == "--diagnose";
+    if (argc != arguments && !diagnostic) {
         return EXIT_FAILURE;
     }
     try {
         std::cout << std::setprecision(12)
-                  << "frame,task,graph_ms,start_x,start_y,start_z,goal_x,goal_y,goal_z,chord_m,round,mode,"
-                     "cells,fields,relation,reps,search_ms,geometry_ms,channels_ms,optimize_ms,elapsed_ms,"
-                     "attempts,feasible,evaluations,improvements,margin_rejects,seed,pieces,status,best_step,"
-                     "duration_s,length_m,snap,physical,peak_v,peak_a,peak_j,extra_m,workspace_excess_m\n";
-        forest::replay(argv[scan_index], forest::evaluateFrame, false, forest::Window::Global);
+                  << "frame,task,graph_ms,start_x,start_y,start_z,goal_x,goal_y,goal_z,chord_m,";
+        if (diagnostic) {
+            std::cout << "seed,speed_fraction,stop,evaluations,sampled_rejections,checks,field_checks,"
+                         "field_passes,violations,unresolved,";
+        } else {
+            std::cout << "round,mode,cells,fields,relation,reps,search_ms,geometry_ms,channels_ms,"
+                         "optimize_ms,elapsed_ms,attempts,feasible,evaluations,improvements,"
+                         "margin_rejects,seed,pieces,";
+        }
+        std::cout << "status,best_step,duration_s,length_m,snap,physical,peak_v,peak_a,peak_j,extra_m,"
+                     "workspace_excess_m\n";
+        forest::replay(argv[scan_index], [diagnostic](int frame, const auto &map, const auto &origin) {
+            forest::evaluateFrame(frame, map, origin, diagnostic);
+        }, false, forest::Window::Global);
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;

@@ -281,6 +281,40 @@ def figure(root: Path, summaries: list, pairs: list, intersections: list) -> Non
     plt.close(canvas)
 
 
+def check_diagnostics(root: Path, cases: dict) -> None:
+    """@brief 重建联合场三路选优并比较附加初始配时诊断。
+    @param root 逐支诊断记录。
+    @param cases 长距主试验结果，不允许被诊断数据覆盖。
+    """
+    pools = defaultdict(lambda: defaultdict(list))
+    for lidar in (2, 3):
+        for row in read(root / f"diag{lidar}.csv"):
+            pools[key_of(lidar, row)][row["speed_fraction"]].append(row)
+    if set(pools) != set(cases):
+        raise ValueError("different diagnostic cohort")
+
+    # 按物理目标重建每种配时的最佳获证结果，原速必须逐任务匹配主试验。
+    observations = []
+    for key, rates in pools.items():
+        primary = cases[key]["joint"]
+        if set(rates) != {"1", "0.8"}:
+            raise ValueError("missing timing control")
+        result = dict(lidar=key.lidar, frame=key.frame, task=key.task)
+        for speed, rows in rates.items():
+            if sorted(int(row["seed"]) for row in rows) != [0, 1, 2]:
+                raise ValueError("different guide pool")
+            ok = [row for row in rows if row["status"] == "ok"]
+            best = min(ok, key=lambda row: float(row["physical"]), default=None)
+            label = "original" if speed == "1" else "slower"
+            result[label + "_successes"] = len(ok)
+            result[label + "_cost"] = best["physical"] if best else ""
+            result[label + "_extra_m"] = best["extra_m"] if best else ""
+        if result["original_cost"] != primary["physical"] or result["original_extra_m"] != primary["extra_m"]:
+            raise ValueError("diagnostic diverged from joint")
+        observations.append(result)
+    save(root / "timing_control.csv", observations)
+
+
 def main() -> None:
     """@brief 读取本轮及第三阶段数据，更新几何证明、分组、全配对和图。"""
     parser = argparse.ArgumentParser()
@@ -289,6 +323,7 @@ def main() -> None:
     args = parser.parse_args()
     local = load_cases(args.root, args.previous, "local")
     global_cases = load_cases(args.root, args.previous, "global")
+    check_diagnostics(args.root, global_cases)
     intersections = overlap(args.root, local)
     save(args.root / "overlap.csv", intersections)
 
