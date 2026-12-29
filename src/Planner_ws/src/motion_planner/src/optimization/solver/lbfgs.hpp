@@ -1,6 +1,8 @@
 #pragma once
 
 #include "optimization/parameterization/coordinates.hpp"
+#include <atomic>
+#include <memory>
 #include <chrono>
 #include <deque>
 #include <optional>
@@ -45,6 +47,7 @@ struct Budget {
     double gradient_tolerance = 1e-6;
     double relative_tolerance = 1e-10;
     std::optional<Timer::time_point> deadline;
+    std::shared_ptr<const std::atomic_bool> cancellation;
 
     static constexpr double armijo = 1e-4;
 
@@ -152,7 +155,8 @@ inline Decision direction(const Solution &current, const InitialInverse &inverse
  * @return 已到或超过截止点时为真。
  */
 inline bool expired(const Budget &budget) {
-    return budget.deadline && Timer::now() >= *budget.deadline;
+    return (budget.cancellation && budget.cancellation->load(std::memory_order_relaxed))
+        || (budget.deadline && Timer::now() >= *budget.deadline);
 }
 
 /** @brief 在统一坐标下试探一个物理解并将物理梯度拉回。

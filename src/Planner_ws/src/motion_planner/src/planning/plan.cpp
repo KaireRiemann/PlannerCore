@@ -2,49 +2,20 @@
 #include "planning/continuation.hpp"
 #include "optimization/cost/arc_length.hpp"
 #include "optimization/parameterization/guide.hpp"
-#include "optimization/solver/verified.hpp"
+#include "planning/boundary.hpp"
 
 namespace motion_planner::navigation {
 namespace {
-using Problem = optimization::Problem<degree>;
-
-/** @brief 在线归一化代价与运动硬限，停车和普通轨迹共享同一物理模型。
- * @param settings 已校验的米、秒制运行参数。
- * @return 七次最小 snap 问题使用的独立策略副本。
- */
-optimization::Policy dynamics(const Settings &settings) {
-    optimization::Policy policy;
-    policy.speed_m_s = settings.max_speed_m_s;
-    policy.acceleration_m_s2 = settings.max_acceleration_m_s2;
-    policy.jerk_m_s3 = settings.max_jerk_m_s3;
-    policy.weights.energy = settings.snap_weight;
-    policy.weights.time = time_weight;
-    // 以一段巡航时间的代价为基准，抑制反复热启动后内点挤在一起或大幅偏离引导。
-    const double segment_cost = policy.weights.time * settings.search.edge_m / settings.cruise_m_s;
-    policy.weights.attraction = segment_cost / (settings.search.edge_m * settings.search.edge_m);
-    constexpr double ratio_weight_fraction = 0.05;
-    policy.weights.time_ratio = segment_cost * ratio_weight_fraction;
-
-    // 导数残差为平方范数之差，按各阶物理上限平方归一罚重。
-    constexpr double motion_weight = 1500.0;
-    constexpr double position_weight = 2e4;
-    const auto bounds = policy.limitsSquared();
-    policy.weights.penalty[Location] = position_weight;
-    for (int rank = Speed; rank < optimization::RankCount; ++rank) {
-        policy.weights.penalty[rank] = motion_weight / bounds[rank];
-    }
-    return policy;
-}
-
 /** @brief 按复用段真实端速对新增段双向传播速度包络，端点和拐角共同限制初值。
  * @param route 世界系已验证折线。
  * @param prefix 带时间的旧轨引导。
  * @param job 首端运动状态和目标。
  * @param settings 巡航与物理上界。
+ * @param exit_speed_m_s 主段终端名义速度，米每秒。
  * @return 从切换点开始的累计秒数，零长度边或非有限值由引导校验拒绝。
  */
 Eigen::VectorXd travelTimes(const Route &route, const Prefix &prefix, const Request &job,
-                            const Settings &settings) {
+                            const Settings &settings, double exit_speed_m_s) {
     const auto first = prefix.durations_s.size();
     const auto count = route.regions.size();
     const auto &points = route.guide_m;
@@ -60,7 +31,7 @@ Eigen::VectorXd travelTimes(const Route &route, const Prefix &prefix, const Requ
     const double acceleration = settings.max_acceleration_m_s2;
     Eigen::VectorXd speeds = Eigen::VectorXd::Constant(count + 1, cruise);
     speeds(first) = std::max(0.0, initial);
-    speeds(count) = 0.0;
+    speeds(count) = exit_speed_m_s;
     for (std::size_t edge = first; edge + 1 < count; ++edge) {
         const Position delta = points[edge + 1] - points[edge];
         const Position next = points[edge + 2] - points[edge + 1];
@@ -93,33 +64,18 @@ Eigen::VectorXd travelTimes(const Route &route, const Prefix &prefix, const Requ
     return times;
 }
 
-/** @brief 将参考点闭盒转换为世界系外法向半空间，不重复膨胀机体。
- * @param region 已证实的单段安全凸域，单位米。
- * @return 后端位置约束，值持有各平面。
- */
-optimization::Corridor halfSpaces(const Polytope &region) {
-    const auto &box = region.bounds;
-    optimization::Corridor planes;
-    for (int axis = 0; axis < Position::RowsAtCompileTime; ++axis) {
-        planes.push_back({Position::Unit(axis), -box.upper_m(axis)});
-        planes.push_back({-Position::Unit(axis), box.lower_m(axis)});
-    }
-    for (const auto &cut : region.cuts) {
-        planes.push_back({cut.normal, -cut.limit_m});
-    }
-    return planes;
-}
-
 /** @brief 将每个 Mapping 凸域绑定到一段物理时间，保留运动中非零首端导数。
  * @param route 已简化的可行折线与走廊。
  * @param job 未来切换时刻的世界系 PVAJ 及目标。
  * @param settings 在线动力学限制。
  * @param prefix 复用段及终端速度。
+ * @param exit 可选局部出口，指定名义速度和附加变量。
  * @param solve 时间尺度及求解预算。
  * @return 时长种子有效时返回硬约束问题，否则为空。
  */
 std::optional<Problem> bindRoute(const Route &route, const Request &job, const Settings &settings,
-                                 const Prefix &prefix, const optimization::SolveOptions &solve) {
+                                 const Prefix &prefix, const std::optional<LocalExit> &exit,
+                                 const optimization::SolveOptions &solve) {
     Problem request;
     request.head = job.head;
     request.tail.col(Location) = route.guide_m.back();
@@ -135,54 +91,20 @@ std::optional<Problem> bindRoute(const Route &route, const Request &job, const S
         guide.samples_m.row(row) = route.guide_m[row].transpose();
         guide.knots.push_back(row);
     }
-    guide.stamps_s = travelTimes(route, prefix, job, settings);
+    if (exit) {
+        exit->bind(request);
+        request.tail.col(Speed) = LocalExit::seed_fraction * exit->limit_m_s * exit->direction;
+    }
+    guide.stamps_s = travelTimes(route, prefix, job, settings, request.tail.col(Speed).norm());
     auto seed = optimization::makeGuide(request, guide, solve.minimum_s, solve.cruise_fraction);
     if (!seed) {
         return std::nullopt;
     }
+    if (exit) {
+        seed->boundary = Eigen::VectorXd::Zero(1);
+    }
     request.guide = std::move(*seed);
     return request;
-}
-
-/** @brief 保存精确执行系数和地图复核需要的七次 Bernstein 控制点。
- * @param request 同一任务与切换时间。
- * @param route 安全走廊和前端路径，转移给候选。
- * @param problem 硬约束和两端物理状态。
- * @param state 已按原始硬限复核的解。
- * @param iterations 求解步数。
- * @param braking 是否为当前时刻接管的制动段。
- * @param prefix 已复用的引导和走廊统计，停车段为空前缀。
- * @return 自持有的计划，发布前仅由当前线程填充备份。
- */
-std::shared_ptr<Flight> bake(const Request &request, Route route, const Problem &problem, const optimization::Variables &state,
-          int iterations, bool braking, const Prefix &prefix) {
-    auto flight = std::make_shared<Flight>();
-    flight->start_s = request.switch_s;
-    flight->parent = request.parent;
-    flight->generation = request.generation;
-    flight->route = std::move(route);
-    flight->iterations = iterations;
-    flight->braking = braking;
-    flight->reused_edges = static_cast<int>(prefix.regions.size());
-    flight->reused_boxes = static_cast<int>(prefix.retained_indices.size());
-
-    // 保存相对秒数，避免从两个大时间戳相减恢复小段时长。
-    Problem::Curve curve;
-    curve.generate(state.points_m, problem.head, problem.tail, state.durations_s);
-    const optimization::Operators extraction(degree, optimization::Position, 0);
-    double elapsed_s = 0.0;
-    for (optimization::Index piece = 0; piece < state.durations_s.size(); ++piece) {
-        elapsed_s += state.durations_s(piece);
-        flight->ends_s.push_back(elapsed_s);
-        const auto &coefficients = curve.normalizedCoefficients()[piece];
-        flight->coefficients.push_back(coefficients);
-        const optimization::Points polygon = extraction.tree.front() * coefficients;
-        auto &controls = flight->polygons.emplace_back();
-        for (int row = 0; row <= degree; ++row) {
-            controls[row] = polygon.row(row).transpose();
-        }
-    }
-    return flight;
 }
 
 /** @brief 同目标旧轨还能覆盖下一次接续时，避免为有限进展接管大幅绕行的新轨。
@@ -242,12 +164,15 @@ Outcome optimizeBranch(const Request &job, const Settings &settings, bool relaxe
     if (fixed) {
         boundary.head = fixed->evaluateOffset(fixed->ends_s.back());
     }
+    const auto exit = relaxed || job.reuse_until_s ? std::nullopt : splitExit(tail, settings);
     const auto &prefix = tail.prefix;
     const auto &route = tail.route;
 
     // 新增段根据出口状态分时，共用原作业截止时间和父序号。
     optimization::SolveOptions solve;
     solve.budget.deadline = job.deadline;
+    solve.budget.cancellation = settings.search.cancellation;
+    solve.first_feasible = job.reuse_until_s.has_value();
     auto &stage = solve.refinement.emplace();
     stage.pilot_steps = settings.pilot_steps;
     stage.polish_steps = settings.polish_steps;
@@ -255,7 +180,7 @@ Outcome optimizeBranch(const Request &job, const Settings &settings, bool relaxe
     if (!relaxed && (stages.feasible || stages.carry_verified)) {
         solve.budget.iterations = stages.feasible ? stage.pilot_steps * 2 : stage.polish_steps;
     }
-    auto problem = bindRoute(route, boundary, settings, prefix, solve);
+    auto problem = bindRoute(route, boundary, settings, prefix, exit, solve);
     stages.guide_ms += elapsedMs(timing);
     if (!problem) {
         return Outcome::SeedFailed;
@@ -265,18 +190,20 @@ Outcome optimizeBranch(const Request &job, const Settings &settings, bool relaxe
     const auto optimize = Clock::now();
     constexpr double reserve = 0.97;
     auto soft = *problem;
-    // 引导绕开了未证实格，平滑时也应尽量保留这部分余量，避免贴着体素边缘切弯。
+    // 按面保留引导余量，避免一处紧贴切面把所有走廊的偏好都压到最低。
     constexpr double minimum_soft_margin_m = 0.035;
-    // 避免在紧贴已认证切面的种子上重复追求不可达的统一软余量。
-    double room_m = settings.search_margin_m;
-    for (std::size_t edge = 0; edge < route.regions.size(); ++edge) {
-        for (const auto &plane : route.regions[edge].cuts) {
-            const double extent_m = std::max(plane.normal.dot(route.guide_m[edge]),
-                                             plane.normal.dot(route.guide_m[edge + 1]));
-            room_m = std::min(room_m, plane.limit_m - extent_m);
+    soft.policy.soft_margin_m = minimum_soft_margin_m;
+    if (!relaxed) {
+        for (std::size_t edge = 0; edge < soft.corridors.size(); ++edge) {
+            for (auto &plane : soft.corridors[edge]) {
+                const double extent_m = std::max(plane.normal.dot(route.guide_m[edge]),
+                                                 plane.normal.dot(route.guide_m[edge + 1]));
+                const double room_m = -plane.offset_m - extent_m;
+                const double desired_m = std::min(settings.search_margin_m, room_m);
+                plane.offset_m += std::max(0.0, desired_m - minimum_soft_margin_m);
+            }
         }
     }
-    soft.policy.soft_margin_m = relaxed ? minimum_soft_margin_m : std::max(minimum_soft_margin_m, room_m);
 
     // 将一米弧长折算成巡航同等距离的时间代价。积分仅用于择优，不替代凸包硬验证。
     const double cost_per_m = soft.policy.weights.time / settings.cruise_m_s;
@@ -315,9 +242,13 @@ Outcome optimizeBranch(const Request &job, const Settings &settings, bool relaxe
     }
 
     const auto verify = Clock::now();
-    auto candidate = bake(job, route, *problem, solution.best->physical,
-                          solution.iterations, false, prefix);
-    const bool valid = (!fixed || prepend(*fixed, *candidate)) && candidate->isValid() &&
+    const auto &physical = solution.best->physical;
+    const auto mapped = problem->resolve(physical).value;
+    Problem::Curve curve;
+    curve.generate(physical.points_m, mapped.head, mapped.tail, physical.durations_s);
+    auto candidate = bake(job, route, curve, physical, solution.iterations, false, prefix);
+    const bool stopped = !exit || appendStop(*candidate, branch.route, mapped.tail, problem->policy);
+    const bool valid = stopped && (!fixed || prepend(*fixed, *candidate)) && candidate->isValid() &&
                        candidate->review(*job.sample->view, settings, job.switch_s) == Verdict::Clear;
     stages.verify_ms += elapsedMs(verify);
     if (!valid) {
@@ -338,10 +269,11 @@ Outcome optimizeBranch(const Request &job, const Settings &settings, bool relaxe
 void prepareWinner(const Request &job, const Settings &settings,
                    std::shared_ptr<Flight> flight, Result &result) {
     auto &stages = result.stages;
+    stages.exit_speed_m_s = flight->exit_speed_m_s;
     // 主轨本身已有完整停车证明；额外预制近端分支，后续地图改变时仍须复核。
     const auto prepare = Clock::now();
     const double separation_s = settings.lead_s + settings.replan_s + handoff_guard_s;
-    if (flight->ends_s.back() > separation_s + settings.lead_s && Clock::now() < job.deadline) {
+    if (flight->ends_s.back() > separation_s + settings.lead_s && !settings.search.cancelled() && Clock::now() < job.deadline) {
         Request stop = job;
         stop.refine_final = false;
         stop.parent = job.parent + 1;
@@ -349,8 +281,9 @@ void prepareWinner(const Request &job, const Settings &settings,
         stop.switch_s = flight->start_s + separation_s;
         stop.reuse_until_s = flight->start_s + flight->ends_s.back();
         stop.head = flight->evaluate(stop.switch_s);
-        flight->prepared = brake(stop, settings);
+        flight->prepared = prepareStop(stop, settings);
         if (flight->prepared) {
+            stages.optimized_stop = flight->prepared->optimized_stop;
             stages.backup_pieces = static_cast<int>(flight->prepared->ends_s.size());
         }
     }
@@ -415,8 +348,8 @@ Winner compete(const Request &job, const Settings &settings, const Incumbent &ca
     for (auto &branch : pool) {
         auto &view = result.channels.emplace_back();
         view.guide_m = branch.route.guide_m;
-        if (attempts >= settings.solve_limit || stages.solves >= settings.job_solve_limit ||
-            Clock::now() >= job.deadline) {
+        if ((job.reuse_until_s && winner.flight) || attempts >= settings.solve_limit || stages.solves >= settings.job_solve_limit ||
+            settings.search.cancelled() || Clock::now() >= job.deadline) {
             continue;
         }
 
@@ -459,6 +392,7 @@ Winner compete(const Request &job, const Settings &settings, const Incumbent &ca
             stages.selection_ms += elapsedMs(compare);
             continue;
         }
+        flight->extra_clearance = value.extra_clearance;
         view.cost_s = value.cost_s;
         view.curve_m = remainingPath(*flight, job.switch_s);
         const double score_s = value.cost_s + switchCost(*flight, job, settings, carry, view);
@@ -496,7 +430,7 @@ Result plan(const Request &job, const Settings &settings) {
     if (job.previous) {
         result.memory.next_id = std::max(result.memory.next_id, job.previous->channel_id + 1);
     }
-    if (start >= job.deadline) {
+    if (settings.search.cancelled() || start >= job.deadline) {
         result.outcome = Outcome::Late;
         return result;
     }
@@ -522,7 +456,7 @@ Result plan(const Request &job, const Settings &settings) {
     auto winner = compete(work, settings, carry, false, std::move(pool), result);
 
     // 全池无证时放弃旧引导，恢复原冷启动的最小软余量。真实包络和运动硬限不变。
-    if (!winner.flight && !result.stages.feasible &&
+    if (!settings.search.cancelled() && !winner.flight && !result.stages.feasible &&
         result.stages.solves < settings.job_solve_limit && !job.refine_final && Clock::now() < work.deadline &&
         (!prefix.regions.empty() || settings.search_margin_m > 0)) {
         Prefix cold;
@@ -558,159 +492,12 @@ Result plan(const Request &job, const Settings &settings) {
         result.stages.kept_after_failure = result.stages.feasible == 0;
         result.outcome = Outcome::KeptActive;
     }
-    if (Clock::now() >= job.deadline) {
+    if (settings.search.cancelled() || Clock::now() >= job.deadline) {
         result.flight.reset();
         result.outcome = Outcome::Late;
     }
     result.elapsed_ms = elapsedMs(start);
     return result;
-}
-
-namespace {
-/** @brief 校验一个解析停车终点，真实运动学约束与连续扫掠必须同时成立。
- * @param job 切换状态与冻结地图。
- * @param settings 机体与证据预算。
- * @param stop 期望静止位置，世界系米。
- * @param via 可选半程时间点位置（米），用于在弯道内分两段减速。
- * @param span_s 减速持续时间，秒。
- * @return 经整段连续复核的停车分支，不可行时为空。
- */
-Plan stoppingLeg(const Request &job, const Settings &settings, const Position &stop,
-                 const std::optional<Position> &via, double span_s) {
-    const auto &map = *job.sample->view;
-    const Position start = job.head.col(Location);
-    // 停车分支没有前端走廊。这里只限制地图定义域，实际包络由下方连续扫掠认证，
-    // 避免要求斜向制动的整个轴对齐大盒都为空闲。
-    const Polytope domain{map.bounds(), {}};
-    // 保持首端加速度与 jerk，任意候选终点都由七次夹持边界重新生成。
-    Problem request;
-    request.head = job.head;
-    request.tail.col(Location) = stop;
-    request.policy = dynamics(settings);
-    const int pieces = via ? 2 : 1;
-    request.guide.points_m.resize(pieces - 1, Position::RowsAtCompileTime);
-    Path guide{start};
-    if (via) {
-        request.guide.points_m.row(0) = via->transpose();
-        guide.push_back(*via);
-    }
-    guide.push_back(stop);
-    request.guide.durations_s = Eigen::VectorXd::Constant(pieces, span_s / pieces);
-    request.corridors.assign(pieces, halfSpaces(domain));
-    Problem::Curve curve;
-    curve.generate(request.guide.points_m, request.head, request.tail, request.guide.durations_s);
-    const int depth = optimization::SolveOptions{}.verification_depth;
-    if (optimization::verify(request, curve.normalizedCoefficients(), request.guide.durations_s,
-                             depth) != optimization::Check::Clear) {
-        return {};
-    }
-    Route route{guide, guide, std::vector<Polytope>(pieces, domain)};
-    const auto flight = bake(job, std::move(route), request, request.guide, 0, true, {});
-    if (!flight->isValid() || flight->review(map, settings, job.switch_s) != Verdict::Clear) {
-        return {};
-    }
-    return flight;
-}
-
-/** @brief 在名义停车点周围探索两级轴向偏移，仅用于常规分支不可行的当前分离时刻。
- * @param job 当前 PVAJ 和冻结地图。
- * @param settings 静态仿真限值。
- * @param center 世界系匀减速停车点（米）。
- * @param span_s 正的停车时长（秒）。
- * @return 首个连续可行的单段停车轨，所有端点失败则为空。
- */
-Plan probeOffsets(const Request &job, const Settings &settings, const Position &center, double span_s) {
-    // 探索范围同时限制在一格和一个机体直径内。仅移动终点，保持首端全部导数。
-    const double step_m = std::min(job.sample->view->resolutionM(), settings.half_extent_m * 2);
-    for (int axis = 0; axis < Position::RowsAtCompileTime; ++axis) {
-        for (const double scale : {0.5, -0.5, 1.0, -1.0}) {
-            const Position stop = center + (step_m * scale) * Position::Unit(axis);
-            if (auto flight = stoppingLeg(job, settings, stop, std::nullopt, span_s)) {
-                return flight;
-            }
-        }
-    }
-    return {};
-}
-}  // namespace
-
-Plan brake(const Request &job, const Settings &settings) {
-    if (!job.isValid() || !settings.isValid()) {
-        return {};
-    }
-
-    // 初始下限来自速度改变量与加速度上限。搜索到两倍额定制动时间加建立和释放加速度的时间。
-    const double speed_m_s = job.head.col(Speed).norm();
-    const double acceleration = settings.max_acceleration_m_s2;
-    const double jerk = settings.max_jerk_m_s3;
-    // 按控制时钟细分停车时间，避免粗枚举跳过窄通道内的可行停车点。
-    constexpr double samples_per_span = 24.0;
-    const double step_s = std::max(control_period_s, settings.max_speed_m_s / acceleration / samples_per_span);
-    const double first_s = std::max(settings.lead_s, speed_m_s / acceleration);
-    const double last_s = 2 * (settings.max_speed_m_s / acceleration + acceleration / jerk) + step_s;
-    const double horizon_s = std::min(last_s, settings.evidence_s);
-    for (double span_s = first_s; span_s <= horizon_s; span_s += step_s) {
-        // 对称两段七次曲线在半时刻取 13/32 vT，较五次速度积分的 27/64 vT
-        // 降低中点加速度峰值，代价是增大两侧 jerk。仅作候选，所有导数独立硬检。
-        constexpr double middle_ratio = 13.0 / 32;
-        const double projected_s = job.switch_s + span_s / 2;
-        if (job.previous && job.reuse_until_s && projected_s <= *job.reuse_until_s) {
-            const Position via = job.previous->evaluate(job.switch_s + span_s * middle_ratio).col(Location);
-            const Position curved = job.previous->evaluate(projected_s).col(Location);
-            if (auto flight = stoppingLeg(job, settings, curved, via, span_s)) {
-                return flight;
-            }
-        }
-
-        // 直线候选保留首端加速度和 jerk 的 Hermite 积分修正。所有分支均按真实曲线复核。
-        const Position stop = job.head.col(Location) + span_s * (job.head.col(Speed) / 2.0 +
-            span_s * (job.head.col(Acceleration) / 10.0 + span_s * job.head.col(Jerk) / 120.0));
-        // 初始 a、j 非零时，半程使用 Hermite 积分的对应修正系数。
-        constexpr double acceleration_factor = 47.0 / 640;
-        constexpr double jerk_factor = 7.0 / 1280;
-        const Position via = job.head.col(Location) + span_s * (middle_ratio * job.head.col(Speed) +
-            span_s * (acceleration_factor * job.head.col(Acceleration) +
-                      span_s * jerk_factor * job.head.col(Jerk)));
-        if (auto flight = stoppingLeg(job, settings, stop, via, span_s)) {
-            return flight;
-        }
-        if (auto flight = stoppingLeg(job, settings, stop, std::nullopt, span_s)) {
-            return flight;
-        }
-    }
-    return {};
-}
-
-Plan offsetBrake(const Request &job, const Settings &settings) {
-    if (!job.isValid() || !settings.isValid()) {
-        return {};
-    }
-    const auto &map = *job.sample->view;
-    const Query query{static_cast<std::uint64_t>(std::ceil(job.switch_s * ns_per_s)),
-                      static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
-    const Position start = job.head.col(Location);
-    if (map.checkSegment(start, start, query) != Verdict::Clear) {
-        return {};
-    }
-
-    // 以速度变化和加速度建立时间估算停车时域。仅在最后一个分离时刻执行，限制枚举量。
-    const double deceleration_s = job.head.col(Speed).norm() / settings.max_acceleration_m_s2;
-    const double ramp_s = settings.max_acceleration_m_s2 / settings.max_jerk_m_s3;
-    const double first_s = std::max(settings.lead_s, deceleration_s);
-    const double last_s = std::min(settings.evidence_s, 2 * (first_s + ramp_s));
-    if (last_s <= first_s) {
-        return {};
-    }
-    constexpr int intervals = 12;
-    for (int index = 1; index <= intervals; ++index) {
-        const double span_s = first_s + (last_s - first_s) * index / intervals;
-        const Position center = start + job.head.col(Speed) * (span_s / 2);
-
-        if (auto flight = probeOffsets(job, settings, center, span_s)) {
-            return flight;
-        }
-    }
-    return {};
 }
 
 }  // namespace motion_planner::navigation

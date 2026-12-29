@@ -100,13 +100,18 @@ Quality quality(const Flight &flight, const Request &job, const Settings &settin
     value.cost_s = duration_s + equivalent_m / settings.cruise_m_s +
                    settings.snap_weight * value.snap_energy / time_weight;
 
-    // 用半个搜索余量作二级偏好，只按完整曲线重证，失败不等于物理碰撞。
+    // 额外余量仅用于排序。远端贴边还有时间绕开，近端贴边会消耗反应和停车时域。
     auto padded = settings;
     padded.half_extent_m += settings.search_margin_m / 2;
-    value.extra_clearance = flight.review(*job.sample->view, padded, job.switch_s) == Verdict::Clear;
-    // 净空偏好最多值一个体素的巡航时间，远目标不放大局部净空差异。
-    if (!value.extra_clearance) {
+    const auto report = flight.forecast(*job.sample->view, padded, job.switch_s);
+    const double reserve_s = settings.lead_s + settings.replan_s +
+        settings.max_speed_m_s / settings.max_acceleration_m_s2 +
+        settings.max_acceleration_m_s2 / settings.max_jerk_m_s3;
+    const double clear_s = report.clear_until_s - job.switch_s;
+    value.extra_clearance = report.verdict == Verdict::Clear || clear_s >= reserve_s;
+    if (report.verdict != Verdict::Clear) {
         value.cost_s += job.sample->view->resolutionM() / settings.cruise_m_s;
+        value.cost_s += std::max(0.0, std::min(duration_s, reserve_s) - clear_s);
     }
     return value;
 }

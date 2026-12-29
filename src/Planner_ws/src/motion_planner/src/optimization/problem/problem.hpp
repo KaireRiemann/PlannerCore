@@ -40,12 +40,13 @@ using Corridor = std::vector<Plane>;
 struct Variables {
     Points points_m;
     Eigen::VectorXd durations_s;
+    Eigen::VectorXd boundary{};  // 无量纲附加坐标，固定边界时不分配内存。
 
     /** @brief 检查内部位置行数和严格正时间网格。
      * @return M 段、M−1 个内点且数值有限时为真。
      */
     bool isValid() const {
-        return durations_s.size() == points_m.rows() + 1 && points_m.allFinite()
+        return boundary.allFinite() && durations_s.size() == points_m.rows() + 1 && points_m.allFinite()
             && durations_s.allFinite() && durations_s.minCoeff() > 0.0;
     }
 };
@@ -154,6 +155,41 @@ struct Event {
     }
 };
 
+/** 端点值或对一个归一化参数的导数，列为物理时间导数。 */
+template<int Degree>
+struct BoundaryPair {
+    using Endpoint = typename trajectory::NUBSTrajectory<3, Degree>::Endpoint;
+    Endpoint head = Endpoint::Zero();
+    Endpoint tail = Endpoint::Zero();
+    double cost = 0;
+
+    /** @brief 校验两个端点和直接代价或其导数。
+     * @return 全部有限时为真。
+     */
+    bool isValid() const {
+        return head.allFinite() && tail.allFinite() && std::isfinite(cost);
+    }
+};
+
+/** 低维边界映射的值与雅可比。时间列为对总物理时长的偏导，附加列与种子同序。 */
+template<int Degree>
+struct BoundaryJet {
+    BoundaryPair<Degree> value;
+    BoundaryPair<Degree> duration;
+    std::vector<BoundaryPair<Degree>> columns;
+
+    /** @brief 检查本次映射的输出维度和数值。
+     * @param count 优化器冻结的附加维数。
+     * @return 缺列或非有限时拒绝试探。
+     */
+    bool isValid(Index count) const {
+        return static_cast<Index>(columns.size()) == count && value.isValid() && duration.isValid()
+            && std::all_of(columns.begin(), columns.end(), [](const auto &column) {
+                return column.isValid();
+            });
+    }
+};
+
 template<int Degree>
 struct Problem {
     static_assert(Degree >= 5, "PVAJ objectives require at least quintic splines");
@@ -162,6 +198,33 @@ struct Problem {
     Endpoint head = Endpoint::Zero();
     Endpoint tail = Endpoint::Zero();
     Variables guide;
+    // 纯映射按总秒数和附加坐标更新名义边界及微分。回调只借用本次试探，捕获须冻结。
+    std::function<void(double, const Eigen::VectorXd &, BoundaryJet<Degree> &)> boundary;
+
+    /** @brief 在世界系恢复试探点的实际首尾状态，固定边界直接使用名义值。
+     * @param state 内点、物理秒数和归一化边界坐标。
+     * @return 自持有的映射及导数，非法变量或映射抛异常。
+     */
+    BoundaryJet<Degree> resolve(const Variables &state) const {
+        if (state.boundary.size() != guide.boundary.size() || !state.isValid()) {
+            throw std::invalid_argument("invalid boundary coordinates");
+        }
+        BoundaryJet<Degree> jet;
+        jet.value.head = head;
+        jet.value.tail = tail;
+        if (boundary) {
+            jet.columns.resize(state.boundary.size());
+            const double duration_s = state.durations_s.sum();
+            if (!std::isfinite(duration_s)) {
+                throw std::domain_error("invalid boundary time");
+            }
+            boundary(duration_s, state.boundary, jet);
+        }
+        if (!jet.isValid(state.boundary.size())) {
+            throw std::domain_error("invalid boundary mapping");
+        }
+        return jet;
+    }
     std::vector<Corridor> corridors;
     Policy policy;
     std::vector<Functional> integrals;
@@ -171,7 +234,7 @@ struct Problem {
      * @return 每段有非空合法半空间集且回调齐全时为真，不预设初值可行。
      */
     bool isValid() const {
-        if (!guide.isValid() || !head.allFinite() || !tail.allFinite() || !policy.isValid()
+        if ((!boundary && guide.boundary.size()) || !guide.isValid() || !head.allFinite() || !tail.allFinite() || !policy.isValid()
             || corridors.size() != static_cast<std::size_t>(guide.durations_s.size())) {
             return false;
         }

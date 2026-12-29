@@ -14,6 +14,7 @@ class Objective {
     Workspace<Degree> work_;
     HullCost<Degree> hull_;
     Gradient energy_gradient_;
+    Eigen::VectorXd extra_;
 
     /** @brief 在初始化算子前校验冻结请求。
      * @param problem 按值接收的离线问题。
@@ -199,11 +200,12 @@ public:
      * @return 已加权的代价分项副本，非法试探或非有限结果抛异常。
      */
     Breakdown evaluate(const Variables &variables, Gradient &gradient) {
-        if (!variables.isValid() || variables.durations_s.size() != problem_.guide.durations_s.size()) {
+        if (variables.durations_s.size() != problem_.guide.durations_s.size()) {
             throw std::invalid_argument("incompatible decision");
         }
         work_.reset(variables.durations_s.size());
-        work_.curve.generate(variables.points_m, problem_.head, problem_.tail, variables.durations_s);
+        const auto mapped = problem_.resolve(variables);
+        work_.curve.generate(variables.points_m, mapped.value.head, mapped.value.tail, variables.durations_s);
         if (problem_.policy.mode != Mode::Dense) {
             hull_.accumulate(problem_.corridors, work_);
         }
@@ -222,10 +224,31 @@ public:
             gradient.tail.setZero();
         }
         regularize(variables, gradient);
-        if (!gradient.isValid() || !work_.isValid()) {
+
+        // 先合并能量和约束，再做低维雅可比转置乘。总时长项对所有物理段贡献相同。
+        const auto pull = [&](const BoundaryPair<Degree> &column) {
+            return column.cost + gradient.head.cwiseProduct(column.head).sum()
+                + gradient.tail.cwiseProduct(column.tail).sum();
+        };
+        work_.report.boundary = mapped.value.cost;
+        extra_.resize(variables.boundary.size());
+        if (problem_.boundary) {
+            gradient.durations.array() += pull(mapped.duration);
+            for (Index column = 0; column < extra_.size(); ++column) {
+                extra_(column) = pull(mapped.columns[column]);
+            }
+        }
+        if (!extra_.allFinite() || !gradient.isValid() || !work_.isValid()) {
             throw std::runtime_error("non-finite objective");
         }
         return work_.report;
+    }
+
+    /** @brief 读取最近成功试探的附加决策梯度。
+     * @return 只读借用至下一次求值或析构，固定边界为空。
+     */
+    const Eigen::VectorXd &boundaryGradient() const {
+        return extra_;
     }
 
     /** @brief 查看最近成功评价的曲线。

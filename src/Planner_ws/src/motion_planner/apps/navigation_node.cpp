@@ -21,6 +21,8 @@ int main(int argc, char **argv) {
 
         // 主线程独占地图，退出时先停执行队列再释放不可变快照。
         ros::AsyncSpinner spinner(1, &control);
+        ros::AsyncSpinner commands(1, &navigation.commands());
+        commands.start();
         spinner.start();
         ros::spin();
     } catch (const std::exception &error) {

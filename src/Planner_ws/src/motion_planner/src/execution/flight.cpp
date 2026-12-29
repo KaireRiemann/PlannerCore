@@ -36,6 +36,10 @@ Verdict sweep(const MapView &map, const Settings &settings, mapping::planning::S
 }  // namespace
 
 bool Flight::isValid() const {
+    if (!std::isfinite(exit_speed_m_s) || exit_speed_m_s < 0 ||
+        (exit_speed_m_s > 0 && (braking || route.final || ends_s.size() < 2))) {
+        return false;
+    }
     if (!route.isValid() || coefficients.size() != route.regions.size() || polygons.size() != coefficients.size() ||
         ends_s.size() != coefficients.size() || generation == 0 || !(start_s > 0.0)) {
         return false;
@@ -73,6 +77,23 @@ State Flight::evaluateOffset(double stamp_s) const {
         }
     }
     return state;
+}
+
+Position Flight::snap(double offset_s) const {
+    const auto next = std::upper_bound(ends_s.begin(), ends_s.end(), offset_s);
+    const std::size_t piece = next == ends_s.end() ? ends_s.size() - 1 : next - ends_s.begin();
+    const double begin_s = piece ? ends_s[piece - 1] : 0;
+    const double span_s = ends_s[piece] - begin_s;
+    const double phase = std::clamp((offset_s - begin_s) / span_s, 0.0, 1.0);
+
+    // 幂基按归一化相位求四次导数，最后还原物理秒。
+    constexpr int rank = Jerk + 1;
+    Position result = Position::Zero();
+    for (int power = degree; power >= rank; --power) {
+        const int factor = power * (power - 1) * (power - 2) * (power - 3);
+        result = phase * result + factor * coefficients[piece].row(power).transpose();
+    }
+    return result / std::pow(span_s, rank);
 }
 
 double Flight::remainingLengthM(double switch_s) const {

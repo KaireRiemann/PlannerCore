@@ -20,7 +20,7 @@ struct Quality {
     }
 };
 
-/** @brief 从剩余七次曲线计算统一的物理代价及扩大包络复核结果。
+/** @brief 从剩余七次曲线计算统一的物理代价及扩大包络的近端余量。
  * @param flight 已通过硬约束的主轨迹。
  * @param job 接续 ROS 时间、目标和只读地图。
  * @param settings 米秒制代价权重及触发切换的相对收益。

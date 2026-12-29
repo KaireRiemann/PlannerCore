@@ -20,23 +20,25 @@ add_library(motion_runtime STATIC
   src/frontend/search/local_route.cpp
   src/frontend/search/shortcut.cpp
   src/planning/plan.cpp
+  src/planning/backup.cpp
   src/planning/suffix.cpp
   src/planning/selection.cpp
   src/planning/jerk_stop.cpp
   src/planning/continuation.cpp
   src/execution/flight.cpp
-  src/frontend/preview.cpp
-  src/simulation/forest_preview.cpp
-  src/runtime/navigation.cpp
-  src/runtime/supervisor.cpp)
+  src/execution/safety.cpp
+  src/runtime/navigation.cpp)
 target_include_directories(motion_runtime PUBLIC src ${boundary_mapping_INCLUDE_DIRS})
 target_link_libraries(motion_runtime PUBLIC offline_backend Eigen3::Eigen Threads::Threads ${boundary_mapping_LIBRARIES})
 target_compile_options(motion_runtime PRIVATE -Wall -Wextra -Wpedantic)
 
+# 预览与离线度量不进入飞行库。
+add_library(motion_preview STATIC src/frontend/preview.cpp src/simulation/forest_preview.cpp src/runtime/supervisor.cpp)
+target_link_libraries(motion_preview PUBLIC motion_runtime)
 add_executable(planner_node apps/planner_node.cpp src/config/ros_options.cpp src/io/ros1/planner_io.cpp)
 add_dependencies(planner_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 target_include_directories(planner_node PRIVATE ${catkin_INCLUDE_DIRS})
-target_link_libraries(planner_node PRIVATE motion_runtime ${catkin_LIBRARIES})
+target_link_libraries(planner_node PRIVATE motion_preview ${catkin_LIBRARIES})
 target_compile_options(planner_node PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(navigation_node apps/navigation_node.cpp src/config/navigation.cpp src/io/ros1/navigation_io.cpp
   src/io/ros1/flight_scene.cpp)

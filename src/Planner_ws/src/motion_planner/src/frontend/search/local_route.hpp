@@ -1,6 +1,8 @@
 #pragma once
 
 #include <boundary_mapping/map_view.hpp>
+#include <atomic>
+#include <memory>
 #include <chrono>
 #include <cmath>
 
@@ -25,6 +27,14 @@ struct SearchOptions {
     // 仅在补充搜索中使用，基础搜索保持原始距离权重。
     std::vector<Path> avoid_m;
     Position forward = Position::Zero();
+    std::shared_ptr<const std::atomic_bool> cancellation;
+
+    /** @brief 查询本轮作业的取消信号，独立作业可不绑定。
+     * @return 请求被风险或新任务抢占时为真。
+     */
+    bool cancelled() const {
+        return cancellation && cancellation->load(std::memory_order_relaxed);
+    }
 
     /** @brief 校验局部搜索距离、盒扩张量及展开预算。
      * @return 所有输入有限且单边不长于规划范围时为真。

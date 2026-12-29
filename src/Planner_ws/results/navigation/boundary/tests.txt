@@ -1,0 +1,166 @@
+ctest
+Test project /root/ws/diff_core/build
+      Start  1: spherical_check
+ 1/47 Test  #1: spherical_check ...............................................   Passed    0.00 sec
+      Start  2: frontier_session_check
+ 2/47 Test  #2: frontier_session_check ........................................   Passed    0.04 sec
+      Start  3: view_store_check
+ 3/47 Test  #3: view_store_check ..............................................   Passed    0.02 sec
+      Start  4: map_view_check
+ 4/47 Test  #4: map_view_check ................................................   Passed    0.06 sec
+      Start  5: beam_check
+ 5/47 Test  #5: beam_check ....................................................   Passed    0.00 sec
+      Start  6: history_check
+ 6/47 Test  #6: history_check .................................................   Passed    0.74 sec
+      Start  7: mapper_check
+ 7/47 Test  #7: mapper_check ..................................................   Passed    0.00 sec
+      Start  8: observation_check
+ 8/47 Test  #8: observation_check .............................................   Passed    0.16 sec
+      Start  9: hierarchical_check
+ 9/47 Test  #9: hierarchical_check ............................................   Passed    0.25 sec
+      Start 10: ray_updates_check
+10/47 Test #10: ray_updates_check .............................................   Passed    1.45 sec
+      Start 11: refill_check
+11/47 Test #11: refill_check ..................................................   Passed    1.14 sec
+      Start 12: _ctest_trajectory_predictor_rostest_tests_mapping.test
+12/47 Test #12: _ctest_trajectory_predictor_rostest_tests_mapping.test ........   Passed    2.90 sec
+      Start 13: _ctest_trajectory_predictor_rostest_tests_targets.test
+13/47 Test #13: _ctest_trajectory_predictor_rostest_tests_targets.test ........   Passed    2.90 sec
+      Start 14: _ctest_trajectory_predictor_rostest_tests_mobile.test
+14/47 Test #14: _ctest_trajectory_predictor_rostest_tests_mobile.test .........   Passed    3.70 sec
+      Start 15: predictor_unit
+15/47 Test #15: predictor_unit ................................................   Passed    0.89 sec
+      Start 16: navigation_check
+16/47 Test #16: navigation_check ..............................................   Passed    0.17 sec
+      Start 17: _ctest_motion_planner_rostest_tests_runtime.test
+17/47 Test #17: _ctest_motion_planner_rostest_tests_runtime.test ..............   Passed    3.99 sec
+      Start 18: _ctest_motion_planner_rostest_tests_trajectory_preview.test
+18/47 Test #18: _ctest_motion_planner_rostest_tests_trajectory_preview.test ...   Passed    4.10 sec
+      Start 19: nubs_check_5
+19/47 Test #19: nubs_check_5 ..................................................   Passed    0.00 sec
+      Start 20: nubs_hessian_5
+20/47 Test #20: nubs_hessian_5 ................................................   Passed    0.02 sec
+      Start 21: nubs_joint_5
+21/47 Test #21: nubs_joint_5 ..................................................   Passed    0.00 sec
+      Start 22: nubs_check_7
+22/47 Test #22: nubs_check_7 ..................................................   Passed    0.01 sec
+      Start 23: nubs_hessian_7
+23/47 Test #23: nubs_hessian_7 ................................................   Passed    0.04 sec
+      Start 24: nubs_joint_7
+24/47 Test #24: nubs_joint_7 ..................................................   Passed    0.00 sec
+      Start 25: planner_replay_5
+25/47 Test #25: planner_replay_5 ..............................................   Passed    0.01 sec
+      Start 26: planner_path_5
+26/47 Test #26: planner_path_5 ................................................   Passed    0.01 sec
+      Start 27: planner_jump_5
+27/47 Test #27: planner_jump_5 ................................................   Passed    0.01 sec
+      Start 28: planner_gram_5
+28/47 Test #28: planner_gram_5 ................................................   Passed    0.01 sec
+      Start 29: planner_jump_time_5
+29/47 Test #29: planner_jump_time_5 ...........................................   Passed    0.01 sec
+      Start 30: planner_gram_time_5
+30/47 Test #30: planner_gram_time_5 ...........................................   Passed    0.01 sec
+      Start 31: planner_coupled_5
+31/47 Test #31: planner_coupled_5 .............................................   Passed    0.01 sec
+      Start 32: planner_coupled_cached_5
+32/47 Test #32: planner_coupled_cached_5 ......................................   Passed    0.01 sec
+      Start 33: planner_coupled_quarter_5
+33/47 Test #33: planner_coupled_quarter_5 .....................................   Passed    0.01 sec
+      Start 34: backend_check_5
+34/47 Test #34: backend_check_5 ...............................................   Passed    0.01 sec
+      Start 35: backend_stress_5
+35/47 Test #35: backend_stress_5 ..............................................   Passed    0.01 sec
+      Start 36: planner_replay_7
+36/47 Test #36: planner_replay_7 ..............................................   Passed    0.02 sec
+      Start 37: planner_path_7
+37/47 Test #37: planner_path_7 ................................................   Passed    0.01 sec
+      Start 38: planner_jump_7
+38/47 Test #38: planner_jump_7 ................................................   Passed    0.02 sec
+      Start 39: planner_gram_7
+39/47 Test #39: planner_gram_7 ................................................   Passed    0.01 sec
+      Start 40: planner_jump_time_7
+40/47 Test #40: planner_jump_time_7 ...........................................   Passed    0.01 sec
+      Start 41: planner_gram_time_7
+41/47 Test #41: planner_gram_time_7 ...........................................   Passed    0.01 sec
+      Start 42: planner_coupled_7
+42/47 Test #42: planner_coupled_7 .............................................   Passed    0.02 sec
+      Start 43: planner_coupled_cached_7
+43/47 Test #43: planner_coupled_cached_7 ......................................   Passed    0.01 sec
+      Start 44: planner_coupled_quarter_7
+44/47 Test #44: planner_coupled_quarter_7 .....................................   Passed    0.02 sec
+      Start 45: backend_check_7
+45/47 Test #45: backend_check_7 ...............................................   Passed    0.01 sec
+      Start 46: backend_stress_7
+46/47 Test #46: backend_stress_7 ..............................................   Passed    0.02 sec
+      Start 47: backend_preview_check
+47/47 Test #47: backend_preview_check .........................................   Passed    0.03 sec
+
+100% tests passed, 0 tests failed out of 47
+
+Total Test time (real) =  22.92 sec
+
+backend_check_5
+FD degree=5 mode=0 variable=0 pieces=1 error=2.04797e-11
+FD degree=5 mode=0 variable=0 pieces=5 error=4.22033e-09
+FD degree=5 mode=0 variable=1 pieces=1 error=1.91795e-10
+FD degree=5 mode=0 variable=1 pieces=5 error=8.45527e-09
+FD degree=5 mode=1 variable=0 pieces=1 error=3.65571e-11
+FD degree=5 mode=1 variable=0 pieces=5 error=6.60517e-09
+FD degree=5 mode=1 variable=1 pieces=1 error=1.64811e-10
+FD degree=5 mode=1 variable=1 pieces=5 error=3.14165e-09
+FD degree=5 mode=2 variable=0 pieces=1 error=3.65571e-11
+FD degree=5 mode=2 variable=0 pieces=5 error=6.60517e-09
+FD degree=5 mode=2 variable=1 pieces=1 error=1.64811e-10
+FD degree=5 mode=2 variable=1 pieces=5 error=3.14165e-09
+
+backend_check_7
+FD degree=7 mode=0 variable=0 pieces=1 error=2.70209e-10
+FD degree=7 mode=0 variable=0 pieces=5 error=2.7607e-09
+FD degree=7 mode=0 variable=1 pieces=1 error=3.2692e-09
+FD degree=7 mode=0 variable=1 pieces=5 error=5.13849e-09
+FD degree=7 mode=1 variable=0 pieces=1 error=6.11845e-11
+FD degree=7 mode=1 variable=0 pieces=5 error=2.5919e-09
+FD degree=7 mode=1 variable=1 pieces=1 error=2.76153e-09
+FD degree=7 mode=1 variable=1 pieces=5 error=4.88925e-09
+FD degree=7 mode=2 variable=0 pieces=1 error=6.11845e-11
+FD degree=7 mode=2 variable=0 pieces=5 error=2.5919e-09
+FD degree=7 mode=2 variable=1 pieces=1 error=2.76153e-09
+FD degree=7 mode=2 variable=1 pieces=5 error=4.88925e-09
+
+nubs_check_5
+degree,pieces,uniform,dense,continuity,linear_fd,sampled_fd,energy_fd
+5,1,1,7.06057e-16,0,4.98573e-12,5.10209e-11,3.17517e-11
+5,1,0,4.16415e-16,0,1.83531e-12,7.10922e-11,4.5183e-11
+5,2,1,1.95801e-16,5.55247e-15,1.8349e-12,1.33806e-11,1.01457e-11
+5,2,0,3.06318e-16,4.68964e-15,2.505e-11,6.1395e-10,1.21678e-10
+5,3,1,5.64989e-16,3.65596e-15,3.25922e-12,8.38357e-12,1.07673e-11
+5,3,0,4.62597e-16,2.36604e-15,2.74823e-12,9.14257e-12,1.16674e-11
+5,4,1,2.60537e-16,3.78126e-15,1.05609e-12,8.23868e-12,9.34166e-12
+5,4,0,4.54659e-16,5.27838e-15,2.29603e-12,7.92095e-12,1.13905e-11
+5,5,1,5.4888e-16,2.56562e-15,1.01664e-12,1.34907e-11,1.37203e-11
+5,5,0,7.77156e-16,3.35287e-14,2.21427e-11,1.31222e-11,1.4268e-11
+5,8,1,6.38682e-16,5.90975e-15,2.06963e-12,9.8183e-12,1.1531e-11
+5,8,0,6.4535e-16,4.96125e-15,5.95882e-12,2.49837e-11,2.14277e-11
+5,13,1,5.81317e-16,4.55191e-15,1.91849e-12,1.62714e-11,1.87049e-11
+5,13,0,5.07749e-16,3.44155e-15,4.52263e-12,1.37819e-11,1.24535e-11
+
+nubs_check_7
+degree,pieces,uniform,dense,continuity,linear_fd,sampled_fd,energy_fd
+7,1,1,1.70769e-16,0,8.84169e-13,8.90587e-11,5.89378e-11
+7,1,0,3.69737e-16,0,7.44119e-13,1.00549e-10,6.57999e-11
+7,2,1,1.08161e-16,3.41041e-14,4.69592e-12,4.03505e-11,2.01893e-11
+7,2,0,4.69013e-16,2.56019e-14,2.82911e-12,4.46385e-11,2.13706e-11
+7,3,1,3.24776e-16,7.64294e-15,2.96945e-11,2.76607e-11,2.35882e-11
+7,3,0,5.34595e-16,3.57492e-14,1.921e-12,3.63432e-11,1.33955e-11
+7,4,1,7.31698e-16,2.09006e-14,1.48063e-12,2.48e-11,2.47988e-11
+7,4,0,7.81644e-16,3.43585e-14,1.12772e-12,4.79068e-11,3.41164e-11
+7,5,1,5.14891e-16,1.92254e-14,4.65971e-12,5.50313e-11,3.7763e-11
+7,5,0,1.03878e-15,2.28706e-14,1.23222e-11,1.6367e-10,1.13896e-10
+7,8,1,6.70297e-16,8.52039e-15,1.41105e-11,3.09938e-11,3.391e-11
+7,8,0,1.43417e-15,3.57144e-14,4.75834e-11,5.46087e-10,6.35421e-10
+7,13,1,9.554e-16,1.7234e-14,5.07644e-12,6.17571e-11,2.91095e-11
+7,13,0,1.27859e-15,2.06039e-14,1.11335e-11,1.29282e-10,1.10311e-10
+
+navigation_check
+exit_gradient_error=3.43817e-10
+fork_gradient_error=8.63647e-09

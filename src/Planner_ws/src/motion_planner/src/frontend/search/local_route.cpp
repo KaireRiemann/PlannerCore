@@ -102,7 +102,7 @@ bool trace(const MapView &map, const Query &query, const Position &start, const 
 
     // 每次只延伸已知空间，只有真实目标连接成功才允许结束任务。
     while (!pending.empty() && route.expanded < options.nodes) {
-        if (Clock::now() >= deadline) {
+        if (options.cancelled() || Clock::now() >= deadline) {
             break;
         }
         const GridIndex current = pending.top().index;

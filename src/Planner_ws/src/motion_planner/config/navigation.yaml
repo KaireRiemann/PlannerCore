@@ -24,6 +24,8 @@ tolerance_m_s: 0.10
 tracking_m: 0.25
 # 每轮引导和常规后端预算。跨通道切换需要相对物理代价改善。
 # 试探与精修共享 L-BFGS 历史，全作业含恢复重试。
+variable_exit: true
+incremental_schedule: true
 pilot_steps: 16
 polish_steps: 56
 job_solve_limit: 4

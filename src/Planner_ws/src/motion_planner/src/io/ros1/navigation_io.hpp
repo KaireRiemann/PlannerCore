@@ -2,6 +2,7 @@
 
 #include "runtime/navigation.hpp"
 #include <ros/ros.h>
+#include <ros/callback_queue.h>
 #include <mutex>
 #include <geometry_msgs/PoseStamped.h>
 #include <std_srvs/SetBool.h>
@@ -9,7 +10,7 @@
 
 namespace motion_planner::navigation {
 
-/** 地图写线程只交付快照。目标、执行和诊断由独立单线程回调队列串行处理。 */
+/** 地图、监督和指令采样分别在不同队列，指令队列只读取已提交的不可变曲线。 */
 class Interface {
     const Settings settings_;
     Navigation controller_;
@@ -37,6 +38,21 @@ class Interface {
      */
     bool reset(std_srvs::Trigger::Request &request, std_srvs::Trigger::Response &response);
     ros::Publisher command_, status_, scene_;
+    ros::Subscriber feedback_;
+    std::mutex execution_mutex_;
+    Plan active_;
+    Plan brake_;
+    std::optional<State> terminal_;
+    double valid_until_s_ = 0;
+    double authorized_s_ = 0;
+    Clock::time_point lease_;
+    ros::CallbackQueue commands_;
+    ros::WallTimer sampler_;
+
+    /** @brief 专用队列采样已授权的主轨或到期停车分支，不等待规划、地图和绘图。
+     * @param event 墙钟触发事件，曲线相位使用当前绝对 ROS 秒。
+     */
+    void publishReference(const ros::WallTimerEvent &event);
     ros::WallTimer timer_;
     ros::Publisher cycles_;
     ros::Publisher channels_;
@@ -68,7 +84,7 @@ class Interface {
      * @return 服务处理成功时为真。
      */
     bool pause(std_srvs::SetBool::Request &request, std_srvs::SetBool::Response &response);
-    /** @brief 控制时钟推进和理想参考下发。
+    /** @brief 推进监督时钟并更新命令线程的时间授权。
      * @param event 单调调度事件，状态采样仍使用 ROS 时间。
      */
     void tick(const ros::WallTimerEvent &event);
@@ -84,6 +100,13 @@ public:
      * @param settings 世界系导航参数副本。
      */
     Interface(ros::NodeHandle &node, Settings settings);
+
+    /** @brief 获取由应用入口管理生命周期的命令队列。
+     * @return 仅借用至本对象析构，入口必须先停队列。
+     */
+    ros::CallbackQueue &commands() {
+        return commands_;
+    }
     /** @brief 原子交付最新不可变地图，要求同一地图、世界系与时间递增。
      * @param sample 由建图线程移动交付的地图和同步位姿，非法流抛异常。
      */

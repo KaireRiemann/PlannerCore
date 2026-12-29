@@ -20,6 +20,8 @@ constexpr double handoff_guard_s = 2.0 * control_period_s;
 
 struct Settings {
     SearchOptions search;
+    bool variable_exit = true;
+    bool incremental_schedule = true;
     int pilot_steps = 16;
     int polish_steps = 56;
     int job_solve_limit = 4;
@@ -142,6 +144,13 @@ struct Forecast {
     }
 };
 
+/** @brief 优化预备停车的分离时刻和停点，保留可行解析回退。
+ * @param job 冻结父轨和当前地图，switch_s 为允许分离的最早 ROS 秒。
+ * @param settings 本次导航硬限。
+ * @return 同父轨的完整已证停车分支，无法证明则为空。
+ */
+Plan prepareStop(const Request &job, const Settings &settings);
+
 struct Flight {
     using Polynomial = Eigen::Matrix<double, degree + 1, 3>;
     // 制动段的盒仅标识地图定义域，整条制动曲线须另行通过连续扫掠，不参与走廊复用。
@@ -158,6 +167,10 @@ struct Flight {
     int reused_edges = 0;
     int reused_boxes = 0;
     bool braking = false;
+    // 仅供调度，随提交冻结。最新地图上的放行仍由连续扫掠决定。
+    bool extra_clearance = false;
+    double exit_speed_m_s = 0;
+    bool optimized_stop = false;
     // 不可变的主动备份，不携带父轨引用。新地图重验后才允许将其锁为待切换制动。
     Plan prepared;
 
@@ -175,6 +188,12 @@ struct Flight {
      * @return 世界系 PVAJ，各列为米及其逐阶物理导数。
      */
     State evaluateOffset(double offset_s) const;
+
+    /** @brief 采样分离时刻的世界系 snap，单位 m/s⁴。
+     * @param offset_s 父轨相对秒，内部结点取右极限。
+     * @return 四阶导数，轨迹只读，可并发调用。
+     */
+    Position snap(double offset_s) const;
     /** @brief 按段采样估算切换点至终点的剩余弧长，仅用于择优，不作为安全判定。
      * @param switch_s 未来 ROS 绝对时间（秒），早于起点时取全程。
      * @return 剩余弧长估计值（米），超过终点时返回零。
@@ -256,6 +275,8 @@ struct Stages {
     int reconnected = 0;
     int feasible = 0;
     int backup_pieces = 0;
+    double exit_speed_m_s = 0;
+    bool optimized_stop = false;
     int comparisons = 0;
     int reroutes = 0;
     int pruned = 0;
@@ -273,7 +294,8 @@ struct Stages {
             }
         }
         const double sum = reuse_ms + search_ms + corridor_ms + guide_ms + solve_ms + verify_ms + backup_ms;
-        return std::isfinite(sum + selection_ms) && selection_ms >= 0 && candidates >= 0 &&
+        return std::isfinite(exit_speed_m_s) && exit_speed_m_s >= 0 &&
+               std::isfinite(sum + selection_ms) && selection_ms >= 0 && candidates >= 0 &&
                (!kept_after_failure || carry_verified) && warm_solves >= 0 && warm_solves <= solves &&
                shared_regions >= 0 && feasible >= 0 && feasible <= solves && reuse_ms >= 0 && search_ms >= 0 && corridor_ms >= 0 &&
                guide_ms >= 0 && solve_ms >= 0 && verify_ms >= 0 &&

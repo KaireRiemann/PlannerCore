@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cases.hpp"
-#include "optimization/solver/verified.hpp"
+#include "optimization/solver/preconditioner.hpp"
 
 namespace motion_planner::optimization::comparison {
 
@@ -81,7 +81,7 @@ inline bool checkMetric() {
     if (detail::direction(current, negative, history) != -current.gradient) {
         return false;
     }
-    SolveOptions invalid;
+    ExperimentOptions invalid;
     invalid.metric.relative_shift = 0.0;
     if (invalid.isValid()) {
         return false;
@@ -94,16 +94,16 @@ inline bool checkMetric() {
         if (!checkSpatialMetric(form)) {
             return false;
         }
-        SolveOptions options;
+        ExperimentOptions options;
         options.metric.form = form;
         options.metric.mode = MetricMode::SpatialAndTime;
-        const auto result = VerifiedSolver<degree>(soft, hard, options).solve();
+        const auto result = ExperimentSolver<degree>(soft, hard, options).solve();
         if (!result.isValid() || result.metric.builds == 0 || result.metric.fallbacks != 0
             || result.metric.attempts < result.iterations) {
             return false;
         }
     }
-    const auto scalar = VerifiedSolver<degree>(soft, hard, SolveOptions{}).solve();
+    const auto scalar = ExperimentSolver<degree>(soft, hard, ExperimentOptions{}).solve();
     return scalar.isValid() && scalar.metric.attempts == 0;
 }
 

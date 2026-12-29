@@ -101,6 +101,10 @@ private:
     bool smallStep(const Variables &state, const Breakdown &report, const Policy &limits) const {
         const auto relative = (state.durations_s - previous_.durations_s).array().abs()
             / previous_.durations_s.array();
+        if (state.boundary.size() && (state.boundary - previous_.boundary).cwiseAbs().maxCoeff()
+            > config_.relative_duration) {
+            return false;
+        }
         if (relative.maxCoeff() > config_.relative_duration) {
             return false;
         }

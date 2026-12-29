@@ -3,7 +3,7 @@
 #include "optimization/cost/objective.hpp"
 #include "optimization/geometry/verify.hpp"
 #include "optimization/solver/termination.hpp"
-#include "optimization/solver/preconditioner.hpp"
+#include <type_traits>
 
 namespace motion_planner::optimization {
 
@@ -26,7 +26,6 @@ struct Refinement {
 struct SolveOptions {
     std::optional<Refinement> refinement;
     Budget budget;
-    MetricOptions metric;
     Conditioning scales;
     Stability stability;
     Timing timing = Timing::Preserve;
@@ -36,17 +35,31 @@ struct SolveOptions {
     std::optional<QualityGoal> goal;
     bool allow_stable_exit = true;
     bool allow_stretch = true;
+    bool first_feasible = false;
 
     /** @brief 校验初始时间分配、搜索和硬验证选项。
      * @return 所有预算、物理尺度及可选目标合法时为真。
      */
     bool isValid() const {
-        return (!refinement || refinement->isValid()) && budget.isValid() && metric.isValid() && scales.isValid() && stability.isValid()
+        return (!refinement || refinement->isValid()) && budget.isValid() && scales.isValid() && stability.isValid()
             && (timing == Timing::Preserve || timing == Timing::ArcIfShorter)
             && minimum_s > 0.0 && std::isfinite(minimum_s)
             && cruise_fraction > 0.0 && cruise_fraction <= 1.0
             && verification_depth >= 0 && verification_depth <= maximum_verification_depth
             && (!goal || goal->isValid());
+    }
+};
+
+struct MetricStats {
+    int attempts = 0;
+    int builds = 0;
+    int fallbacks = 0;
+
+    /** @brief 检查单次求解的度量工作量。
+     * @return 每次方向至多组装一次、回退一次时为真。
+     */
+    bool isValid() const {
+        return builds >= 0 && fallbacks >= 0 && builds <= attempts && fallbacks <= attempts;
     }
 };
 
@@ -87,14 +100,24 @@ struct VerifiedResult {
 };
 
 /** 固定一个请求的优化和硬约束副本。每个实例串行使用，回调外部数据须在整个求解期间冻结。 */
-template<int Degree>
+template<int Degree, class Options = SolveOptions>
 class VerifiedSolver {
     using Request = Problem<Degree>;
     using Curve = typename Request::Curve;
+    /** @brief 硬问题统一定义边界及其微分，避免优化、验证和交付三者使用不同映射。
+     * @param soft 带软罚项和引导的独立副本。
+     * @param hard 交付时使用的冻结边界定义。
+     * @return 使用同一端点生成规则的优化请求，变量维度冲突由构造函数拒绝。
+     */
+    static Request bindBoundary(Request soft, const Request &hard) {
+        soft.boundary = hard.boundary;
+        return soft;
+    }
+
+    Request soft_;
     Objective<Degree> objective_;
     Request hard_;
-    SolveOptions options_;
-    Request soft_;
+    Options options_;
     typename Curve::Gradient gradient_;
     Variables state_;
     Breakdown terms_;
@@ -105,9 +128,9 @@ class VerifiedSolver {
      * @return 已加权目标，非法试探向线搜索抛出异常。
      */
     double evaluate(const Decision &physical, Decision &gradient) {
-        unpack(physical, hard_.guide.durations_s.size(), state_);
+        unpack(physical, hard_.guide.durations_s.size(), state_, soft_.guide.boundary.size());
         terms_ = objective_.evaluate(state_, gradient_);
-        pack(gradient_.durations, gradient_.points, gradient);
+        pack(gradient_.durations, gradient_.points, gradient, objective_.boundaryGradient());
         return terms_.total();
     }
 
@@ -230,7 +253,7 @@ class VerifiedSolver {
     bool preserve(const Variables &seed, VerifiedResult &result) {
         Decision physical;
         Decision gradient;
-        pack(seed.durations_s, seed.points_m, physical);
+        pack(seed.durations_s, seed.points_m, physical, seed.boundary);
         ++result.evaluations;
         try {
             result.first_cost = evaluate(physical, gradient);
@@ -248,13 +271,16 @@ class VerifiedSolver {
 public:
     /** @brief 分开冻结优化请求和硬限制，禁止混用端点与网格维度。
      * @param soft 包含软余量和权重的请求。
-     * @param hard 原始走廊与物理硬限，验证不依赖软罚权。
+     * @param hard 边界映射及直接代价、原始走廊与物理硬限，验证不依赖软罚权。
      * @param options 预条件、时长下界、独立预算和可选质量要求，非法时抛参数异常。
      */
-    VerifiedSolver(const Request &soft, const Request &hard, const SolveOptions &options)
-        : objective_(soft), hard_(hard), options_(options), soft_(soft) {
+    VerifiedSolver(const Request &soft, const Request &hard, const Options &options)
+        : soft_(bindBoundary(soft, hard)), objective_(soft_), hard_(hard), options_(options) {
         if (!options.isValid() || !hard.isValid() || soft.head != hard.head || soft.tail != hard.tail
-            || soft.guide.durations_s.size() != hard.guide.durations_s.size()) {
+            || soft.guide.durations_s.size() != hard.guide.durations_s.size()
+            || soft.guide.boundary.size() != hard.guide.boundary.size()
+            || bool(soft.boundary) != bool(hard.boundary)
+            || (soft.boundary && (!std::is_same_v<Options, SolveOptions> || options.timing != Timing::Preserve))) {
             throw std::invalid_argument("incompatible offline verification request");
         }
     }
@@ -309,7 +335,7 @@ public:
             const bool clear = inspect && consider(step.iterations, !result.used_arc && step.iterations == 0,
                                                    target, result);
             const bool stable = window.append(step, state_, terms_, hard_.policy, clear);
-            if ((target && clear) || (clear && tryStretch(step, remaining, result))) {
+            if (clear && (options_.first_feasible || target || tryStretch(step, remaining, result))) {
                 return Stop::Target;
             }
             // 只在已有独立硬证时截断低收益精修。首次获证较晚时仍保留该点。
@@ -336,13 +362,10 @@ public:
             return evaluate(point, gradient);
         };
 
-        // 只在主目标的接受点更新逆度量，质量拉伸使用独立工作区，不污染这里的网格。
-        EnergyInverse<Degree> metric(options_.metric, soft_.policy.weights);
+        // 只有离线实验显式注入非标量度量，在线不实例化 Hessian。
         InitialInverse inverse;
-        if (options_.metric.mode != MetricMode::Scalar) {
-            inverse = [&](const Solution &step, const Decision &input) {
-                return metric.apply(objective_.curve(), coordinates, step, input, result.metric);
-            };
+        if constexpr (!std::is_same_v<Options, SolveOptions>) {
+            inverse = options_.makeInverse(objective_, coordinates, soft_.policy.weights, result.metric);
         }
         const auto solution = minimize(coordinates, initial, remaining, objective, accepted, inverse);
         result.iterations = solution.iterations;

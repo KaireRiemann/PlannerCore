@@ -40,9 +40,10 @@ Differential tracking(const Sample &point) {
 
 /** @brief 检验全部无量纲坐标、物理时钟、事件和复合目标。
  * @param mode 稠密、固定叶集或分层模式。
+ * @param vary 是否对两端状态、时长耦合及直接边界代价共同差分。
  * @param pieces 测试段数。
  */
-void differentiate(Mode mode, Index pieces) {
+void differentiate(Mode mode, Index pieces, bool vary = false) {
     auto problem = zigzag(pieces, 0.47);
     problem.policy.mode = mode;
     problem.policy.soft_margin_m = 0.04;
@@ -53,10 +54,27 @@ void differentiate(Mode mode, Index pieces) {
     problem.integrals.push_back(arcLength(2.0, problem.policy.speed_m_s));
     problem.events.push_back({problem.guide.durations_s.sum() * 0.76, tracking});
 
+    if (vary) {
+        enum Coordinate { Shift, Exit, Count };
+        problem.guide.boundary = Decision::Zero(Count);
+        problem.boundary = [](double duration_s, const Decision &extra, BoundaryJet<degree> &jet) {
+            const Vector axis = Vector(1, -2, 3).normalized();
+            const double phase = duration_s + extra(Shift);
+            jet.value.head.col(Position) += std::sin(phase) * axis;
+            jet.value.tail.col(Velocity) += extra(Exit) * axis;
+            jet.value.cost = extra.squaredNorm();
+            jet.columns[Shift].head.col(Position) = std::cos(phase) * axis;
+            jet.duration.head = jet.columns[Shift].head;
+            jet.columns[Exit].tail.col(Velocity) = axis;
+            jet.columns[Shift].cost = 2 * extra(Shift);
+            jet.columns[Exit].cost = 2 * extra(Exit);
+        };
+    }
+
     // 正负时间坐标都离开零点，内点也偏离正则中心。
     Backend<degree> backend(problem, minimum_s, scale_m);
     Coordinates map(problem.guide, minimum_s, scale_m);
-    const Decision decision = Decision::LinSpaced(pieces + problem.guide.points_m.size(), -0.07, 0.09);
+    const Decision decision = Decision::LinSpaced(pieces + problem.guide.points_m.size() + problem.guide.boundary.size(), -0.07, 0.09);
     Decision physical;
     Decision diagonal;
     Decision gradient;
@@ -67,7 +85,7 @@ void differentiate(Mode mode, Index pieces) {
     evaluate(decision);
     const Decision analytic = gradient.cwiseProduct(diagonal);
     Variables seed;
-    unpack(physical, pieces, seed);
+    unpack(physical, pieces, seed, problem.guide.boundary.size());
     require(map.encode(seed).isApprox(decision, 1e-12), "coordinate inverse");
 
     // 中心差分直接穿过生成、泛函、伴随和时间映射。
@@ -84,7 +102,7 @@ void differentiate(Mode mode, Index pieces) {
         worst = std::max(worst, error);
     }
     std::cout << "FD degree=" << degree << " mode=" << static_cast<int>(mode)
-              << " pieces=" << pieces << " error=" << worst << std::endl;
+              << " variable=" << vary << " pieces=" << pieces << " error=" << worst << std::endl;
     require(worst < tolerance, "coordinate finite difference");
 }
 
@@ -176,6 +194,8 @@ int main(int argc, char **argv) {
         for (Mode mode : {Mode::Dense, Mode::FullHull, Mode::Hierarchical}) {
             differentiate(mode, 1);
             differentiate(mode, 5);
+            differentiate(mode, 1, true);
+            differentiate(mode, 5, true);
         }
         compareTrees();
         solveCases();

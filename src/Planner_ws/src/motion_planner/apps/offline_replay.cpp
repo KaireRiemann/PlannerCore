@@ -2,7 +2,7 @@
 #include "config/replay_options.hpp"
 #include "io/offline/forest.hpp"
 #include "optimization/geometry/verify.hpp"
-#include "optimization/solver/verified.hpp"
+#include "optimization/solver/preconditioner.hpp"
 #include "optimization/parameterization/guide.hpp"
 #include <iomanip>
 #include <iostream>
@@ -21,13 +21,13 @@ int replay(const std::string &path, Mode mode, const std::string &source, const 
         throw std::invalid_argument("expected guide or path");
     }
     constexpr int degree = BACKEND_DEGREE;
-    SolveOptions options;
+    ExperimentOptions options;
     options.metric = metric;
     auto policy = replayPolicy<degree>();
     policy.mode = mode;
     const auto hard = readForest<degree>(path, policy);
     const auto request = reserveForReplay(hard);
-    VerifiedSolver<degree> backend(request, hard, options);
+    ExperimentSolver<degree> backend(request, hard, options);
     // 按显式来源决定物理初值。重分配失败时拒绝静默切换输入语义。
     std::optional<Variables> initial;
     if (source == "path") {

@@ -16,6 +16,11 @@ struct Cycle {
     int reused_proofs = 0;
     double safety_ms = 0.0;
     double reserve_ms = 0.0;
+    bool skipped = false;
+    double rolling_worker_ms = 0;
+    double rolling_ms = 0.0;
+    bool refreshed = false;
+    bool preempted = false;
 
     /** @brief 检查各阶段计时及作业标签。
      * @return 时间有限，预警作业来自执行轨且后台结果有效时为真。
@@ -83,9 +88,35 @@ class Navigation {
     Settings settings_;
     Status status_;
     std::future<Result> job_;
+    std::future<Result> retired_;
+    std::shared_ptr<std::atomic_bool> cancellation_;
+    struct TimedStop {
+        Plan flight;
+        double worker_ms = 0;
+    };
+    std::future<TimedStop> rolling_;
+    Plan standby_;
+    Clock::time_point launched_;
+    double next_backup_s_ = 0;
+    Plan previous_flight_;
+    double odom_s_ = 0;
+    Position measured_m_ = Position::Zero();
+
+    /** @brief 取消过期作业，空闲时移入唯一回收槽，避免析构阻塞安全调度。 */
+    void interrupt();
+    /** @brief 提前补充将过期的停车机会，只有父序号和最新地图一致才允许使用。
+     * @param now_s 监督时刻，绝对 ROS 秒。
+     */
+    void refreshBackup(double now_s);
+    /** @brief 对同一任务的普通局部轨按进展、续航与地图事件调度。
+     * @param active 已提交执行轨，调用时目标存在且仍能接续。
+     * @param switch_s 公共接续时刻，ROS 秒。
+     * @return 仅可延后普通优化时为真，不能跳过执行复核。
+     */
+    bool deferRenewal(const Flight &active, double switch_s) const;
     Sample last_;
     ChannelMemory memory_;
-    double explore_after_s_ = 0;
+    std::optional<Position> anchor_m_;
     bool opening_ = false;
     std::optional<double> terminal_s_;
 
@@ -158,6 +189,12 @@ public:
      * @param settings 已验证的独立参数副本，不合法时抛异常。
      */
     explicit Navigation(Settings settings);
+    /** @brief 独立缓存最新世界系实测位置，监督线程串行调用。
+     * @param stamp_s 里程计采样 ROS 秒，丢弃乱序和非有限值。
+     * @param position_m 世界系米制位置，只借用至返回。
+     */
+    void observe(double stamp_s, const Position &position_m);
+
     /** @brief 设置或替换导航目标。已到达后同点可重发，故障锁定期间拒绝新任务。
      * @param goal_m 世界系目标，米，必须有限。
      */

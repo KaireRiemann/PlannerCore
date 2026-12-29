@@ -19,7 +19,7 @@ std::optional<Route> tail(const Request &job, const SearchOptions &options, cons
     const auto start = Clock::now();
     auto path = search(map, query, start_m, job.goal_m, options, job.deadline);
     stages.search_ms += elapsedMs(start);
-    if (!path || !path->isValid() || Clock::now() >= job.deadline) {
+    if (!path || !path->isValid() || options.cancelled() || Clock::now() >= job.deadline) {
         return std::nullopt;
     }
 
@@ -63,7 +63,7 @@ Prefix continuation(const Request &job, const Settings &settings, Query query) {
             continue;
         }
         const double available_m = std::min(settings.search.edge_m, limit_m - prefix.length_m);
-        if (available_m < min_edge_m || Clock::now() >= job.deadline) {
+        if (available_m < min_edge_m || settings.search.cancelled() || Clock::now() >= job.deadline) {
             break;
         }
 
@@ -267,7 +267,7 @@ std::optional<Route> reconnect(const Request &job, const Settings &settings, con
     route.final = passage.route.final;
     route.raw_m.push_back(start);
     for (std::size_t next = path.size() - 1; next > 0; --next) {
-        if (Clock::now() >= job.deadline) {
+        if (settings.search.cancelled() || Clock::now() >= job.deadline) {
             return std::nullopt;
         }
         const double distance_m = (path[next] - start).norm();
@@ -371,7 +371,7 @@ std::vector<Branch> branches(const Request &job, const Settings &settings,
     if (settings.channel_limit > 1 && (explore || pool.empty() || job.refine_final)) {
         const auto begin = Clock::now();
         for (const auto &passage : job.memory.paths) {
-            if (Clock::now() >= job.deadline || static_cast<int>(pool.size()) >= settings.channel_limit) {
+            if (settings.search.cancelled() || Clock::now() >= job.deadline || static_cast<int>(pool.size()) >= settings.channel_limit) {
                 break;
             }
             auto route = reconnect(job, settings, passage);
@@ -384,7 +384,7 @@ std::vector<Branch> branches(const Request &job, const Settings &settings,
         }
         stages.search_ms += elapsedMs(begin);
     }
-    if (!prefix.regions.empty() && explore && Clock::now() < job.deadline) {
+    if (!prefix.regions.empty() && explore && !settings.search.cancelled() && Clock::now() < job.deadline) {
         auto comparison = settings;
         if (local) {
             comparison.search_margin_m = 0;
@@ -395,20 +395,20 @@ std::vector<Branch> branches(const Request &job, const Settings &settings,
     // 在原走廊末端接不通或遇到风险时，从分叉前的最后一个旧结点补搜。
     // 被截掉的旧时长不参与新引导，未改变部分继续使用真实 PVAJ 和物理时长。
     const bool blocked_tail = pool.empty() || job.reuse_until_s || winding;
-    if (explore && blocked_tail && prefix.regions.size() > 1 && Clock::now() < job.deadline) {
+    if (explore && blocked_tail && prefix.regions.size() > 1 && !settings.search.cancelled() && Clock::now() < job.deadline) {
         Prefix shorter = prefix;
         alignPrefix(shorter, prefix.points_m, job);
         append(shorter, settings);
     }
 
     // 每条新路径只改变发现代价，按物理长度和方向重新评价。无额外余量时仍保留机体。
-    if (pool.empty() && Clock::now() < job.deadline) {
+    if (pool.empty() && !settings.search.cancelled() && Clock::now() < job.deadline) {
         auto physical = settings;
         physical.search_margin_m = 0;
         append(direct, physical);
     }
     for (int attempt = 1; explore && attempt < settings.channel_limit && !pool.empty(); ++attempt) {
-        if (!needs_search() || Clock::now() >= job.deadline || static_cast<int>(pool.size()) >= settings.channel_limit) {
+        if (!needs_search() || settings.search.cancelled() || Clock::now() >= job.deadline || static_cast<int>(pool.size()) >= settings.channel_limit) {
             break;
         }
         // 每轮叠加最近一条引导；重复命中同一路时逐步增加其探索惩罚。
@@ -496,7 +496,7 @@ bool inflateBranch(const Request &job, const Settings &settings, Branch &branch,
     Route tail;
     tail.guide_m.push_back(branch.prefix.points_m.back());
     for (std::size_t edge = branch.prefix.regions.size(); edge + 1 < route.guide_m.size(); ++edge) {
-        if (Clock::now() >= job.deadline) {
+        if (settings.search.cancelled() || Clock::now() >= job.deadline) {
             return false;
         }
         const auto &from = route.guide_m[edge];

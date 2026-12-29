@@ -120,6 +120,9 @@ def summarize(events):
     groups = [(jobs, ("reuse_ms", "search_ms", "corridor_ms", "guide_ms", "solve_ms", "verify_ms",
                       "backup_ms", "selection_ms", "worker_ms", "iterations")),
               (reviews, ("safety_ms", "controller_ms")),
+              ([event for event in jobs if event.exit_speed_m_s > 0], ("exit_speed_m_s",)),
+              ([event for event in events if event.rolling_latency_ms > 0],
+               ("rolling_worker_ms", "rolling_latency_ms")),
               ([event for event in reviews if event.reserve_ms > 0], ("reserve_ms",)),
               (list(scans.values()), ("mapping_ms", "snapshot_ms", "map_age_ms")),
               ([event for event in jobs if event.outcome == "READY"], ("guide_length_m", "reused_m"))]
@@ -137,9 +140,42 @@ def summarize(events):
                             "carry_verified", "kept_after_failure")}
     frontend["multiple_solved"] = sum(event.solves > 1 for event in jobs)
     frontend["multiple_feasible"] = sum(event.feasible > 1 for event in jobs)
-    return dict(metrics=metrics, frontend=frontend, outcomes=Counter(event.outcome for event in jobs),
+    scheduling = {key: sum(getattr(event, key) for event in events)
+                  for key in ("skipped", "refreshed", "preempted", "optimized_stop")}
+    return dict(metrics=metrics, frontend=frontend, scheduling=scheduling, outcomes=Counter(event.outcome for event in jobs),
                 replans=Counter(event.outcome for event in jobs if event.replan),
                 prepared=Counter(event.backup_pieces for event in jobs if event.outcome == "READY"))
+
+
+def save_cycles(cycles, cycles_path):
+    """@brief 任务结束或异常时导出已收取的规划阶段与候选，失败样本保留原异常。
+    @param cycles 订阅回调按到达顺序写入的遥测队列，调用方独占消费。
+    @param cycles_path 可选的周期 CSV 路径，候选明细保存在同目录。
+    @return 本次从队列取出的消息，未收到遥测时为空列表。
+    """
+    # 先保存原始遥测，汇总时避免重复计算同一版本的建图时间。
+    events = []
+    while not cycles.empty():
+        events.append(cycles.get_nowait())
+    if cycles_path and events:
+        fields = [key for key in events[0].__slots__ if key not in ("header", "trials")]
+        with Path(cycles_path).open("w", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(["stamp_ns"] + fields)
+            for event in events:
+                writer.writerow([event.header.stamp.to_nsec()] + [getattr(event, key) for key in fields])
+        # 逐候选独立输出，保留作业时戳，防止累计接受步被误读为单次求解。
+        with Path(cycles_path).with_suffix(".trials.csv").open("w", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(["stamp_ns", "source", "pieces", "steps", "evaluations", "stop",
+                             "first_clear", "best_step", "certified", "selected", "solve_ms"])
+            for event in events:
+                for trial in event.trials:
+                    writer.writerow([event.header.stamp.to_nsec(), trial.source, trial.pieces, trial.steps,
+                                     trial.evaluations, trial.stop, next(iter(trial.first_clear), None),
+                                     next(iter(trial.best_step), None), trial.certified, trial.selected,
+                                     trial.solve_ms])
+    return events
 
 
 def run(goals=GOALS_M, cycles_path=None, planar=False, hover_s=0.0):
@@ -176,47 +212,27 @@ def run(goals=GOALS_M, cycles_path=None, planar=False, hover_s=0.0):
                 "emergencies", "revoked", "reused_plans", "reused_edges", "reused_boxes", "rejected", "channel_switches")
     continuity = ("max_position_error_m", "max_velocity_error_m_s", "max_acceleration_error_m_s2",
                   "max_jerk_error_m_s3")
-    for generation, target_m in enumerate(goals, start=1):
-        if generation > 1 and hover_s > 0:
-            rospy.sleep(hover_s)
-        previous = status
-        arrival = visit(publisher, reports, samples, generation, target_m)
-        if not arrival.is_valid():
-            raise RuntimeError("invalid arrival measurements")
-        positions = arrival.positions
-        status = arrival.status
-        leg = arrival.summary
-        distance_m = clearance(scene, positions)
-        if distance_m <= extent_m or status.max_join_error > 1e-7:
-            raise RuntimeError(f"clearance or continuity failed at goal {generation}")
-        leg.update({key: getattr(status, key) - getattr(previous, key) for key in counters})
-        leg.update(goal_m=target_m, generation=status.generation, sequence=status.sequence,
-                   min_clearance_lower_m=distance_m, direct_lower_m=clearance(scene, [positions[0], target_m]),
-                   max_join_error=status.max_join_error)
-        results.append(leg)
-
-    # 先保存原始遥测，汇总时避免重复计算同一版本的建图时间。
-    events = []
-    while not cycles.empty():
-        events.append(cycles.get_nowait())
-    if cycles_path and events:
-        fields = [key for key in events[0].__slots__ if key not in ("header", "trials")]
-        with Path(cycles_path).open("w", newline="") as output:
-            writer = csv.writer(output)
-            writer.writerow(["stamp_ns"] + fields)
-            for event in events:
-                writer.writerow([event.header.stamp.to_nsec()] + [getattr(event, key) for key in fields])
-        # 逐候选独立输出，保留作业时戳，防止累计接受步被误读为单次求解。
-        with Path(cycles_path).with_suffix(".trials.csv").open("w", newline="") as output:
-            writer = csv.writer(output)
-            writer.writerow(["stamp_ns", "source", "pieces", "steps", "evaluations", "stop",
-                             "first_clear", "best_step", "certified", "selected", "solve_ms"])
-            for event in events:
-                for trial in event.trials:
-                    writer.writerow([event.header.stamp.to_nsec(), trial.source, trial.pieces, trial.steps,
-                                     trial.evaluations, trial.stop, next(iter(trial.first_clear), None),
-                                     next(iter(trial.best_step), None), trial.certified, trial.selected,
-                                     trial.solve_ms])
+    try:
+        for generation, target_m in enumerate(goals, start=1):
+            if generation > 1 and hover_s > 0:
+                rospy.sleep(hover_s)
+            previous = status
+            arrival = visit(publisher, reports, samples, generation, target_m)
+            if not arrival.is_valid():
+                raise RuntimeError("invalid arrival measurements")
+            positions = arrival.positions
+            status = arrival.status
+            leg = arrival.summary
+            distance_m = clearance(scene, positions)
+            if distance_m <= extent_m or status.max_join_error > 1e-7:
+                raise RuntimeError(f"clearance or continuity failed at goal {generation}")
+            leg.update({key: getattr(status, key) - getattr(previous, key) for key in counters})
+            leg.update(goal_m=target_m, generation=status.generation, sequence=status.sequence,
+                       min_clearance_lower_m=distance_m, direct_lower_m=clearance(scene, [positions[0], target_m]),
+                       max_join_error=status.max_join_error)
+            results.append(leg)
+    finally:
+        events = save_cycles(cycles, cycles_path)
     return dict(legs=results, continuity={key: getattr(status, key) for key in continuity},
                 telemetry=summarize(events))
 

@@ -1,7 +1,7 @@
 #include "native_solver.hpp"
 #include "config/replay_options.hpp"
 #include "optimization/parameterization/guide.hpp"
-#include "optimization/solver/verified.hpp"
+#include "optimization/solver/preconditioner.hpp"
 #include <iomanip>
 #include <iostream>
 
@@ -61,8 +61,8 @@ struct Trial {
  * @param goal 显式要求，空时由物理稳定性判据停止。
  * @return 一次独立求解的选项。
  */
-SolveOptions configure(Method method, const std::optional<QualityGoal> &goal) {
-    SolveOptions options;
+ExperimentOptions configure(Method method, const std::optional<QualityGoal> &goal) {
+    ExperimentOptions options;
     options.goal = goal;
     if (method == Method::Coupled || method == Method::Cached || method == Method::Partial) {
         const auto full = method == Method::Coupled ? "coupled" : "coupled_cached";
@@ -135,7 +135,7 @@ Outcome solve(const Request &soft, const Request &hard, const Trial &trial, cons
     auto options = configure(trial.method, goal);
     options.budget.iterations = budget.iterations;
     options.budget.evaluations = budget.evaluations;
-    VerifiedSolver<degree> solver(soft, hard, options);
+    ExperimentSolver<degree> solver(soft, hard, options);
     const auto result = trial.method == Method::Path
         ? solver.solve(retimePolyline(soft, options.minimum_s, options.cruise_fraction).value()) : solver.solve();
     if (!result.isValid()) {
@@ -369,7 +369,7 @@ int main(int argc, char **argv) {
             }
             // 从几何路径独立分配一次，各方法共用完全相同的物理初值，计时不含路径转换。
             auto geometric = problem;
-            const SolveOptions defaults;
+            const ExperimentOptions defaults;
             geometric.guide = retimePolyline(reserveForReplay(problem), defaults.minimum_s,
                                              defaults.cruise_fraction).value();
             return benchmark("path_" + label, geometric, rounds, suite) && passed;

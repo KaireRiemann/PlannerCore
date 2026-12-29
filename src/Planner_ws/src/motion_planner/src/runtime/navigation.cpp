@@ -10,13 +10,31 @@ Navigation::Navigation(Settings settings) : settings_(std::move(settings)) {
     }
 }
 
+void Navigation::observe(double stamp_s, const Position &position_m) {
+    if (std::isfinite(stamp_s) && stamp_s > odom_s_ && position_m.allFinite()) {
+        measured_m_ = position_m;
+        odom_s_ = stamp_s;
+    }
+}
+
+void Navigation::interrupt() {
+    if (!job_.valid()) {
+        return;
+    }
+    cancellation_->store(true, std::memory_order_relaxed);
+    discard_job_ = true;
+    if (!retired_.valid()) {
+        retired_ = std::move(job_);
+    }
+}
+
 void Navigation::invalidate() {
     memory_ = {};
-    explore_after_s_ = 0;
+    anchor_m_.reset();
     opening_ = false;
     status_.channels.clear();
     refresh_ = true;
-    discard_job_ = job_.valid();
+    interrupt();
     status_.scheduled.reset();
     inside_s_.reset();
     next_s_ = 0.0;
@@ -56,6 +74,7 @@ bool Navigation::resetFault(const Sample &sample, double now_s) {
     status_.backup.reset();
     paused_ = false;
     previous_s_ = now_s;
+    odom_s_ = 0;
     last_ = sample;
     status_.fault = FaultCause::None;
     status_.phase = Phase::WaitGoal;
@@ -81,6 +100,8 @@ void Navigation::revoke() {
         invalidate();
     }
     status_.executing.reset();
+    previous_flight_.reset();
+    standby_.reset();
     proof_map_.reset();
     terminal_s_.reset();
     status_.hazard.reset();
@@ -93,8 +114,6 @@ void Navigation::start(double now_s, bool refine_final) {
     request.memory = memory_;
     request.refine_final = refine_final;
     opening_ = false;
-    const double stride_s = settings_.search.edge_m / settings_.cruise_m_s;
-    explore_after_s_ = now_s + stride_s / 2;
     request.sample = last_;
     request.goal_m = *status_.goal_m;
     request.generation = status_.generation;
@@ -121,11 +140,15 @@ void Navigation::start(double now_s, bool refine_final) {
     } else {
         request.head.col(Location) = last_->position_m;
     }
+    anchor_m_ = request.head.col(Location);
     next_s_ = now_s + settings_.replan_s;
     discard_job_ = false;
     moving_job_ = static_cast<bool>(status_.executing);
     urgent_job_ = status_.hazard.has_value();
-    job_ = std::async(std::launch::async, plan, request, settings_);
+    cancellation_ = std::make_shared<std::atomic_bool>(false);
+    auto policy = settings_;
+    policy.search.cancellation = cancellation_;
+    job_ = std::async(std::launch::async, plan, std::move(request), std::move(policy));
 }
 
 bool Navigation::canResume(const Plan &candidate, double now_s) const {
@@ -143,6 +166,10 @@ bool Navigation::canResume(const Plan &candidate, double now_s) const {
 }
 
 void Navigation::collect(double now_s) {
+    // 已取消作业永远不得修改任务、通道或执行状态。
+    if (retired_.valid() && retired_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        retired_ = {};
+    }
     if (!job_.valid() || job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
         return;
     }
@@ -192,97 +219,6 @@ void Navigation::collect(double now_s) {
     status_.scheduled = candidate;
 }
 
-void Navigation::emergency() {
-    ++status_.emergencies;
-    const auto cause = status_.hazard;
-    revoke();
-    status_.hazard = cause;
-    status_.fault = FaultCause::NoSafeStop;
-    status_.phase = Phase::Fault;
-}
-
-Plan Navigation::reserve(double now_s) const {
-    const auto &active = *status_.executing;
-    Request stop;
-    stop.sample = last_;
-    stop.generation = status_.generation;
-    stop.parent = status_.sequence;
-    stop.previous = status_.executing;
-    stop.reuse_until_s = status_.hazard->clear_until_s;
-
-    // 留出调度余量，倒序检查分离点并始终包含当前点。每个停车候选须独立复核到停止。
-    const double latest_s = status_.hazard->clear_until_s - handoff_guard_s;
-    // 主轨切换时一同提交的分支可保底。先寻找更晚的机会，给正常重试保留时间。
-    const auto &prepared = active.prepared;
-    const bool available = prepared && prepared->parent == status_.sequence &&
-        prepared->start_s >= now_s && prepared->start_s <= latest_s &&
-        prepared->review(*last_->view, settings_, now_s) == Verdict::Clear;
-    const double step_s = settings_.lead_s / 2.0;
-    constexpr int max_probes = 20;
-    const double step_limit_s = std::max(step_s, (latest_s - now_s) / max_probes);
-    for (int probe = 0; probe <= max_probes; ++probe) {
-        stop.switch_s = probe == max_probes ? now_s : std::max(now_s, latest_s - probe * step_limit_s);
-        if (available && stop.switch_s <= prepared->start_s) {
-            return prepared;
-        }
-        stop.head = active.evaluate(stop.switch_s);
-        if (auto flight = brake(stop, settings_)) {
-            return flight;
-        }
-        if (stop.switch_s == now_s) {
-            break;
-        }
-    }
-    // 仅当前分离点仍可用。先尝试紧凑的连续 jerk 制动，再尝试向障碍侧面偏移停车。
-    if (auto compact = jerkStop(stop, settings_)) {
-        return compact;
-    }
-    return offsetBrake(stop, settings_);
-}
-
-void Navigation::protect(double now_s) {
-    auto &backup = status_.backup;
-    auto &pending = status_.scheduled;
-    const auto &map = *last_->view;
-    const auto prior = std::move(proof_map_);
-    const auto report = status_.executing->updateForecast(map, settings_, now_s, prior.get(),
-                                                         status_.cycle.reused_proofs);
-    if (report.verdict == Verdict::Clear) {
-        proof_map_ = last_->view;
-        status_.hazard.reset();
-        backup.reset();
-        return;
-    }
-
-    // 旧轨仅执行至接续点。优先检查该组合，不用旧轨被替换的尾段否决新轨。
-    if (!status_.hazard) {
-        ++status_.forecasts;
-    }
-    status_.hazard = report;
-    next_s_ = now_s;
-    if (pending && pending->start_s <= report.clear_until_s) {
-        return;
-    }
-    if (pending) {
-        pending.reset();
-        ++status_.rejected;
-    }
-
-    // 已有停车机会不能随控制时钟滑动，只有旧分支失效才重新选取。
-    if (backup && backup->start_s <= report.clear_until_s &&
-        backup->review(map, settings_, now_s) == Verdict::Clear) {
-        return;
-    }
-    const auto start = Clock::now();
-    backup = reserve(now_s);
-    status_.cycle.reserve_ms += elapsedMs(start);
-    if (!backup) {
-        emergency();
-        return;
-    }
-    ++status_.reserves;
-}
-
 bool Navigation::commit(Plan candidate) {
     auto &active = status_.executing;
     if (candidate->parent != status_.sequence) {
@@ -322,7 +258,7 @@ bool Navigation::commit(Plan candidate) {
         status_.channels.clear();
         ++status_.brakes;
         next_s_ = candidate->start_s;
-        discard_job_ = job_.valid();
+        interrupt();
     }
     if (candidate->route.expanded > 0) {
         ++status_.searches;
@@ -333,6 +269,9 @@ bool Navigation::commit(Plan candidate) {
         status_.reused_boxes += candidate->reused_boxes;
     }
     proof_map_.reset();
+    previous_flight_ = active;
+    standby_ = candidate->prepared;
+    next_backup_s_ = candidate->start_s;
     active = std::move(candidate);
     status_.backup.reset();
     status_.hazard.reset();
@@ -370,6 +309,32 @@ void Navigation::advance(double now_s, bool updated) {
     }
 }
 
+bool Navigation::deferRenewal(const Flight &active, double switch_s) const {
+    // 低余量、风险、捷径、换目标立即重算。剩余时域必须覆盖减速、一次探索及重试。
+    if (!settings_.incremental_schedule || active.braking || status_.hazard || opening_ ||
+        active.generation != status_.generation || !anchor_m_) {
+        return false;
+    }
+    const double cruise = settings_.cruise_m_s;
+    const double stride_s = settings_.search.edge_m / cruise;
+    const double guard_s = settings_.max_speed_m_s / settings_.max_acceleration_m_s2 +
+                           stride_s + settings_.replan_s;
+    if (active.start_s + active.ends_s.back() <= switch_s + guard_s) {
+        return false;
+    }
+
+    // 以未来切换状态衡量真实进展。窄通道和降速段按一次接续加重试距离提前检查。
+    const State state = active.evaluate(switch_s);
+    const Position from = state.col(Location);
+    const double min_stride_m = cruise * (settings_.lead_s + settings_.replan_s);
+    const double speed_stride_m = state.col(Speed).norm() * stride_s;
+    const double desired_m = active.extra_clearance ? std::max(min_stride_m, speed_stride_m) : min_stride_m;
+    const bool advanced = (from - *anchor_m_).norm() >= std::min(settings_.search.edge_m, desired_m);
+    const bool entered = (*anchor_m_ - *status_.goal_m).norm() > settings_.search.horizon_m &&
+                         (from - *status_.goal_m).norm() <= settings_.search.horizon_m;
+    return !advanced && !entered;
+}
+
 void Navigation::dispatch(double now_s, bool updated) {
     const auto &active = status_.executing;
     const bool stopped = last_->velocity_m_s->norm() <= settings_.tolerance_m_s;
@@ -399,7 +364,10 @@ void Navigation::dispatch(double now_s, bool updated) {
         const auto &goal = *status_.goal_m;
         const auto verdict = last_->view->checkSegment(goal, goal, query);
         if (verdict == Verdict::Blocked || (near && verdict != Verdict::Clear)) {
-            invalidate();
+            inside_s_.reset();
+            if (status_.scheduled || job_.valid()) {
+                invalidate();
+            }
             status_.phase = verdict == Verdict::Blocked ? Phase::GoalBlocked : Phase::Recovery;
             return;
         }
@@ -407,7 +375,7 @@ void Navigation::dispatch(double now_s, bool updated) {
 
     // 到达只能由多帧真实里程计证明，重复读取同一帧不能推进驻留时长。
     if (!active && stopped && near) {
-        discard_job_ = job_.valid();
+        interrupt();
         const double measured_s = last_->view->stampNs() / ns_per_s;
         inside_s_ = inside_s_.value_or(measured_s);
         status_.phase = measured_s - *inside_s_ >= settings_.settle_s ? Phase::Arrived : Phase::Settling;
@@ -420,13 +388,8 @@ void Navigation::dispatch(double now_s, bool updated) {
     const bool before_brake = !status_.backup || switch_s + handoff_guard_s <= status_.backup->start_s;
     const bool can_join = active && switch_s < active->start_s + active->ends_s.back() && before_brake;
     const bool idle = !job_.valid() && !status_.scheduled && now_s >= next_s_;
-    // 安全检查在 advance 独立推进。普通滚动每走半条种子边刷新，低余量和风险不等待。
-    const bool healthy = active && !active->braking && !status_.hazard &&
-                         active->generation == status_.generation;
-    const double guard_s = settings_.max_speed_m_s / settings_.max_acceleration_m_s2 +
-                           settings_.search.edge_m / settings_.cruise_m_s + settings_.replan_s;
-    const bool sufficient = healthy && active->start_s + active->ends_s.back() > switch_s + guard_s;
-    if (sufficient && now_s < explore_after_s_ && !opening_ && !paused_ && status_.goal_m) {
+    if (idle && !connected && can_join && deferRenewal(*active, switch_s)) {
+        status_.cycle.skipped = updated;
         status_.phase = Phase::Executing;
         return;
     }
@@ -435,7 +398,7 @@ void Navigation::dispatch(double now_s, bool updated) {
     }
 
     // 安全终段通常不再发起作业。新地图到来且剩余弧长明显绕行时，再从同戳状态择优。
-    if (idle && connected && updated && can_join &&
+    if (idle && connected && updated && can_join && (opening_ || !settings_.incremental_schedule) &&
         active->start_s + active->ends_s.back() > switch_s + settings_.replan_s + handoff_guard_s) {
         const Position from = active->evaluate(switch_s).col(Location);
         const double direct_m = (*status_.goal_m - from).norm();
@@ -500,6 +463,7 @@ std::optional<State> Navigation::tick(Sample sample, double now_s) {
         status_.cycle.reviewed = (updated || refresh_) && static_cast<bool>(status_.executing);
         collect(now_s);
         advance(now_s, updated);
+        refreshBackup(now_s);
         status_.cycle.safety_ms = elapsedMs(start);
         if (status_.phase == Phase::Fault) {
             return std::nullopt;
@@ -507,9 +471,14 @@ std::optional<State> Navigation::tick(Sample sample, double now_s) {
         std::optional<State> output;
         auto &active = status_.executing;
         if (active) {
-            const double stamp_s = last_->view->stampNs() / ns_per_s;
-            if (stamp_s >= active->start_s &&
-                (active->evaluate(stamp_s).col(Location) - last_->position_m).norm() > settings_.tracking_m) {
+            const double scan_s = last_->view->stampNs() / ns_per_s;
+            const bool newer = odom_s_ > scan_s && odom_s_ <= now_s;
+            const double stamp_s = newer ? odom_s_ : scan_s;
+            const Position &measured = newer ? measured_m_ : last_->position_m;
+            // 延迟反馈跨过接续点时，使用测量时刻真正执行的上一段。
+            const auto &history = stamp_s < active->start_s ? previous_flight_ : active;
+            if (history && stamp_s >= history->start_s &&
+                (history->evaluate(stamp_s).col(Location) - measured).norm() > settings_.tracking_m) {
                 revoke();
             } else {
                 output = active->evaluate(now_s);

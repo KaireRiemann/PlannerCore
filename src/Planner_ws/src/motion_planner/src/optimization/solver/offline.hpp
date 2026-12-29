@@ -14,6 +14,7 @@ class Backend {
     Variables variables_;
     typename Curve::Gradient gradient_;
     Index pieces_;
+    Index extra_;
 
 public:
     /** @brief 创建可重复离线求解的单线程实例。
@@ -23,7 +24,7 @@ public:
      */
     Backend(const Request &problem, double minimum_s, double scale_m)
         : objective_(problem), coordinates_(problem.guide, minimum_s, scale_m),
-          pieces_(problem.guide.durations_s.size()) {}
+          pieces_(problem.guide.durations_s.size()), extra_(problem.guide.boundary.size()) {}
 
     /** @brief 以物理量评价当前目标，供独立求解器及基准复用。
      * @param physical 时长和内点组成的物理向量。
@@ -31,9 +32,9 @@ public:
      * @return 已加权目标，非法试探抛异常。
      */
     double evaluate(const Decision &physical, Decision &gradient) {
-        unpack(physical, pieces_, variables_);
+        unpack(physical, pieces_, variables_, extra_);
         const auto report = objective_.evaluate(variables_, gradient_);
-        pack(gradient_.durations, gradient_.points, gradient);
+        pack(gradient_.durations, gradient_.points, gradient, objective_.boundaryGradient());
         return report.total();
     }
 
@@ -60,7 +61,7 @@ public:
             return std::nullopt;
         }
         Variables result;
-        unpack(physical, pieces_, result);
+        unpack(physical, pieces_, result, extra_);
         return result;
     }
 

@@ -1,4 +1,5 @@
 #include "planning/selection.hpp"
+#include "planning/boundary.hpp"
 #include "frontend/channel/diversity.hpp"
 #include "runtime/navigation.hpp"
 #include "planning/continuation.hpp"
@@ -278,6 +279,10 @@ void testTrajectory() {
     job.switch_s = start_s + settings.lead_s;
     job.generation = 1;
     job.deadline = Clock::now() + std::chrono::seconds(2);
+    auto cancelled = settings;
+    cancelled.search.cancellation = std::make_shared<std::atomic_bool>(true);
+    const auto aborted = plan(job, cancelled);
+    require(!aborted.flight && !aborted.stages.solves, "cancelled job ran");
     const auto initial = plan(job, settings);
     require(initial.isValid() && initial.flight && initial.flight->route.final, "first leg");
 
@@ -288,6 +293,12 @@ void testTrajectory() {
             standby->review(*job.sample->view, settings, job.switch_s) == Verdict::Clear, "no standby");
     const double split_s = standby->start_s;
     require((standby->evaluate(split_s) - flight.evaluate(split_s)).norm() < 1e-7, "standby PVAJ");
+    // 在光滑段内差分父轨 jerk，校验分离时间梯度中的最高阶项。
+    const double middle_s = flight.ends_s.front() / 2;
+    constexpr double delta_s = 1e-6;
+    const Position snap = (flight.evaluateOffset(middle_s + delta_s).col(Jerk)
+        - flight.evaluateOffset(middle_s - delta_s).col(Jerk)) / (2 * delta_s);
+    require(flight.snap(middle_s).isApprox(snap, 1e-6), "braking time gradient");
     const double join_s = job.switch_s + flight.ends_s.back() / 3.0;
     job.head = flight.evaluate(join_s);
     job.switch_s = join_s;
@@ -420,6 +431,104 @@ State checkedEnd(const Flight::Polynomial &block, double span_s, const State &pr
     return state;
 }
 
+/** @brief 在同一物理试探点逐列检查附加变量对完整目标的导数。
+ * @param problem 已绑定边界的世界系七次问题，导数与目标均使用同一冻结地图。
+ * @return 相对中心差分的最大缩放误差，分母至少为一。
+ */
+double boundaryError(const Problem &problem) {
+    motion_planner::optimization::Objective<degree> objective(problem);
+    Problem::Curve::Gradient gradient;
+    auto trial = problem.guide;
+    constexpr double probe = 0.2;
+    constexpr double step = 1e-6;
+    trial.boundary.setConstant(probe);
+    objective.evaluate(trial, gradient);
+    const Eigen::VectorXd analytic = objective.boundaryGradient();
+
+    // 改动一列后还原，其余内点、时长及附加变量保持不变。
+    double error = 0;
+    for (Eigen::Index column = 0; column < analytic.size(); ++column) {
+        trial.boundary(column) = probe + step;
+        const double plus = objective.evaluate(trial, gradient).total();
+        trial.boundary(column) = probe - step;
+        const double minus = objective.evaluate(trial, gradient).total();
+        trial.boundary(column) = probe;
+        const double numeric = (plus - minus) / (2 * step);
+        require(std::isfinite(numeric), "invalid finite difference");
+        error = std::max(error, std::abs(numeric - analytic(column)) / std::max(1.0, std::abs(numeric)));
+    }
+    return error;
+}
+
+/** @brief 局部出口的解析梯度应包含主段伴随和停车代价，整轨仍以静止结束。 */
+void testLocalExit() {
+    auto settings = narrowLimits();
+    settings.search.horizon_m = 2.8;
+    Request job;
+    job.generation = 1;
+    job.sample = scene(start_s);
+    job.switch_s = start_s + settings.lead_s;
+    job.goal_m = target_m;
+    job.head.col(Location) = job.sample->position_m;
+    job.deadline = Clock::now() + std::chrono::seconds(2);
+    const auto result = plan(job, settings);
+    const auto &flight = result.flight;
+    require(flight && !flight->route.final && flight->exit_speed_m_s > 0, "no moving exit");
+
+    // 独立恢复每段两侧 PVAJ，验证运动出口、最后走廊和静止端点。
+    constexpr double tolerance = 1e-7;
+    State state = job.head;
+    double begin_s = 0;
+    for (std::size_t piece = 0; piece < flight->ends_s.size(); ++piece) {
+        if (piece + 1 == flight->ends_s.size()) {
+            require(std::abs(state.col(Speed).norm() - flight->exit_speed_m_s) < tolerance, "exit speed");
+        }
+        state = checkedEnd(flight->coefficients[piece], flight->ends_s[piece] - begin_s, state);
+        begin_s = flight->ends_s[piece];
+    }
+    require(state.rightCols<Jerk>().norm() < tolerance &&
+            state.col(Location).isApprox(flight->route.guide_m.back(), tolerance), "moving terminal");
+
+    // 用同一映射差分物理目标。移除停车段后只保留一个主段。
+    Branch branch{flight->route, {}};
+    const auto exit = splitExit(branch, settings);
+    require(exit && branch.route.regions.size() == 1, "exit fixture");
+    Problem problem;
+    problem.head = job.head;
+    problem.tail.col(Location) = branch.route.guide_m.back();
+    problem.policy = dynamics(settings);
+    problem.corridors.push_back(halfSpaces(branch.route.regions.front()));
+    problem.guide.durations_s = Eigen::VectorXd::Constant(1, flight->ends_s.front());
+    problem.guide.boundary = Eigen::VectorXd::Zero(1);
+    exit->bind(problem);
+    const double error = boundaryError(problem);
+    std::cout << "exit_gradient_error=" << error << std::endl;
+    require(error < tolerance, "exit gradient");
+
+    // 故意污染软副本，验证求解及最终恢复统一使用硬问题的边界定义。
+    auto soft = problem;
+    soft.boundary = [](double, const Eigen::VectorXd &, auto &) {
+        throw std::logic_error("inconsistent soft boundary");
+    };
+    motion_planner::optimization::VerifiedSolver<degree> probe_solver(soft, problem, {});
+    require(probe_solver.solve().isValid(), "boundary authority");
+
+    // 从真实父段取非零 PVAJ，同一目标函数中同时差分分离时刻及三个停点坐标。
+    const double span_s = flight->ends_s.front();
+    const Fork fork{flight, span_s / 4, span_s / 2, settings.half_extent_m};
+    require(fork.isValid(), "invalid brake fork");
+    problem.boundary = fork;
+    problem.guide.boundary = Eigen::VectorXd::Zero(Fork::Count);
+    problem.tail.col(Speed).setZero();
+    const double fork_error = boundaryError(problem);
+    std::cout << "fork_gradient_error=" << fork_error << std::endl;
+    require(fork_error < tolerance, "fork gradient");
+
+    settings.variable_exit = false;
+    const auto fixed = plan(job, settings);
+    require(fixed.flight && fixed.flight->exit_speed_m_s == 0, "fixed exit");
+}
+
 /** @brief 对正在加速的非零 PVAJ，逐个核对紧凑制动的接缝、停车状态和障碍拒绝。 */
 void testJerkStop() {
     const Settings settings;
@@ -464,6 +573,48 @@ void collectJob(Navigation &controller, const Sample &sample, double now_s) {
         controller.tick(sample, now_s);
     }
     require(Clock::now() < deadline, "worker timeout");
+}
+
+/** @brief 验证正常帧按进展抑制重算，新命中立即唤醒；暂停时到期新图不能丢失停车分支。 */
+void testScheduling() {
+    auto settings = narrowLimits();
+    settings.search.horizon_m = 2.8;
+    const auto sample = scene(start_s);
+    const double launch_s = start_s + settings.lead_s;
+    for (const bool incremental : {false, true}) {
+        settings.incremental_schedule = incremental;
+        Navigation controller(settings);
+        controller.setGoal(target_m);
+        controller.tick(sample, start_s);
+        collectJob(controller, sample, start_s);
+        controller.tick(scene(launch_s), launch_s);
+        const auto &status = controller.status();
+        require(status.executing && status.planning != incremental, "progress gate");
+        if (!incremental) {
+            continue;
+        }
+        require(status.cycle.skipped, "no skip telemetry");
+        controller.tick(scene(launch_s, true), launch_s);
+        require(status.hazard && status.urgent_attempts == 1, "hazard suppressed");
+    }
+
+    // 在分离时刻同时到达新图和实测 PVA，必须切入此前已锁定的停车段。
+    Navigation controller(narrowLimits());
+    controller.setGoal(target_m);
+    controller.tick(sample, start_s);
+    collectJob(controller, sample, start_s);
+    controller.tick(sample, launch_s);
+    controller.pause(true);
+    controller.tick(sample, launch_s);
+    const auto &status = controller.status();
+    const auto stop = status.backup;
+    require(stop && status.executing, "no pause reserve");
+    auto measured = std::make_shared<mapping::planning::MapSample>(*scene(stop->start_s));
+    const auto state = status.executing->evaluate(stop->start_s);
+    measured->position_m = state.col(Location);
+    measured->velocity_m_s = state.col(Speed);
+    controller.tick(measured, stop->start_s);
+    require(status.executing == stop && status.brakes == 1 && !status.revoked, "pause branch lost");
 }
 
 /** @brief 验证远端阻塞后可多次失败，旧轨保持至预定停车时刻，持续阻塞不推迟制动。 */
@@ -688,9 +839,11 @@ int main() {
         testCruiseStop();
         testOffsetStop();
         testJerkStop();
+        testLocalExit();
         testSupervisor();
         testBlockedGoal();
         testTightGoal();
+        testScheduling();
         testDelayedStop();
         testPendingHandoff();
         testDelayedTerminalFeedback();

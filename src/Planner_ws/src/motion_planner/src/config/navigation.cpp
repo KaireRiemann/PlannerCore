@@ -9,6 +9,8 @@ Settings readSettings(const ros::NodeHandle &node) {
             throw std::invalid_argument("missing or invalid navigation setting " + key);
         }
     };
+    read("variable_exit", settings.variable_exit);
+    read("incremental_schedule", settings.incremental_schedule);
     read("pilot_steps", settings.pilot_steps);
     read("polish_steps", settings.polish_steps);
     read("job_solve_limit", settings.job_solve_limit);

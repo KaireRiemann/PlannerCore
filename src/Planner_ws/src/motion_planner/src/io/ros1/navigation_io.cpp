@@ -101,6 +101,16 @@ Interface::Interface(ros::NodeHandle &node, Settings settings)
     scene_ = node.advertise<visualization_msgs::MarkerArray>("scene", 1);
     constexpr int history = 100;
     cycles_ = node.advertise<PlanningCycle>("cycles", history);
+    feedback_ = node.subscribe<nav_msgs::Odometry>("/Odometry", 1,
+        [this](const nav_msgs::Odometry::ConstPtr &measurement) {
+            if (measurement->header.frame_id == "world") {
+                const auto &point_m = measurement->pose.pose.position;
+                controller_.observe(measurement->header.stamp.toSec(), {point_m.x, point_m.y, point_m.z});
+            }
+        });
+    ros::NodeHandle execution(node);
+    execution.setCallbackQueue(&commands_);
+    sampler_ = execution.createWallTimer(ros::WallDuration(control_period_s), &Interface::publishReference, this);
     timer_ = node.createWallTimer(ros::WallDuration(control_period_s), &Interface::tick, this);
 }
 
@@ -176,6 +186,51 @@ void Interface::tick(const ros::WallTimerEvent &) {
     const auto start = Clock::now();
     const auto state = controller_.tick(sample, stamp.toSec());
     const double controller_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    const auto &status = controller_.status();
+    const double fresh_s = sample ? sample->view->stampNs() / ns_per_s + settings_.timeout_s : 0.0;
+    {
+        // 候选必须经过监督线程提交。已锁停车分支到时独立执行，未获证的旧尾禁止发布。
+        std::lock_guard<std::mutex> guard(execution_mutex_);
+        active_ = status.executing;
+        brake_ = status.scheduled ? Plan{} : status.backup;
+        authorized_s_ = stamp.toSec();
+        valid_until_s_ = status.hazard && !brake_ ? std::min(fresh_s, status.hazard->clear_until_s) : fresh_s;
+        lease_ = start + std::chrono::duration_cast<Clock::duration>(
+            std::chrono::duration<double>(std::min(settings_.timeout_s, settings_.lead_s)));
+        if (active_ || !sample || status.phase == Phase::Fault || status.phase == Phase::WaitInput) {
+            terminal_.reset();
+        } else if (state) {
+            terminal_ = state;
+        }
+    }
+    report(sample, stamp.toSec());
+    publishCycle(stamp, sample, controller_ms);
+    constexpr double display_hz = 10.0;
+    if (stamp.toSec() >= next_display_s_) {
+        display(stamp, sample);
+        next_display_s_ = stamp.toSec() + 1.0 / display_hz;
+    }
+}
+
+void Interface::publishReference(const ros::WallTimerEvent &) {
+    std::optional<State> state;
+    ros::Time stamp;
+    {
+        std::lock_guard<std::mutex> guard(execution_mutex_);
+        stamp = ros::Time::now();
+        const double now_s = stamp.toSec();
+        if (now_s < authorized_s_ || now_s > valid_until_s_ || Clock::now() >= lease_) {
+            return;
+        }
+        const Plan &plan = brake_ && now_s >= brake_->start_s ? brake_ : active_;
+        if (plan) {
+            state = plan->evaluate(now_s);
+        } else {
+            state = terminal_;
+        }
+    }
+
+    // 只投递平移仿真命令，发布发生在执行快照锁之外。
     if (state) {
         nav_msgs::Odometry command;
         command.header.stamp = stamp;
@@ -187,13 +242,6 @@ void Interface::tick(const ros::WallTimerEvent &) {
         command.twist.twist.linear.y = state->col(Speed).y();
         command.twist.twist.linear.z = state->col(Speed).z();
         command_.publish(command);
-    }
-    report(sample, stamp.toSec());
-    publishCycle(stamp, sample, controller_ms);
-    constexpr double display_hz = 10.0;
-    if (stamp.toSec() >= next_display_s_) {
-        display(stamp, sample);
-        next_display_s_ = stamp.toSec() + 1.0 / display_hz;
     }
 }
 
@@ -280,7 +328,7 @@ void Interface::report(const Sample &sample, double now_s) {
 void Interface::publishCycle(ros::Time stamp, const Sample &sample, double controller_ms) {
     const auto &status = controller_.status();
     const auto &cycle = status.cycle;
-    if ((!cycle.reviewed && !cycle.completed) || cycles_.getNumSubscribers() == 0) {
+    if ((!cycle.reviewed && !cycle.completed && !cycle.rolling_ms) || cycles_.getNumSubscribers() == 0) {
         return;
     }
     PlanningCycle message;
@@ -296,6 +344,11 @@ void Interface::publishCycle(ros::Time stamp, const Sample &sample, double contr
     }
     message.safety_ms = cycle.safety_ms;
     message.reserve_ms = cycle.reserve_ms;
+    message.skipped = cycle.skipped;
+    message.rolling_worker_ms = cycle.rolling_worker_ms;
+    message.rolling_latency_ms = cycle.rolling_ms;
+    message.refreshed = cycle.refreshed;
+    message.preempted = cycle.preempted;
     message.controller_ms = controller_ms;
 
     // 求解器数据按后台作业回收时刻记录，不能把上一帧的结果重复计入。
@@ -316,6 +369,8 @@ void Interface::publishCycle(ros::Time stamp, const Sample &sample, double contr
         message.pruned = stages.pruned;
         message.backup_ms = stages.backup_ms;
         message.backup_pieces = stages.backup_pieces;
+        message.exit_speed_m_s = stages.exit_speed_m_s;
+        message.optimized_stop = stages.optimized_stop;
         message.guide_length_m = stages.guide_length_m;
         message.reused_m = stages.reused_m;
         message.worker_ms = status.plan_ms;

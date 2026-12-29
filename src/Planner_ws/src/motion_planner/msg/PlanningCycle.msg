@@ -43,4 +43,12 @@ int32 reconnected
 float64 selection_ms
 bool carry_verified
 bool kept_after_failure
+# 异步备用停车刷新到回收的墙钟延迟，含监督周期等待。
+float64 rolling_latency_ms
+float64 rolling_worker_ms
+bool skipped
+float64 exit_speed_m_s
+bool refreshed
+bool preempted
+bool optimized_stop
 PlanningTrial[] trials

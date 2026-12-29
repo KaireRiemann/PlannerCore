@@ -1,6 +1,6 @@
 #pragma once
 
-#include "optimization/solver/lbfgs.hpp"
+#include "optimization/solver/verified.hpp"
 #include <motion_planner/trajectory/spatial_hessian.hpp>
 #include <motion_planner/trajectory/energy_hessian.hpp>
 
@@ -35,19 +35,6 @@ struct MetricOptions {
             && (form == trajectory::EnergyForm::Jump || form == trajectory::EnergyForm::Gram)
             && positive(relative_shift) && positive(spatial_gain) && positive(time_floor)
             && refresh_ratio >= 0.0 && std::isfinite(refresh_ratio);
-    }
-};
-
-struct MetricStats {
-    int attempts = 0;
-    int builds = 0;
-    int fallbacks = 0;
-
-    /** @brief 检查单次求解的度量工作量。
-     * @return 每次方向至多组装一次、回退一次时为真。
-     */
-    bool isValid() const {
-        return builds >= 0 && fallbacks >= 0 && builds <= attempts && fallbacks <= attempts;
     }
 };
 
@@ -259,5 +246,39 @@ public:
         return std::nullopt;
     }
 };
+
+/** 仅供固定边界的离线对照试验。 */
+struct ExperimentOptions : SolveOptions {
+    MetricOptions metric;
+
+    /** @brief 同时检查求解与度量配置。
+     * @return 所有配置合法时为真。
+     */
+    bool isValid() const {
+        return SolveOptions::isValid() && metric.isValid();
+    }
+
+    /** @brief 每轮离线求解独立构建逆度量缓存。
+     * @param objective 仅借用至本轮最小化返回的目标工作区。
+     * @param coordinates 本轮固定坐标。
+     * @param weights 物理代价权重。
+     * @param[out] stats 本轮组装与回退计数。
+     * @return 标量模式返回空，其余回调仅供本轮串行调用。
+     */
+    template<int Degree>
+    InitialInverse makeInverse(const Objective<Degree> &objective, const Coordinates &coordinates,
+                               const Weights &weights, MetricStats &stats) const {
+        if (metric.mode == MetricMode::Scalar) {
+            return {};
+        }
+        return [&, cache = EnergyInverse<Degree>(metric, weights)](
+                   const Solution &step, const Decision &input) mutable {
+            return cache.apply(objective.curve(), coordinates, step, input, stats);
+        };
+    }
+};
+
+template<int Degree>
+using ExperimentSolver = VerifiedSolver<Degree, ExperimentOptions>;
 
 }  // namespace motion_planner::optimization

@@ -9,6 +9,7 @@ struct Breakdown {
     double energy = 0.0;
     double time = 0.0;
     double knots = 0.0;
+    double boundary = 0.0;
     double integral = 0.0;
     double event = 0.0;
     Scales penalties{};
@@ -22,7 +23,7 @@ struct Breakdown {
      * @return 当前标量目标，不代表硬约束通过。
      */
     double total() const {
-        const double base = energy + time + knots + integral + event;
+        const double base = energy + time + knots + integral + event + boundary;
         return std::accumulate(penalties.begin(), penalties.end(), base);
     }
 

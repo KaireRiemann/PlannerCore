@@ -1,7 +1,7 @@
 #include "simulation/forest_preview.hpp"
 #include "config/offline.hpp"
 #include "optimization/parameterization/guide.hpp"
-#include "optimization/solver/verified.hpp"
+#include "optimization/solver/preconditioner.hpp"
 #include "verification/offline_preview.hpp"
 
 namespace motion_planner::simulation {
@@ -104,7 +104,7 @@ optimization::Corridor planes(const Box &box) {
  * @return 连续状态和时间种子，退化边或无法分配时长时为空。
  */
 std::optional<Problem> bindGuide(const PreviewPath &path, const ForestOptions &options,
-                            const optimization::SolveOptions &solve) {
+                            const optimization::ExperimentOptions &solve) {
     Problem problem;
     problem.head.col(optimization::Position) = path.guide_m.front();
     problem.tail.col(optimization::Position) = path.guide_m.back();
@@ -176,14 +176,14 @@ PreviewDecision compute(const PlanningContext &context, const ForestOptions &opt
     }
 
     // 复用离线求解器和相同的软余量，硬检查仍保留原始盒与运动学限值。
-    optimization::SolveOptions solve;
+    optimization::ExperimentOptions solve;
     solve.metric = options.metric;
     auto problem = bindGuide(*path, options, solve);
     if (!problem) {
         return {};
     }
     const auto soft = optimization::reserveForReplay(*problem);
-    const auto result = optimization::VerifiedSolver<degree>(soft, *problem, solve).solve();
+    const auto result = optimization::ExperimentSolver<degree>(soft, *problem, solve).solve();
     if (!result.isValid()) {
         return {};
     }

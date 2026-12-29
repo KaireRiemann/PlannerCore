@@ -109,7 +109,7 @@ void report(int frame, const Request &job, const Result &result, const Settings 
     std::cout << frame << ',' << bool(job.previous) << ',' << bool(result.flight) << ',' << kept
               << ',' << stats.feasible << ',' << stats.solves << ',' << stats.iterations
               << ',' << stats.search_ms << ',' << stats.corridor_ms << ',' << stats.solve_ms
-              << ',' << result.elapsed_ms;
+              << ',' << result.elapsed_ms << ',' << stats.exit_speed_m_s << ',' << stats.backup_ms;
     if (!chosen) {
         std::cout << ",,,,\n";
         return;
@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
     std::shared_ptr<const MapView> proof;
     int inherited = 0;
     Position goal_m;
-    std::cout << "frame,moving,ready,kept,feasible,solves,steps,search_ms,ciri_ms,solve_ms,worker_ms,"
+    std::cout << "frame,moving,ready,kept,feasible,solves,steps,search_ms,ciri_ms,solve_ms,worker_ms,exit_speed_m_s,backup_ms,"
                  "duration_s,length_m,remaining_m,snap\n";
     forest::replay(argv[1], [&](int frame, const MapView &map, const Position &origin) {
         if (frame <= warmup_frames) {
