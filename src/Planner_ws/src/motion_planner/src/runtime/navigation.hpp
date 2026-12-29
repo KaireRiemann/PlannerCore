@@ -13,6 +13,7 @@ struct Cycle {
     bool replan = false;
     bool urgent = false;
     bool reviewed = false;
+    int reused_proofs = 0;
     double safety_ms = 0.0;
     double reserve_ms = 0.0;
 
@@ -83,6 +84,19 @@ class Navigation {
     Status status_;
     std::future<Result> job_;
     Sample last_;
+    ChannelMemory memory_;
+    double explore_after_s_ = 0;
+    bool opening_ = false;
+    std::optional<double> terminal_s_;
+
+    /** @brief 判断旧轨起点至接力点的捷径是否本帧首次可见，不能代替安全认证。
+     * @param sample 新到达的有效地图样本，只在控制线程借用。
+     * @param now_s 单调 ROS 秒。
+     * @return 同一接续状态在旧图未放行而新图可直达时为真。
+     */
+    bool shortcutOpened(const Sample &sample, double now_s) const;
+    // 仅在执行轨完整通过后持有，切换时清空，控制线程独占。
+    std::shared_ptr<const MapView> proof_map_;
     std::optional<double> inside_s_;
     double next_s_ = 0;
     double previous_s_ = 0;

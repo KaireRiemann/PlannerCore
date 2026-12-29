@@ -83,12 +83,20 @@ Quality quality(const Flight &flight, const Request &job, const Settings &settin
     value.length_m = flight.remainingLengthM(job.switch_s);
     value.snap_energy = energy(flight, elapsed_s);
 
-    // 未飞部分按直线巡航补齐时间和弧长，短接力额外扣除未用视距，避免偏好原地停车。
+    // 后续按巡航估计飞行时间和弧长。未用窗口用进展缺口衡量，避免抵消真实弧长。
     const double remaining_m = (flight.route.guide_m.back() - job.goal_m).norm();
     const double direct_m = (job.goal_m - job.head.col(Location)).norm();
     const double horizon_m = std::min(settings.search.horizon_m, direct_m);
-    const double unused_m = std::max(0.0, horizon_m - value.length_m);
-    const double equivalent_m = value.length_m + 2 * remaining_m + unused_m;
+    const double missing_m = std::max(0.0, horizon_m - (direct_m - remaining_m));
+    // 累计实际后退距离。额外代价按退出后再返回该进度的往返距离计算。
+    double retreat_m = 0;
+    double previous_m = direct_m;
+    for (const auto &point : remainingPath(flight, job.switch_s)) {
+        const double distance_m = (point - job.goal_m).norm();
+        retreat_m += std::max(0.0, distance_m - previous_m);
+        previous_m = distance_m;
+    }
+    const double equivalent_m = value.length_m + 2 * remaining_m + missing_m + 2 * retreat_m;
     value.cost_s = duration_s + equivalent_m / settings.cruise_m_s +
                    settings.snap_weight * value.snap_energy / time_weight;
 
@@ -96,6 +104,10 @@ Quality quality(const Flight &flight, const Request &job, const Settings &settin
     auto padded = settings;
     padded.half_extent_m += settings.search_margin_m / 2;
     value.extra_clearance = flight.review(*job.sample->view, padded, job.switch_s) == Verdict::Clear;
+    // 净空偏好最多值一个体素的巡航时间，远目标不放大局部净空差异。
+    if (!value.extra_clearance) {
+        value.cost_s += job.sample->view->resolutionM() / settings.cruise_m_s;
+    }
     return value;
 }
 

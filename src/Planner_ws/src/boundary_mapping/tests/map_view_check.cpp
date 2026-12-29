@@ -178,20 +178,28 @@ void checkRetainedHit() {
     mapping::Mapper mapper(config, ":memory:", "static_hits");
     const std::vector<mapping::Point> clear(10, background_m);
     mapper.integrate(origin_m, clear, stamp_ns);
+    const MapView before(mapper);
     mapper.integrate(origin_m, {{3.5, 0.5, 0.5}}, stamp_ns + 1);
-    const MapView hit(mapper);
+    const MapView hit(mapper, &before);
+    const mapping::planning::Box area{start_m, end_m};
+    const Query future{stamp_ns + 3, age_ns, 0};
+    require(!hit.preserves(before, area, future), "new hit retained certificate");
 
     // 比较同一帧、同一世界格的普通快照和静态保守快照，底图不受读取顺序影响。
     mapper.integrate(origin_m, clear, stamp_ns + 2);
     const MapView normal(mapper, &hit);
     const MapView retained(mapper, &hit, StaticHold::Disabled, true);
     const Query current{stamp_ns + 2, age_ns, 0};
+    require(normal.mayOpen(hit, area), "opening not reported");
+    require(retained.preserves(hit, area, future), "unchanged static evidence");
+    require(!retained.preserves(before, area, future), "unrelated source");
     require(normal.inspect({3, 0, 0}, current) == Cell::Free, "default hit retention");
     require(retained.checkSegment(start_m, end_m, current) == Verdict::Blocked, "static hit lost");
 
     // 不允许跨遗漏版本复制体素证据。
     mapper.integrate(origin_m, clear, stamp_ns + 3);
     const MapView gap(mapper, &hit, StaticHold::Disabled, true);
+    require(!gap.preserves(hit, area, future), "certificate crossed gap");
     require(gap.inspect({3, 0, 0}, {stamp_ns + 3, age_ns, 0}) == Cell::Free, "hit crossed gap");
 }
 
@@ -218,6 +226,7 @@ void checkStaticHold() {
     mapper.integrate({3.5, 0.5, 0.5}, {}, later_ns + 1);
     const MapView moved(mapper, &hovered, mode);
     const Query shifted{later_ns + 1, age_ns, 0};
+    require(!moved.preserves(hovered, {start_m, end_m}, shifted), "expired hold kept certificate");
     require(moved.inspect({3, 0, 0}, shifted) == Cell::Expired, "revived stale cell");
     require(moved.inspect({1, 0, 0}, shifted) == Cell::Expired, "age leaked after departure");
     mapper.integrate(origin_m, {{1.5, 0.5, 0.5}}, later_ns + 2);

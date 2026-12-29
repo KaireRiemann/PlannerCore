@@ -2,14 +2,7 @@
 #include <algorithm>
 
 namespace motion_planner::navigation {
-namespace {
-
-/** @brief 用 de Casteljau 精确截取当前曲线的右段，已飞过的区域不再需要证据。
- * @param polygon 原始七次世界系控制点，按值复制。
- * @param phase 当前段归一化进度，取值 [0,1]。
- * @return 剩余曲线的世界控制点，距离单位米。
- */
-mapping::planning::SepticPiece suffix(mapping::planning::SepticPiece polygon, double phase) {
+mapping::planning::SepticPiece rightPolygon(mapping::planning::SepticPiece polygon, double phase) {
     for (int level = 0; level < degree; ++level) {
         for (int row = 0; row < degree - level; ++row) {
             const Position point = (1.0 - phase) * polygon[row] + phase * polygon[row + 1];
@@ -18,6 +11,8 @@ mapping::planning::SepticPiece suffix(mapping::planning::SepticPiece polygon, do
     }
     return polygon;
 }
+
+namespace {
 /** @brief 对右段的闭前缀做连续检查。反向截取右段等价于正向截取左段。
  * @param map 冻结快照。
  * @param settings 包络和证据寿命。
@@ -31,7 +26,7 @@ Verdict sweep(const MapView &map, const Settings &settings, mapping::planning::S
     constexpr std::size_t split_budget = 64;
     if (fraction < 1.0) {
         std::reverse(polygon.begin(), polygon.end());
-        polygon = suffix(polygon, 1.0 - fraction);
+        polygon = rightPolygon(polygon, 1.0 - fraction);
         std::reverse(polygon.begin(), polygon.end());
     }
     const Query query{static_cast<std::uint64_t>(std::ceil(until_s * ns_per_s)),
@@ -56,8 +51,11 @@ bool Flight::isValid() const {
 }
 
 State Flight::evaluate(double stamp_s) const {
+    return evaluateOffset(stamp_s - start_s);
+}
+
+State Flight::evaluateOffset(double stamp_s) const {
     // 归一化幂基以 Horner 法求各阶导数，结点由右段负责。
-    stamp_s -= start_s;
     const auto next = std::upper_bound(ends_s.begin(), ends_s.end(), stamp_s);
     const std::size_t piece = next == ends_s.end() ? ends_s.size() - 1 : next - ends_s.begin();
     const double begin_s = piece == 0 ? 0.0 : ends_s[piece - 1];
@@ -106,7 +104,7 @@ Verdict Flight::review(const MapView &map, const Settings &settings, double now_
         const double end_s = start_s + ends_s[piece];
         if (end_s > now_s) {
             const double phase = std::max(0.0, (now_s - begin_s) / (end_s - begin_s));
-            const auto result = sweep(map, settings, suffix(polygons[piece], phase), 1.0, end_s);
+            const auto result = sweep(map, settings, rightPolygon(polygons[piece], phase), 1.0, end_s);
             if (result != Verdict::Clear) {
                 return result;
             }
@@ -117,6 +115,13 @@ Verdict Flight::review(const MapView &map, const Settings &settings, double now_
 }
 
 Forecast Flight::forecast(const MapView &map, const Settings &settings, double now_s) const {
+    int reused = 0;
+    return updateForecast(map, settings, now_s, nullptr, reused);
+}
+
+Forecast Flight::updateForecast(const MapView &map, const Settings &settings, double now_s,
+                                const MapView *prior, int &reused) const {
+    reused = 0;
     double begin_s = start_s;
     for (std::size_t piece = 0; piece < ends_s.size(); ++piece) {
         const double end_s = start_s + ends_s[piece];
@@ -126,8 +131,23 @@ Forecast Flight::forecast(const MapView &map, const Settings &settings, double n
         if (end_s <= from_s) {
             continue;
         }
+        // 固定段末查询，时间前进只缩小剩余子曲线。旧证据寿命没有延长。
+        if (prior) {
+            const auto &controls = polygons[piece];
+            Box region{controls.front(), controls.front()};
+            for (const auto &point : controls) {
+                region.lower_m = region.lower_m.cwiseMin(point);
+                region.upper_m = region.upper_m.cwiseMax(point);
+            }
+            const Query query{static_cast<std::uint64_t>(std::ceil(end_s * ns_per_s)),
+                              static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
+            if (map.preserves(*prior, region, query)) {
+                ++reused;
+                continue;
+            }
+        }
         const double phase = 1.0 - (end_s - from_s) / duration_s;
-        const auto right = suffix(polygons[piece], phase);
+        const auto right = rightPolygon(polygons[piece], phase);
         Forecast result{sweep(map, settings, right, 1.0, end_s), from_s, end_s};
         if (result.verdict == Verdict::Clear) {
             continue;

@@ -9,7 +9,22 @@ namespace motion_planner::optimization {
 
 enum class Timing { Preserve, ArcIfShorter };
 
+/** 在线候选在同一次双循环中由试探进入精修，保留历史和最优已证点。 */
+struct Refinement {
+    int pilot_steps = 16;
+    int polish_steps = 56;
+    double minimum_gain = 0.005;
+
+    /** @brief 检查接受步数与无量纲相对收益门槛。
+     * @return 试探早于精修上限且收益比例合法时为真。
+     */
+    bool isValid() const {
+        return pilot_steps > 0 && polish_steps > pilot_steps && minimum_gain > 0 && minimum_gain < 1;
+    }
+};
+
 struct SolveOptions {
+    std::optional<Refinement> refinement;
     Budget budget;
     MetricOptions metric;
     Conditioning scales;
@@ -26,7 +41,7 @@ struct SolveOptions {
      * @return 所有预算、物理尺度及可选目标合法时为真。
      */
     bool isValid() const {
-        return budget.isValid() && metric.isValid() && scales.isValid() && stability.isValid()
+        return (!refinement || refinement->isValid()) && budget.isValid() && metric.isValid() && scales.isValid() && stability.isValid()
             && (timing == Timing::Preserve || timing == Timing::ArcIfShorter)
             && minimum_s > 0.0 && std::isfinite(minimum_s)
             && cruise_fraction > 0.0 && cruise_fraction <= 1.0
@@ -60,6 +75,7 @@ struct VerifiedResult {
     int stretch_trials = 0;
     bool stretched = false;
     std::optional<double> first_cost;
+    std::optional<int> first_clear;
 
     /** @brief 区分有效回退候选与无解，数值停滞不视为收敛。
      * @return 已完成至少一次独立复核且保留了物理快照时为真。
@@ -137,6 +153,9 @@ class VerifiedSolver {
                                    state_.durations_s, options_.verification_depth);
         if (status != Check::Clear || detail::expired(options_.budget)) {
             return false;
+        }
+        if (!result.first_clear) {
+            result.first_clear = step;
         }
         if (target || !result.best || terms_.total() < result.best->terms.total()) {
             result.best = Candidate{state_, terms_, step, original};
@@ -278,6 +297,7 @@ public:
 
         // 观察器只使用与最后一次成功试探严格同步的局部缓存，拒绝点不会被存为候选。
         StabilityWindow window(options_.stability);
+        std::optional<double> best_checkpoint;
         const auto accepted = [&](const Solution &step) -> std::optional<Stop> {
             if (!result.used_arc && step.iterations == 0) {
                 result.first_cost = step.cost;
@@ -291,6 +311,21 @@ public:
             const bool stable = window.append(step, state_, terms_, hard_.policy, clear);
             if ((target && clear) || (clear && tryStretch(step, remaining, result))) {
                 return Stop::Target;
+            }
+            // 只在已有独立硬证时截断低收益精修。首次获证较晚时仍保留该点。
+            if (options_.refinement && result.best) {
+                const auto &stage = *options_.refinement;
+                if (step.iterations >= stage.polish_steps) {
+                    return Stop::Polish;
+                }
+                if (step.iterations % stage.pilot_steps == 0) {
+                    const double best = result.best->terms.total();
+                    if (best_checkpoint && best >= *best_checkpoint - stage.minimum_gain *
+                        std::max(1.0, std::abs(*best_checkpoint))) {
+                        return Stop::Stable;
+                    }
+                    best_checkpoint = best;
+                }
             }
             if (!options_.goal && options_.allow_stable_exit && stable) {
                 return Stop::Stable;

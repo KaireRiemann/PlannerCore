@@ -133,7 +133,8 @@ def summarize(events):
                                 p50_p95_p99_max=np.percentile(values, [50, 95, 99, 100]).tolist())
     frontend = {key: sum(getattr(event, key) for event in jobs)
                 for key in ("comparisons", "reroutes", "pruned", "candidates", "feasible", "solves",
-                            "warm_solves", "shared_regions", "carry_verified", "kept_after_failure")}
+                            "warm_solves", "shared_regions", "historical_regions", "reconnected",
+                            "carry_verified", "kept_after_failure")}
     frontend["multiple_solved"] = sum(event.solves > 1 for event in jobs)
     frontend["multiple_feasible"] = sum(event.feasible > 1 for event in jobs)
     return dict(metrics=metrics, frontend=frontend, outcomes=Counter(event.outcome for event in jobs),
@@ -199,12 +200,23 @@ def run(goals=GOALS_M, cycles_path=None, planar=False, hover_s=0.0):
     while not cycles.empty():
         events.append(cycles.get_nowait())
     if cycles_path and events:
-        fields = [key for key in events[0].__slots__ if key != "header"]
+        fields = [key for key in events[0].__slots__ if key not in ("header", "trials")]
         with Path(cycles_path).open("w", newline="") as output:
             writer = csv.writer(output)
             writer.writerow(["stamp_ns"] + fields)
             for event in events:
                 writer.writerow([event.header.stamp.to_nsec()] + [getattr(event, key) for key in fields])
+        # 逐候选独立输出，保留作业时戳，防止累计接受步被误读为单次求解。
+        with Path(cycles_path).with_suffix(".trials.csv").open("w", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(["stamp_ns", "source", "pieces", "steps", "evaluations", "stop",
+                             "first_clear", "best_step", "certified", "selected", "solve_ms"])
+            for event in events:
+                for trial in event.trials:
+                    writer.writerow([event.header.stamp.to_nsec(), trial.source, trial.pieces, trial.steps,
+                                     trial.evaluations, trial.stop, next(iter(trial.first_clear), None),
+                                     next(iter(trial.best_step), None), trial.certified, trial.selected,
+                                     trial.solve_ms])
     return dict(legs=results, continuity={key: getattr(status, key) for key in continuity},
                 telemetry=summarize(events))
 

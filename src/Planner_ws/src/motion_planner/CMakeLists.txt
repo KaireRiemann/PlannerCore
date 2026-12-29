@@ -7,7 +7,7 @@ find_package(Threads REQUIRED)
 find_package(catkin REQUIRED COMPONENTS
   boundary_mapping geometry_msgs message_generation nav_msgs roscpp std_msgs std_srvs visualization_msgs)
 
-add_message_files(FILES PlannerStatus.msg NavigationStatus.msg PlanningCycle.msg)
+add_message_files(FILES PlannerStatus.msg NavigationStatus.msg PlanningTrial.msg PlanningCycle.msg)
 generate_messages(DEPENDENCIES std_msgs geometry_msgs)
 catkin_package(INCLUDE_DIRS include DEPENDS EIGEN3
   CATKIN_DEPENDS boundary_mapping geometry_msgs message_runtime nav_msgs roscpp std_msgs std_srvs visualization_msgs)
@@ -16,9 +16,11 @@ include(cmake/OfflineBackend.cmake)
 
 add_library(motion_runtime STATIC
   src/frontend/channel/diversity.cpp
+  src/frontend/channel/repair.cpp
   src/frontend/search/local_route.cpp
   src/frontend/search/shortcut.cpp
   src/planning/plan.cpp
+  src/planning/suffix.cpp
   src/planning/selection.cpp
   src/planning/jerk_stop.cpp
   src/planning/continuation.cpp
@@ -49,6 +51,9 @@ install(DIRECTORY launch config DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
 if(CATKIN_ENABLE_TESTING)
   add_subdirectory(tests/trajectory)
   add_subdirectory(tests/backend)
+  add_executable(navigation_replay tests/replay/frames.cpp tests/field_benchmark/io/replay.cpp)
+  target_include_directories(navigation_replay PRIVATE tests/field_benchmark ../boundary_mapping/mapping)
+  target_link_libraries(navigation_replay PRIVATE motion_runtime)
   add_executable(navigation_check tests/navigation_check.cpp)
   target_link_libraries(navigation_check PRIVATE motion_runtime mapping_line_scene)
   add_test(NAME navigation_check COMMAND navigation_check)

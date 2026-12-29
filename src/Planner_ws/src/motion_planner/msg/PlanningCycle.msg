@@ -15,6 +15,7 @@ int32 iterations
 int32 evaluations
 int32 solves
 bool reviewed
+int32 reused_proofs
 float64 safety_ms
 float64 reserve_ms
 float64 controller_ms
@@ -37,6 +38,9 @@ int32 candidates
 int32 feasible
 int32 warm_solves
 int32 shared_regions
+int32 historical_regions
+int32 reconnected
 float64 selection_ms
 bool carry_verified
 bool kept_after_failure
+PlanningTrial[] trials

@@ -191,11 +191,10 @@ std::shared_ptr<Flight> bake(const Request &request, Route route, const Problem 
  * @param settings 周期（秒）和引导段长度（米）。
  * @param carry 共享快照下的旧轨复核与剩余质量。
  * @param cost_s 新轨考虑切换成本后的等效秒数。
- * @param switches 新旧曲线在前方存在横向阻断。
- * @return 可安全保留明显更优的原轨，或终段精修没有充分改善时为真。
+ * @return 有足够续航且候选未改善统一代价，或终段精修未达标时为真。
  */
 bool preferActive(const Flight &candidate, const Request &job, const Settings &settings,
-                  const Incumbent &carry, double cost_s, bool switches) {
+                  const Incumbent &carry, double cost_s) {
     if (!carry.isValid()) {
         return false;
     }
@@ -206,20 +205,23 @@ bool preferActive(const Flight &candidate, const Request &job, const Settings &s
     const double active_m = carry.value.length_m;
     if (job.refine_final) {
         const double deadline_s = active->start_s + active->ends_s.back();
-        return !candidate.route.final || next_m + job.sample->view->resolutionM() > active_m ||
+        return cost_s >= carry.value.cost_s || !candidate.route.final || next_m + job.sample->view->resolutionM() > active_m ||
                candidate.start_s + candidate.ends_s.back() > deadline_s;
     }
 
-    // 旧通道仍有至少一个种子跨度时，跨道必须赢过直接继承。临近局部停车点优先续航。
-    if (switches && active_m > settings.search.edge_m && cost_s >= carry.value.cost_s) {
-        return true;
+    // 尚有可执行窗口时，同道、换道都必须改善。临近停车优先获得续航。
+    const double renewal_m = settings.search.edge_m +
+        settings.max_speed_m_s * (settings.lead_s + settings.replan_s + handoff_guard_s);
+    // 续航的价值来自延伸已证前沿，不能让短停车段在低水位接受任意大的折返。
+    const double old_remaining_m = (job.goal_m - active->route.guide_m.back()).norm();
+    const double new_remaining_m = (job.goal_m - candidate.route.guide_m.back()).norm();
+    const double added_m = next_m - active_m;
+    const double progress_m = old_remaining_m - new_remaining_m;
+    const bool excessive = added_m - progress_m > settings.search.edge_m;
+    if (active_m <= renewal_m && !excessive && progress_m > 0) {
+        return false;
     }
-
-    // 局部路线的终点不同，补上至目标的直线距离。终段只保留一段绕行余地。
-    const double allowance_m = candidate.route.final ? settings.search.edge_m : 2 * settings.search.edge_m;
-    const double candidate_m = next_m + (job.goal_m - candidate.route.guide_m.back()).norm();
-    const double original_m = active_m + (job.goal_m - active->route.guide_m.back()).norm();
-    return candidate_m > original_m + allowance_m;
+    return cost_s >= carry.value.cost_s;
 }
 
 /** @brief 将一个独立凸域链绑定到七次 NUBS，初值保留旧轨的物理时间和内点。
@@ -233,13 +235,27 @@ bool preferActive(const Flight &candidate, const Request &job, const Settings &s
  */
 Outcome optimizeBranch(const Request &job, const Settings &settings, bool relaxed,
                        const Branch &branch, Stages &stages, std::shared_ptr<Flight> &flight) {
-    const auto &prefix = branch.prefix;
-    const auto &route = branch.route;
-    // 保留真实边界，新增段根据折线分时。普通双循环直接使用标量初始逆度量。
     const auto timing = Clock::now();
+    Branch tail = branch;
+    Request boundary = job;
+    const auto fixed = stages.carry_verified ? freezePrefix(job, settings, tail) : std::nullopt;
+    if (fixed) {
+        boundary.head = fixed->evaluateOffset(fixed->ends_s.back());
+    }
+    const auto &prefix = tail.prefix;
+    const auto &route = tail.route;
+
+    // 新增段根据出口状态分时，共用原作业截止时间和父序号。
     optimization::SolveOptions solve;
     solve.budget.deadline = job.deadline;
-    auto problem = bindRoute(route, job, settings, prefix, solve);
+    auto &stage = solve.refinement.emplace();
+    stage.pilot_steps = settings.pilot_steps;
+    stage.polish_steps = settings.polish_steps;
+    // 已获证的替代方案允许提前淘汰困难候选。恢复池保留完整的无解修复预算。
+    if (!relaxed && (stages.feasible || stages.carry_verified)) {
+        solve.budget.iterations = stages.feasible ? stage.pilot_steps * 2 : stage.polish_steps;
+    }
+    auto problem = bindRoute(route, boundary, settings, prefix, solve);
     stages.guide_ms += elapsedMs(timing);
     if (!problem) {
         return Outcome::SeedFailed;
@@ -251,8 +267,16 @@ Outcome optimizeBranch(const Request &job, const Settings &settings, bool relaxe
     auto soft = *problem;
     // 引导绕开了未证实格，平滑时也应尽量保留这部分余量，避免贴着体素边缘切弯。
     constexpr double minimum_soft_margin_m = 0.035;
-    soft.policy.soft_margin_m = relaxed ? minimum_soft_margin_m :
-        std::max(minimum_soft_margin_m, settings.search_margin_m);
+    // 避免在紧贴已认证切面的种子上重复追求不可达的统一软余量。
+    double room_m = settings.search_margin_m;
+    for (std::size_t edge = 0; edge < route.regions.size(); ++edge) {
+        for (const auto &plane : route.regions[edge].cuts) {
+            const double extent_m = std::max(plane.normal.dot(route.guide_m[edge]),
+                                             plane.normal.dot(route.guide_m[edge + 1]));
+            room_m = std::min(room_m, plane.limit_m - extent_m);
+        }
+    }
+    soft.policy.soft_margin_m = relaxed ? minimum_soft_margin_m : std::max(minimum_soft_margin_m, room_m);
 
     // 将一米弧长折算成巡航同等距离的时间代价。积分仅用于择优，不替代凸包硬验证。
     const double cost_per_m = soft.policy.weights.time / settings.cruise_m_s;
@@ -262,11 +286,28 @@ Outcome optimizeBranch(const Request &job, const Settings &settings, bool relaxe
     soft.policy.acceleration_m_s2 *= reserve;
     soft.policy.jerk_m_s3 *= reserve;
     const auto solution = optimization::VerifiedSolver<degree>(soft, *problem, solve).solve();
-    stages.solve_ms += elapsedMs(optimize);
+    auto &trial = stages.trials.emplace_back();
+    trial.solve_ms = elapsedMs(optimize);
+    trial.pieces = static_cast<int>(route.regions.size());
+    trial.steps = solution.iterations;
+    trial.evaluations = solution.evaluations;
+    trial.first_clear = solution.first_clear;
+    trial.stop = optimization::stopName(solution.stop);
+    trial.source = prefix.durations_s.empty() ? "fresh" : "warm";
+    if (fixed) {
+        trial.source = "suffix";
+    }
+    if (relaxed) {
+        trial.source = "recovery";
+    }
+    if (solution.best) {
+        trial.best_step = solution.best->iteration;
+    }
+    stages.solve_ms += trial.solve_ms;
     stages.evaluations += solution.evaluations;
     stages.iterations += solution.iterations;
     ++stages.solves;
-    if (!prefix.durations_s.empty()) {
+    if (fixed || !prefix.durations_s.empty()) {
         ++stages.warm_solves;
     }
     if (!solution.isValid()) {
@@ -276,13 +317,14 @@ Outcome optimizeBranch(const Request &job, const Settings &settings, bool relaxe
     const auto verify = Clock::now();
     auto candidate = bake(job, route, *problem, solution.best->physical,
                           solution.iterations, false, prefix);
-    const bool valid = candidate->isValid() &&
+    const bool valid = (!fixed || prepend(*fixed, *candidate)) && candidate->isValid() &&
                        candidate->review(*job.sample->view, settings, job.switch_s) == Verdict::Clear;
     stages.verify_ms += elapsedMs(verify);
     if (!valid) {
         return Outcome::Unverified;
     }
     flight = std::move(candidate);
+    trial.certified = true;
     ++stages.feasible;
     return Outcome::Ready;
 }
@@ -296,12 +338,6 @@ Outcome optimizeBranch(const Request &job, const Settings &settings, bool relaxe
 void prepareWinner(const Request &job, const Settings &settings,
                    std::shared_ptr<Flight> flight, Result &result) {
     auto &stages = result.stages;
-    if (stages.explored) {
-        flight->explored_s = job.switch_s;
-    } else if (job.previous) {
-        flight->explored_s = job.previous->explored_s;
-    }
-
     // 主轨本身已有完整停车证明；额外预制近端分支，后续地图改变时仍须复核。
     const auto prepare = Clock::now();
     const double separation_s = settings.lead_s + settings.replan_s + handoff_guard_s;
@@ -330,6 +366,7 @@ void prepareWinner(const Request &job, const Settings &settings,
 struct Winner {
     std::shared_ptr<Flight> flight;
     Quality value;
+    std::size_t trial = 0;
     double score_s = 0;
     std::size_t index = 0;
 
@@ -340,6 +377,25 @@ struct Winner {
         return flight && value.isValid();
     }
 };
+
+/** @brief 更新同任务的最近分叉。仅持有几何副本，旧证书不能直接用于执行。
+ * @param[in,out] memory 后台作业持有的独立通道表。
+ * @param route 已膨胀并完成剪枝的本轮引导。
+ * @param id 正常通道身份，重连时沿用。
+ * @param job 冻结地图和本次接续时刻，ROS 秒。
+ * @param settings 通道容量与搜索时域。
+ */
+void remember(ChannelMemory &memory, const Route &route, std::uint64_t id,
+              const Request &job, const Settings &settings) {
+    auto &paths = memory.paths;
+    paths.erase(std::remove_if(paths.begin(), paths.end(), [&](const Passage &path) {
+        return path.id == id || (job.switch_s - path.seen_s) * settings.cruise_m_s > settings.search.horizon_m;
+    }), paths.end());
+    paths.insert(paths.begin(), Passage{id, job.switch_s, route});
+    if (paths.size() > static_cast<std::size_t>(settings.channel_limit)) {
+        paths.resize(settings.channel_limit);
+    }
+}
 
 /** @brief 在独立截止时间内求解候选，失败时已有优胜解仍可交付。
  * @param job 含共同未来 ROS 状态和本轮可用的单调时钟期限。
@@ -359,7 +415,8 @@ Winner compete(const Request &job, const Settings &settings, const Incumbent &ca
     for (auto &branch : pool) {
         auto &view = result.channels.emplace_back();
         view.guide_m = branch.route.guide_m;
-        if (attempts >= settings.solve_limit || Clock::now() >= job.deadline) {
+        if (attempts >= settings.solve_limit || stages.solves >= settings.job_solve_limit ||
+            Clock::now() >= job.deadline) {
             continue;
         }
 
@@ -372,6 +429,9 @@ Winner compete(const Request &job, const Settings &settings, const Incumbent &ca
         }
         view.guide_m = branch.route.guide_m;
         view.regions = branch.route.regions;
+        auto &memory = result.memory;
+        const auto id = branch.passage_id ? *branch.passage_id : memory.next_id++;
+        remember(memory, branch.route, id, job, settings);
 
         // 每轮求解只使用剩余份额，保留第二条通道和最终认证的时间。
         Request trial = job;
@@ -391,7 +451,7 @@ Winner compete(const Request &job, const Settings &settings, const Incumbent &ca
             continue;
         }
 
-        // 仅在物理代价接近时以额外包络破平局，不比较各自的正则化目标。
+        // 统一比较实际曲线的剩余任务代价，不比较各自的正则化目标。
         const auto compare = Clock::now();
         const auto value = quality(*flight, job, settings);
         if (!value.isValid()) {
@@ -403,13 +463,20 @@ Winner compete(const Request &job, const Settings &settings, const Incumbent &ca
         view.curve_m = remainingPath(*flight, job.switch_s);
         const double score_s = value.cost_s + switchCost(*flight, job, settings, carry, view);
         const bool inherit = !carry.path_m.empty() && !view.switches;
-        flight->channel_id = inherit ? job.previous->channel_id : job.parent + 1;
-        constexpr double clearance_bonus = 0.03;
-        const double clearance_factor = value.extra_clearance ? 1.0 : 1.0 + clearance_bonus;
-        const double best_factor = winner.value.extra_clearance ? 1.0 : 1.0 + clearance_bonus;
-        if (!winner.flight || score_s * clearance_factor < winner.score_s * best_factor) {
-            winner = {std::move(flight), value, score_s, result.channels.size() - 1};
-            stages.reused_m = branch.prefix.length_m;
+        flight->channel_id = inherit ? job.previous->channel_id : id;
+        if (inherit && id != flight->channel_id) {
+            memory.paths.erase(memory.paths.begin());
+            remember(memory, branch.route, flight->channel_id, job, settings);
+        }
+        // 每个候选先通过旧轨门槛，避免被否决的第一名遮挡可交付的第二名。
+        if (!preferActive(*flight, job, settings, carry, score_s) &&
+            (!winner.flight || score_s < winner.score_s)) {
+            winner = {std::move(flight), value, stages.trials.size() - 1, score_s, result.channels.size() - 1};
+            stages.reused_m = 0;
+            const auto &guide = winner.flight->route.guide_m;
+            for (int edge = 0; edge < winner.flight->reused_edges; ++edge) {
+                stages.reused_m += (guide[edge + 1] - guide[edge]).norm();
+            }
         }
         stages.selection_ms += elapsedMs(compare);
     }
@@ -424,6 +491,11 @@ Result plan(const Request &job, const Settings &settings) {
     }
     const auto start = Clock::now();
     Result result;
+    result.memory = job.memory;
+    result.memory.generation = job.generation;
+    if (job.previous) {
+        result.memory.next_id = std::max(result.memory.next_id, job.previous->channel_id + 1);
+    }
     if (start >= job.deadline) {
         result.outcome = Outcome::Late;
         return result;
@@ -444,10 +516,14 @@ Result plan(const Request &job, const Settings &settings) {
     const auto guard = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(control_period_s));
     work.deadline -= std::min(guard, (job.deadline - start) / search_divisor);
     auto pool = branches(discovery, settings, prefix, result.stages);
+    if (result.stages.explored) {
+        result.memory.explored_s = job.switch_s;
+    }
     auto winner = compete(work, settings, carry, false, std::move(pool), result);
 
     // 全池无证时放弃旧引导，恢复原冷启动的最小软余量。真实包络和运动硬限不变。
-    if (!winner.flight && !job.refine_final && Clock::now() < work.deadline &&
+    if (!winner.flight && !result.stages.feasible &&
+        result.stages.solves < settings.job_solve_limit && !job.refine_final && Clock::now() < work.deadline &&
         (!prefix.regions.empty() || settings.search_margin_m > 0)) {
         Prefix cold;
         cold.points_m.push_back(job.head.col(Location));
@@ -457,30 +533,29 @@ Result plan(const Request &job, const Settings &settings) {
 
         // 先保持带余量的几何种子，只松弛软代价；同时保留真实包络下的独立通道。
         // 两路都按原始包络和同一余量偏好比较，避免冷启动自动得到额外净空奖励。
-        auto fresh = branches(work, retry, cold, result.stages);
+        Request restart = work;
+        restart.memory = {};
+        auto fresh = branches(restart, retry, cold, result.stages);
         if (settings.search_margin_m > 0 && Clock::now() < work.deadline) {
             retry.search_margin_m = 0;
-            auto tight = branches(work, retry, cold, result.stages);
+            auto tight = branches(restart, retry, cold, result.stages);
             if (!tight.empty() && (fresh.empty() || tight.front().route.guide_m != fresh.front().route.guide_m)) {
                 fresh.push_back(std::move(tight.front()));
             } else if (!tight.empty()) {
                 --result.stages.candidates;
             }
         }
-        winner = compete(work, settings, carry, true, std::move(fresh), result);
+        winner = compete(restart, settings, carry, true, std::move(fresh), result);
     }
 
     // 最后才允许替换执行轨，候选间比较不影响控制器已有的停车分支。
-    const auto compare = Clock::now();
-    const bool keep = winner.isValid() && preferActive(*winner.flight, job, settings, carry,
-                                                        winner.score_s, result.channels[winner.index].switches);
-    result.stages.selection_ms += elapsedMs(compare);
-    if (winner.isValid() && !keep) {
+    if (winner.isValid()) {
+        result.stages.trials[winner.trial].selected = true;
         result.channels[winner.index].selected = true;
         prepareWinner(job, settings, std::move(winner.flight), result);
         result.outcome = Outcome::Ready;
     } else if (carry.isValid()) {
-        result.stages.kept_after_failure = !winner.flight;
+        result.stages.kept_after_failure = result.stages.feasible == 0;
         result.outcome = Outcome::KeptActive;
     }
     if (Clock::now() >= job.deadline) {

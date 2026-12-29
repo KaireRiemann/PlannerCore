@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <memory>
 #include <vector>
 #include <unordered_map>
 
@@ -78,6 +79,21 @@ public:
      */
     explicit MapView(const Mapper &source, const MapView *previous_static = nullptr,
                      StaticHold hold = StaticHold::Disabled, bool retain_static_hits = false);
+
+    /** @brief 判断相邻不可变快照间，区域内原先可通行的证据是否只增不减。
+     * @param prior 同一来源的前一帧，只在调用期间借用。
+     * @param region 世界系参考点包围盒（米），内部再按查询包络扩张。
+     * @param query 原证明使用的固定时域与机体尺寸，禁止延长时间或放大包络。
+     * @return 可继承相同查询的既有正证明时为真，断帧、出窗和风险块必须完整复核。
+     */
+    bool preserves(const MapView &prior, const Box &region, const Query &query) const;
+
+    /** @brief 查询相邻版本中新增可通行分类是否可能影响局部搜索。
+     * @param prior 原始快照，调用期间只读借用。
+     * @param area 世界系关注区域（米），应已包含机体。
+     * @return 新增空闲、换窗或无法取得连续差分时为真，只用于触发探索。
+     */
+    bool mayOpen(const MapView &prior, const Box &area) const;
 
     /** @brief 获取当前 Mapper 生命周期内的扫描序号。
      * @return 观测帧递增序号，重建地图后重新计数。
@@ -231,6 +247,30 @@ private:
      * @param previous 同一地图的相邻快照，只在本次构造中借用，首帧或断帧为空。
      */
     void holdNearField(const Position &origin_m, double blind_m, const MapView *previous);
+
+    // 身份令牌不引用父快照。断帧、分辨率变化及细图模式不产生可继承差分。
+    struct Identity {};
+    std::shared_ptr<const Identity> identity_ = std::make_shared<Identity>();
+    std::shared_ptr<const Identity> parent_;
+    static constexpr int tile_width = 4;
+    static constexpr std::uint8_t restricted = 1;
+    static constexpr std::uint8_t opened = 2;
+    GridIndex tile_count_ = GridIndex::Zero();
+    std::vector<std::uint8_t> changes_;
+
+    /** @brief 计算当前窗口内相对块号的稠密偏移。
+     * @param tile 三轴非负且严格小于块计数。
+     * @return 当前快照变化表下标，不能跨版本复用。
+     */
+    std::size_t tileOffset(const GridIndex &tile) const;
+
+    /** @brief 检查闭盒覆盖块，边界额外保留一格以包含相切体素。
+     * @param prior 上版不可变地图。
+     * @param area 世界系已扩张包围盒（米）。
+     * @param mask 关注的证据变化位。
+     * @return 有变化或无法证明覆盖时为真。
+     */
+    bool touched(const MapView &prior, const Box &area, std::uint8_t mask) const;
 
     std::unordered_map<std::size_t, std::uint64_t> near_since_ns_;
     GridIndex lower_ = GridIndex::Zero();

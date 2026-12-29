@@ -287,6 +287,7 @@ void Interface::publishCycle(ros::Time stamp, const Sample &sample, double contr
     message.header.stamp = stamp;
     message.header.frame_id = "world";
     message.reviewed = cycle.reviewed;
+    message.reused_proofs = cycle.reused_proofs;
     if (sample) {
         message.revision = sample->view->revision();
         message.mapping_ms = sample->mapping_ms;
@@ -325,9 +326,30 @@ void Interface::publishCycle(ros::Time stamp, const Sample &sample, double contr
         message.feasible = stages.feasible;
         message.warm_solves = stages.warm_solves;
         message.shared_regions = stages.shared_regions;
+        message.historical_regions = stages.historical_regions;
+        message.reconnected = stages.reconnected;
         message.selection_ms = stages.selection_ms;
         message.carry_verified = stages.carry_verified;
         message.kept_after_failure = stages.kept_after_failure;
+
+        // 零步是有效初值，使用空序列单独表示没有可行步。
+        for (const auto &trial : stages.trials) {
+            auto &row = message.trials.emplace_back();
+            row.source = trial.source;
+            row.stop = trial.stop;
+            row.steps = trial.steps;
+            row.pieces = trial.pieces;
+            row.evaluations = trial.evaluations;
+            row.solve_ms = trial.solve_ms;
+            row.certified = trial.certified;
+            row.selected = trial.selected;
+            if (trial.first_clear) {
+                row.first_clear.push_back(*trial.first_clear);
+            }
+            if (trial.best_step) {
+                row.best_step.push_back(*trial.best_step);
+            }
+        }
     }
     cycles_.publish(message);
 }

@@ -1,0 +1,57 @@
+Traceback (most recent call last):
+  File "src/Planner_ws/src/motion_planner/tests/forest_mission.py", line 238, in <module>
+    result = run(goals_m, arguments.cycles, planar=arguments.repeat_click or arguments.hover,
+  File "src/Planner_ws/src/motion_planner/tests/forest_mission.py", line 183, in run
+    arrival = visit(publisher, reports, samples, generation, target_m)
+  File "src/Planner_ws/src/motion_planner/tests/forest_mission.py", line 106, in visit
+    raise RuntimeError(f"mission timeout at goal {generation}, {latest}")
+RuntimeError: mission timeout at goal 1, header:
+  seq: 467
+  stamp:
+    secs: 1798517173
+    nsecs: 562556283
+  frame_id: "world"
+phase: "GOAL_BLOCKED"
+outcome: "NO_ROUTE"
+generation: 1
+sequence: 6
+map_revision: 489
+has_goal: True
+goal:
+  x: 18.4014
+  y: -1.59064
+  z: 2.0
+planning: False
+joins: 5
+searches: 6
+brakes: 0
+revoked: 0
+rejected: 1
+max_join_error: 2.630784479151771e-11
+planning_ms: 47.363404
+iterations: 0
+expanded: 0
+final_leg: False
+remaining_s: 0.0
+replans: 29
+replacements: 5
+urgent_attempts: 1
+forecasts: 1
+reserves: 1
+recoveries: 1
+emergencies: 0
+reused_plans: 3
+reused_edges: 6
+reused_boxes: 4
+max_position_error_m: 0.0
+max_velocity_error_m_s: 1.4033219031261979e-13
+max_acceleration_error_m_s2: 2.2428725543477412e-12
+max_jerk_error_m_s3: 2.630784479151771e-11
+has_hazard: False
+has_backup: False
+prefix_s: 0.0
+brake_in_s: 0.0
+channel_id: 0
+channel_switches: 1
+candidate_count: 0
+[WARN] [1798517133.693850730]: [FSM] GOAL_BLOCKED goal=1 distance=0.13m speed=0.00m/s goal_area=BLOCKED waiting for clearance or another goal last_solve=NO_ROUTE 47.36ms channel=0 candidates=0 switches=1 joins=5/29 brakes=0 revoked=0

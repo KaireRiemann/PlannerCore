@@ -67,7 +67,7 @@ bool separated(const MapView &map, const Query &query, const Path &first_m, cons
             return false;
         }
         if ((*first - *second).norm() >= width_m &&
-            map.checkSegment(*first, *second, query) != Verdict::Clear) {
+            map.checkSegment(*first, *second, query) == Verdict::Blocked) {
             return true;
         }
     }

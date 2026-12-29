@@ -90,6 +90,11 @@ MapView::MapView(const Mapper &source, const MapView *previous_static, StaticHol
     const bool retain = previous_static && !source.fineMap() && revision_ == previous_static->revision_ + 1 &&
                         stamp_ns_ > previous_static->stamp_ns_ && resolution_m_ == previous_static->resolution_m_;
     const auto count = static_cast<std::size_t>(size.x()) * size.y() * size.z();
+    if (retain) {
+        parent_ = previous_static->identity_;
+        tile_count_ = (size.array() + tile_width - 1) / tile_width;
+        changes_.resize(tile_count_.prod());
+    }
     cells_.reserve(count);
     for (int z = lower_.z(); z < upper_.z(); ++z) {
         for (int y = lower_.y(); y < upper_.y(); ++y) {
@@ -104,6 +109,9 @@ MapView::MapView(const Mapper &source, const MapView *previous_static, StaticHol
                     }
                 }
                 cells_.push_back(capture(source, grid));
+                if (retain && cells_.back().state == Cell::Free) {
+                    changes_[tileOffset((grid - lower_) / tile_width)] |= opened;
+                }
             }
         }
     }
@@ -120,6 +128,15 @@ MapView::MapView(const Mapper &source, const MapView *previous_static, StaticHol
             }
             const auto updated = capture(source, grid);
             if (updated.state != Cell::Unverified || cell.state != Cell::Free) {
+                // 仅比较最终对规划可见的分类。续期不会使固定绝对段末的正证明失效。
+                const auto tile = tileOffset((grid - lower_) / tile_width);
+                if (cell.state == Cell::Free &&
+                    (updated.state != Cell::Free || updated.clear_ns < cell.clear_ns)) {
+                    changes_[tile] |= restricted;
+                }
+                if (updated.state == Cell::Free && cell.state != Cell::Free) {
+                    changes_[tile] |= opened;
+                }
                 cell = updated;
             }
         });
@@ -131,6 +148,64 @@ MapView::MapView(const Mapper &source, const MapView *previous_static, StaticHol
         holdNearField(Eigen::Map<const Position>(origin.data()), source.config().blind,
                       retain ? previous_static : nullptr);
     }
+
+    // 近场暂停老化结束可能让同一格瞬间过期，即便本帧没有射线触及它。
+    if (retain) {
+        const GridIndex shape = previous_static->upper_ - previous_static->lower_;
+        for (const auto &[slot, entry_ns] : previous_static->near_since_ns_) {
+            const auto row = slot / shape.x();
+            const GridIndex local(slot % shape.x(), row % shape.y(), row / shape.y());
+            const GridIndex grid = previous_static->lower_ + local;
+            if (!contains(grid)) {
+                continue;
+            }
+            const auto current = near_since_ns_.find(offset(grid));
+            if (current == near_since_ns_.end() || current->second != entry_ns) {
+                changes_[tileOffset((grid - lower_) / tile_width)] |= restricted;
+            }
+        }
+    }
+}
+
+std::size_t MapView::tileOffset(const GridIndex &tile) const {
+    return tile.x() + static_cast<std::size_t>(tile_count_.x()) * (tile.y() + tile_count_.y() * tile.z());
+}
+
+bool MapView::touched(const MapView &prior, const Box &area, std::uint8_t mask) const {
+    if (!parent_ || prior.identity_ != parent_ || !area.isValid()) {
+        return true;
+    }
+    const auto first = locate(area.lower_m.array() - resolution_m_);
+    const auto last = locate(area.upper_m.array() + resolution_m_);
+    if (!first || !last || !prior.contains(*first) || !prior.contains(*last)) {
+        return true;
+    }
+
+    // 所有世界格均在两版窗口内，按新窗口分块检查变化掩码。
+    const GridIndex low = (*first - lower_) / tile_width;
+    const GridIndex high = (*last - lower_) / tile_width;
+    for (int z = low.z(); z <= high.z(); ++z) {
+        for (int y = low.y(); y <= high.y(); ++y) {
+            for (int x = low.x(); x <= high.x(); ++x) {
+                if (changes_[tileOffset({x, y, z})] & mask) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool MapView::preserves(const MapView &prior, const Box &region, const Query &query) const {
+    if (!query.isValid() || query.until_ns < stamp_ns_ || !region.isValid()) {
+        return false;
+    }
+    const Position radius = Position::Constant(query.half_extent_m);
+    return !touched(prior, {region.lower_m - radius, region.upper_m + radius}, restricted);
+}
+
+bool MapView::mayOpen(const MapView &prior, const Box &area) const {
+    return touched(prior, area, opened);
 }
 
 void MapView::holdNearField(const Position &origin_m, double blind_m, const MapView *previous) {

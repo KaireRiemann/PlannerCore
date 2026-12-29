@@ -17,8 +17,19 @@ double overlapWeight(const Position &point_m, const std::vector<Path> &paths_m, 
  * @param query 机体包络和检查截止时刻。
  * @param first_m 第一条世界系折线（米）。
  * @param second_m 第二条世界系折线（米），起点与第一条相同。
- * @return 同一弧长上的两点分离且机体连线被阻断时为真，不证明严格不同伦。
+ * @return 同一弧长上的两点分离且机体连线明确命中时为真，未知不构成换道证据，不证明严格不同伦。
  */
 bool separated(const MapView &map, const Query &query, const Path &first_m, const Path &second_m);
+
+/** @brief 在已知通道首个受阻点至可复用尾段之间补搜，保持两侧未变的公共边。
+ * @param map 同一版本静态地图，调用期间只读。
+ * @param query 覆盖修复时刻的机体包络。
+ * @param options 整条路径的几何与节点预算。
+ * @param deadline 单调时钟的局部截止时间。
+ * @param[in,out] route 原世界系引导，成功时替换中间受阻段并重新进行可见性剪枝。
+ * @return 缺口完全接通时为真。无可用尾段、预算不足或只能局部逼近时拒绝。
+ */
+bool repairPassage(const MapView &map, const Query &query, const SearchOptions &options,
+                   Clock::time_point deadline, Route &route);
 
 }  // namespace motion_planner::navigation

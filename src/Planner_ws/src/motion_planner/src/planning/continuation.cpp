@@ -245,6 +245,56 @@ Query lookahead(const Request &job, const Settings &settings) {
             static_cast<std::uint64_t>(settings.evidence_s * ns_per_s), settings.half_extent_m};
 }
 
+/** @brief 用可见边接回历史通道。允许跳过失效中段，缺少安全连接时交给独立搜索。
+ * @param job 冻结世界地图与未来 PVAJ。
+ * @param settings 路程上限及种子边长（米）。
+ * @param passage 同目标的历史分叉，旧证书不参与放行。
+ * @return 由新位置出发的已验证折线，超时、过期、退化或预算不足时为空。
+ */
+std::optional<Route> reconnect(const Request &job, const Settings &settings, const Passage &passage) {
+    const auto &path = passage.route.guide_m;
+    const auto &map = *job.sample->view;
+    const double lifetime_s = settings.search.horizon_m / settings.cruise_m_s;
+    if (job.switch_s < passage.seen_s || job.switch_s - passage.seen_s > lifetime_s ||
+        (job.previous && job.previous->channel_id == passage.id && !job.reuse_until_s)) {
+        return std::nullopt;
+    }
+
+    // 由后向前找可见的汇合点，缩短已飞部分。剩余有序图用最短可见弦修复。
+    const Position start = job.head.col(Location);
+    const Query query = lookahead(job, settings);
+    Route route;
+    route.final = passage.route.final;
+    route.raw_m.push_back(start);
+    for (std::size_t next = path.size() - 1; next > 0; --next) {
+        if (Clock::now() >= job.deadline) {
+            return std::nullopt;
+        }
+        const double distance_m = (path[next] - start).norm();
+        if (distance_m >= map.resolutionM() && distance_m <= settings.search.horizon_m &&
+            map.checkSegment(start, path[next], query) == Verdict::Clear) {
+            route.raw_m.insert(route.raw_m.end(), path.begin() + next, path.end());
+            break;
+        }
+    }
+    if (!simplify(map, query, settings.search, route)) {
+        // 一条历史分叉最多使用其剩余搜索时间份额，保留其他通道的搜索机会。
+        const auto now = Clock::now();
+        const auto cutoff = now + (job.deadline - now) / settings.channel_limit;
+        if (!repairPassage(map, query, settings.search, cutoff, route)) {
+            return std::nullopt;
+        }
+    }
+    double length_m = 0;
+    for (std::size_t edge = 1; edge < route.guide_m.size(); ++edge) {
+        length_m += (route.guide_m[edge] - route.guide_m[edge - 1]).norm();
+    }
+    if (length_m > settings.search.horizon_m || (!route.final && length_m < settings.search.edge_m)) {
+        return std::nullopt;
+    }
+    return route;
+}
+
 /** @brief 用横向阻断和接力点间距区分通道，同一路径保留更优引导。
  * @param[in,out] pool 本次请求独占的候选池。
  * @param branch 新引导及对应的时空前缀。
@@ -308,16 +358,32 @@ std::vector<Branch> branches(const Request &job, const Settings &settings,
         return pool.empty() || pool.front().detour_m > map.resolutionM() ||
                pool.front().route.expanded > 0 || job.reuse_until_s.has_value();
     };
-    // 稳定段每飞过约一条种子边再探索一次。风险、接近真实目标却未接通和明显绕行立即重搜。
+    // 稳定段每飞过约一条种子边再探索。风险和无路径立即重搜。
     const double refresh_s = settings.search.edge_m / settings.cruise_m_s;
-    const bool periodic = !job.previous || !job.previous->explored_s ||
-                          job.switch_s - *job.previous->explored_s >= refresh_s;
+    const bool periodic = !job.memory.explored_s || job.switch_s - *job.memory.explored_s >= refresh_s;
     const bool local = (job.goal_m - job.head.col(Location)).norm() <= settings.search.horizon_m;
     const bool misses_goal = local && !pool.empty() && !pool.front().route.final;
     const bool winding = !pool.empty() && pool.front().detour_m > settings.search.edge_m;
     const bool urgent = job.reuse_until_s || pool.empty() || prefix.regions.empty();
-    const bool explore = urgent || misses_goal || winding || (periodic && needs_search());
+    const bool explore = urgent || (periodic && (misses_goal || winding || needs_search()));
     stages.explored = stages.explored || explore;
+    // 在上一轮稀疏图上重连，先过滤被占据的边，只对缺口或尚未探索的分叉补搜。
+    if (settings.channel_limit > 1 && (explore || pool.empty() || job.refine_final)) {
+        const auto begin = Clock::now();
+        for (const auto &passage : job.memory.paths) {
+            if (Clock::now() >= job.deadline || static_cast<int>(pool.size()) >= settings.channel_limit) {
+                break;
+            }
+            auto route = reconnect(job, settings, passage);
+            if (route && (pool.empty() || route->final || separated(map, lookahead(job, settings),
+                    pool.front().route.guide_m, route->guide_m))) {
+                const double cost_m = detour(*route, job, settings);
+                insertBranch(pool, {std::move(*route), direct, cost_m, passage.id}, job, settings, stages);
+                ++stages.reconnected;
+            }
+        }
+        stages.search_ms += elapsedMs(begin);
+    }
     if (!prefix.regions.empty() && explore && Clock::now() < job.deadline) {
         auto comparison = settings;
         if (local) {
@@ -329,7 +395,7 @@ std::vector<Branch> branches(const Request &job, const Settings &settings,
     // 在原走廊末端接不通或遇到风险时，从分叉前的最后一个旧结点补搜。
     // 被截掉的旧时长不参与新引导，未改变部分继续使用真实 PVAJ 和物理时长。
     const bool blocked_tail = pool.empty() || job.reuse_until_s || winding;
-    if (blocked_tail && prefix.regions.size() > 1 && Clock::now() < job.deadline) {
+    if (explore && blocked_tail && prefix.regions.size() > 1 && Clock::now() < job.deadline) {
         Prefix shorter = prefix;
         alignPrefix(shorter, prefix.points_m, job);
         append(shorter, settings);
@@ -357,11 +423,63 @@ std::vector<Branch> branches(const Request &job, const Settings &settings,
     std::stable_sort(pool.begin(), pool.end(), [](const Branch &left, const Branch &right) {
         return left.detour_m < right.detour_m;
     });
+    // 有竞争机会时为热启动保留一个名额，不能挤掉唯一的更优解。
+    const auto warm = std::find_if(pool.begin(), pool.end(), [](const Branch &branch) {
+        return !branch.prefix.regions.empty();
+    });
+    if (settings.solve_limit > 1 && warm != pool.end() && warm - pool.begin() >= settings.solve_limit) {
+        std::iter_swap(warm, pool.begin() + settings.solve_limit - 1);
+    }
     if (pool.size() > static_cast<std::size_t>(settings.channel_limit)) {
         pool.resize(settings.channel_limit);
     }
     stages.candidates += static_cast<int>(pool.size());
     return pool;
+}
+
+/** @brief 用凸性证明新弦完整落入历史凸域，远端新增段按新查询时刻重证。
+ * @param from 世界系弦起点，米。
+ * @param end 世界系弦终点，米。
+ * @param cache 已按同一时域验证的本轮域。
+ * @param job 包含上轮索引和当前地图的只读请求。
+ * @param query 当前完整物理包络与预检时刻。
+ * @param[in,out] stages 记录跨轮命中次数。
+ * @return 满足包含与地图条件的凸域副本，无匹配时为空。
+ */
+std::optional<Polytope> reusableRegion(const Position &from, const Position &end,
+                                       const std::vector<Route> &cache, const Request &job,
+                                       const Query &query, Stages &stages) {
+    for (const auto &route : cache) {
+        for (const auto &region : route.regions) {
+            if (region.contains(from) && region.contains(end)) {
+                return region;
+            }
+        }
+    }
+
+    // 窄域恰好包含新弦也可能限制平滑，优先复用有至少四分之一格调整余量的域。
+    const double margin_m = job.sample->view->resolutionM() / 4;
+    for (const auto &path : job.memory.paths) {
+        for (const auto &region : path.route.regions) {
+            if (!region.contains(from) || !region.contains(end)) {
+                continue;
+            }
+            const auto interior = [&](const Position &point) {
+                if ((point - region.bounds.lower_m).minCoeff() < margin_m ||
+                    (region.bounds.upper_m - point).minCoeff() < margin_m) {
+                    return false;
+                }
+                return std::all_of(region.cuts.begin(), region.cuts.end(), [&](const auto &face) {
+                    return face.normal.dot(point) + margin_m <= face.limit_m;
+                });
+            };
+            if (interior(from) && interior(end) && job.sample->view->certifies(region, query)) {
+                ++stages.historical_regions;
+                return region;
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 bool inflateBranch(const Request &job, const Settings &settings, Branch &branch,
@@ -374,7 +492,7 @@ bool inflateBranch(const Request &job, const Settings &settings, Branch &branch,
     const auto &map = *job.sample->view;
     const auto query = lookahead(job, settings);
 
-    // 只缓存本轮相同预检时域下的新弦，旧轨前缀有自己的使用时刻。
+    // 同轮先用包含关系复用新弦。跨轮必须按新时域重新认证整个凸域。
     Route tail;
     tail.guide_m.push_back(branch.prefix.points_m.back());
     for (std::size_t edge = branch.prefix.regions.size(); edge + 1 < route.guide_m.size(); ++edge) {
@@ -383,13 +501,9 @@ bool inflateBranch(const Request &job, const Settings &settings, Branch &branch,
         }
         const auto &from = route.guide_m[edge];
         const auto &end = route.guide_m[edge + 1];
-        const auto index = tail.regions.size();
-        const auto match = std::find_if(cache.begin(), cache.end(), [&](const Route &prior) {
-            return prior.regions.size() > index && prior.guide_m[index] == from &&
-                   prior.guide_m[index + 1] == end;
-        });
-        if (match != cache.end()) {
-            tail.regions.push_back(match->regions[index]);
+        const auto region = reusableRegion(from, end, cache, job, query, stages);
+        if (region) {
+            tail.regions.push_back(*region);
             ++stages.shared_regions;
         } else {
             auto region = map.inflatePolytope(from, end, settings.search.expansion_m, query,

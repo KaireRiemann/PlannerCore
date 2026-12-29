@@ -107,6 +107,14 @@ void testDiversity() {
     require(simplify(map, query, options, route), "invalid detour");
     require(separated(map, query, first->points_m, route.guide_m), "duplicate channel");
     require(!separated(map, query, route.guide_m, route.guide_m), "self mismatch");
+
+    // 旧直线中间新增障碍，仅在两端仍通行的结点之间绕行，不能丢失尾段。
+    Route damaged;
+    damaged.raw_m = {start_m, Position(2, 0.5, 0), Position(5, 0.5, 0), end_m};
+    damaged.final = true;
+    options.avoid_m.clear();
+    require(repairPassage(map, query, options, deadline, damaged) && damaged.expanded > 0 &&
+            damaged.guide_m.front() == start_m && damaged.guide_m.back() == end_m, "gap repair");
     require(!search(map, query, start_m, end_m, options, Clock::now()), "late search");
 }
 
@@ -144,12 +152,28 @@ void testCompetition() {
     const auto result = plan(job, settings);
     require(result.flight && result.isValid() && result.stages.solves == 2 &&
             result.stages.feasible == 2, "two verified curves");
+    require(result.stages.trials.size() == 2 && result.stages.trials.front().first_clear &&
+            result.stages.trials.back().best_step, "missing solver diagnostics");
+    auto invalid = settings;
+    invalid.job_solve_limit = 0;
+    require(!invalid.isValid(), "missing job limit");
+    invalid = settings;
+    invalid.polish_steps = settings.pilot_steps;
+    require(!invalid.isValid(), "empty refinement budget");
     // 以第一条解作为父轨，横向阻断应产生迟滞；预留制动后不允许继续施加旧轨吸引。
     Request rolling = job;
     rolling.previous = result.flight;
     rolling.parent = result.flight->parent + 1;
     const auto active = inspectActive(rolling, settings);
     require(active.isValid(), "lost verified carry");
+    rolling.memory = result.memory;
+    // 稳定段不会每个控制周期探索，等走过一条种子边再重连。
+    Request revisited = rolling;
+    revisited.switch_s += settings.search.edge_m / settings.cruise_m_s + control_period_s;
+    revisited.head = result.flight->evaluate(revisited.switch_s);
+    const auto replayed = plan(revisited, settings);
+    require(replayed.memory.isValid() && replayed.stages.reconnected > 0 &&
+            replayed.memory.explored_s, "lost alternative on new job");
     auto alternative = result.channels.front();
     if (alternative.selected) {
         alternative = result.channels.back();
@@ -283,6 +307,20 @@ void testTrajectory() {
     const double knot_s = flight.start_s + flight.ends_s.front();
     require(std::abs(reused.durations_s.front() - (knot_s - join_s)) < 1e-9 &&
             (reused.points_m.back() - flight.evaluate(knot_s).col(Location)).norm() < 1e-9, "timing lost");
+    // 只冻结真实结点。逐相位对比解析裁剪和旧曲线，包含非零入口导数。
+    Branch tail{flight.route, reused};
+    tail.route.guide_m.front() = reused.points_m.front();
+    auto compact = settings;
+    compact.search.edge_m = settings.half_extent_m;
+    const auto fixed = freezePrefix(job, compact, tail);
+    require(fixed && fixed->isValid(), "no exact prefix");
+    for (int sample_index = 0; sample_index <= degree; ++sample_index) {
+        const double elapsed_s = fixed->ends_s.back() * sample_index / degree;
+        const auto original = flight.evaluateOffset(join_s - flight.start_s + elapsed_s);
+        const State error = fixed->evaluateOffset(elapsed_s) - original;
+        require(error.cwiseAbs().maxCoeff() < 1e-7, "inexact prefix PVAJ");
+    }
+
     // 已经直达的终段，不能因为后台再次给出可行解而无增益地续接。
     Request refinement = job;
     refinement.refine_final = true;
@@ -494,6 +532,31 @@ void testPendingHandoff() {
             "prefix handoff failed");
 }
 
+/** @brief 参考刚停车时不能用末端之前的静止样本提前驻留或重新起飞。 */
+void testDelayedTerminalFeedback() {
+    const auto settings = narrowLimits();
+    Navigation controller(settings);
+    const auto first = scene(start_s);
+    controller.setGoal(target_m);
+    controller.tick(first, start_s);
+    collectJob(controller, first, start_s);
+    controller.tick(first, start_s + settings.lead_s);
+    const auto flight = controller.status().executing;
+    require(flight && flight->route.final, "missing terminal");
+    const double end_s = flight->start_s + flight->ends_s.back();
+
+    // 里程计晚一帧到达。实际位置虽已进入容差，采样仍在末端之前。
+    auto delayed = std::make_shared<mapping::planning::MapSample>(*scene(end_s - control_period_s));
+    delayed->position_m = target_m;
+    controller.tick(delayed, end_s);
+    require(controller.status().phase == Phase::Stopping && !controller.status().planning,
+            "settled on stale odometry");
+    auto fresh = std::make_shared<mapping::planning::MapSample>(*scene(end_s + control_period_s));
+    fresh->position_m = target_m;
+    controller.tick(fresh, end_s + control_period_s);
+    require(controller.status().phase == Phase::Settling, "no fresh terminal dwell");
+}
+
 /** @brief 若当前机体已落入新增占据区域，任何停车轨都不应获得执行许可。 */
 void testEmergency() {
     auto settings = narrowLimits();
@@ -630,6 +693,7 @@ int main() {
         testTightGoal();
         testDelayedStop();
         testPendingHandoff();
+        testDelayedTerminalFeedback();
         testEmergency();
         return 0;
     } catch (const std::exception &error) {

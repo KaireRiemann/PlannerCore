@@ -9,7 +9,7 @@ namespace motion_planner::optimization {
 
 using Timer = std::chrono::steady_clock;
 enum class Stop { Gradient, Relative, Iterations, Evaluations, Deadline, LineSearch, Invalid,
-                  Stable, Target, Stalled };
+                  Stable, Target, Polish, Stalled };
 enum class Search { Armijo, WeakWolfe };
 
 /** @brief 给出离线诊断及对照报告共用的退出原因。
@@ -26,6 +26,7 @@ inline const char *stopName(Stop status) {
         case Stop::LineSearch: return "line_search";
         case Stop::Invalid: return "invalid";
         case Stop::Stable: return "stable";
+        case Stop::Polish: return "polish";
         case Stop::Target: return "target";
         case Stop::Stalled: return "stalled";
     }

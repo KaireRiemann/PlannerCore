@@ -11,6 +11,9 @@ Navigation::Navigation(Settings settings) : settings_(std::move(settings)) {
 }
 
 void Navigation::invalidate() {
+    memory_ = {};
+    explore_after_s_ = 0;
+    opening_ = false;
     status_.channels.clear();
     refresh_ = true;
     discard_job_ = job_.valid();
@@ -78,6 +81,8 @@ void Navigation::revoke() {
         invalidate();
     }
     status_.executing.reset();
+    proof_map_.reset();
+    terminal_s_.reset();
     status_.hazard.reset();
     status_.backup.reset();
     inside_s_.reset();
@@ -85,7 +90,11 @@ void Navigation::revoke() {
 
 void Navigation::start(double now_s, bool refine_final) {
     Request request;
+    request.memory = memory_;
     request.refine_final = refine_final;
+    opening_ = false;
+    const double stride_s = settings_.search.edge_m / settings_.cruise_m_s;
+    explore_after_s_ = now_s + stride_s / 2;
     request.sample = last_;
     request.goal_m = *status_.goal_m;
     request.generation = status_.generation;
@@ -140,6 +149,10 @@ void Navigation::collect(double now_s) {
     Result result = job_.get();
     if (discard_job_) {
         return;
+    }
+    // 只继承同一目标的几何提示，保留原轨或候选被拒也要推进已探索时间。
+    if (result.memory.generation == status_.generation && result.memory.isValid()) {
+        memory_ = std::move(result.memory);
     }
     status_.channels = std::move(result.channels);
     status_.cycle.completed = result.stages;
@@ -231,8 +244,11 @@ void Navigation::protect(double now_s) {
     auto &backup = status_.backup;
     auto &pending = status_.scheduled;
     const auto &map = *last_->view;
-    const auto report = status_.executing->forecast(map, settings_, now_s);
+    const auto prior = std::move(proof_map_);
+    const auto report = status_.executing->updateForecast(map, settings_, now_s, prior.get(),
+                                                         status_.cycle.reused_proofs);
     if (report.verdict == Verdict::Clear) {
+        proof_map_ = last_->view;
         status_.hazard.reset();
         backup.reset();
         return;
@@ -316,6 +332,7 @@ bool Navigation::commit(Plan candidate) {
         status_.reused_edges += candidate->reused_edges;
         status_.reused_boxes += candidate->reused_boxes;
     }
+    proof_map_.reset();
     active = std::move(candidate);
     status_.backup.reset();
     status_.hazard.reset();
@@ -364,6 +381,15 @@ void Navigation::dispatch(double now_s, bool updated) {
         return;
     }
 
+    // 已输出末端后等待实测时间越过停车点。延迟的运动中样本不能触发静止起飞或驻留。
+    if (!active && terminal_s_) {
+        if (last_->view->stampNs() / ns_per_s < *terminal_s_) {
+            status_.phase = Phase::Stopping;
+            return;
+        }
+        terminal_s_.reset();
+    }
+
     // 近处已命中的目标不能通过容差判为到达，也不再沿障碍边缘反复发起短程作业。
     const double distance_m = (last_->position_m - *status_.goal_m).norm();
     const bool near = distance_m <= settings_.tolerance_m;
@@ -394,6 +420,16 @@ void Navigation::dispatch(double now_s, bool updated) {
     const bool before_brake = !status_.backup || switch_s + handoff_guard_s <= status_.backup->start_s;
     const bool can_join = active && switch_s < active->start_s + active->ends_s.back() && before_brake;
     const bool idle = !job_.valid() && !status_.scheduled && now_s >= next_s_;
+    // 安全检查在 advance 独立推进。普通滚动每走半条种子边刷新，低余量和风险不等待。
+    const bool healthy = active && !active->braking && !status_.hazard &&
+                         active->generation == status_.generation;
+    const double guard_s = settings_.max_speed_m_s / settings_.max_acceleration_m_s2 +
+                           settings_.search.edge_m / settings_.cruise_m_s + settings_.replan_s;
+    const bool sufficient = healthy && active->start_s + active->ends_s.back() > switch_s + guard_s;
+    if (sufficient && now_s < explore_after_s_ && !opening_ && !paused_ && status_.goal_m) {
+        status_.phase = Phase::Executing;
+        return;
+    }
     if (idle && !connected && (can_join || (!active && stopped))) {
         start(now_s, false);
     }
@@ -413,6 +449,25 @@ void Navigation::dispatch(double now_s, bool updated) {
     } else if (job_.valid() || status_.scheduled) {
         status_.phase = Phase::Planning;
     }
+}
+
+bool Navigation::shortcutOpened(const Sample &sample, double now_s) const {
+    if (!last_ || !status_.executing) {
+        return false;
+    }
+    const auto &current = *sample->view;
+    const Position center = status_.executing->evaluate(now_s + settings_.lead_s).col(Location);
+    const Position endpoint = status_.executing->route.guide_m.back();
+    const Box area{center.cwiseMin(endpoint), center.cwiseMax(endpoint)};
+    if (!current.mayOpen(*last_->view, area)) {
+        return false;
+    }
+
+    // 查询仅用于提前唤醒探索，提交仍按实际使用时刻覆盖整条曲线。
+    const Query query{static_cast<std::uint64_t>(std::ceil((now_s + settings_.lead_s) * ns_per_s)),
+                      static_cast<std::uint64_t>(settings_.evidence_s * ns_per_s), settings_.half_extent_m};
+    return last_->view->checkSegment(center, endpoint, query) != Verdict::Clear &&
+           current.checkSegment(center, endpoint, query) == Verdict::Clear;
 }
 
 std::optional<State> Navigation::tick(Sample sample, double now_s) {
@@ -438,9 +493,10 @@ std::optional<State> Navigation::tick(Sample sample, double now_s) {
 
     // 单控制队列先验收本帧，再推进切换和任务状态。异步异常禁止继续发命令。
     const bool updated = last_ != sample;
-    last_ = std::move(sample);
     try {
         const auto start = Clock::now();
+        opening_ = opening_ || (updated && shortcutOpened(sample, now_s));
+        last_ = std::move(sample);
         status_.cycle.reviewed = (updated || refresh_) && static_cast<bool>(status_.executing);
         collect(now_s);
         advance(now_s, updated);
@@ -458,7 +514,9 @@ std::optional<State> Navigation::tick(Sample sample, double now_s) {
             } else {
                 output = active->evaluate(now_s);
                 if (now_s >= active->start_s + active->ends_s.back()) {
+                    terminal_s_ = active->start_s + active->ends_s.back();
                     status_.channels.clear();
+                    proof_map_.reset();
                     active.reset();
                     next_s_ = now_s + settings_.lead_s;
                 }

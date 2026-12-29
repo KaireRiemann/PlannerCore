@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frontend/search/local_route.hpp"
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <boundary_mapping/map_sample.hpp>
@@ -19,6 +20,9 @@ constexpr double handoff_guard_s = 2.0 * control_period_s;
 
 struct Settings {
     SearchOptions search;
+    int pilot_steps = 16;
+    int polish_steps = 56;
+    int job_solve_limit = 4;
     int channel_limit = 3;
     int solve_limit = 2;
     double switch_gain = 0.04;
@@ -45,7 +49,8 @@ struct Settings {
      */
     bool isValid() const {
         const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
-        return channel_limit >= 1 && solve_limit >= 1 && solve_limit <= channel_limit &&
+        return pilot_steps > 0 && polish_steps > pilot_steps && polish_steps <= 200 &&
+               job_solve_limit >= solve_limit && channel_limit >= 1 && solve_limit >= 1 && solve_limit <= channel_limit &&
                switch_gain >= 0 && switch_gain < 1 && positive(max_speed_m_s) && positive(max_acceleration_m_s2) && positive(max_jerk_m_s3) &&
                positive(snap_weight) && positive(cruise_m_s) && cruise_m_s <= max_speed_m_s && std::isfinite(reuse_m) && reuse_m >= 0 &&
                std::isfinite(search_margin_m) && search_margin_m >= 0 &&
@@ -57,10 +62,47 @@ struct Settings {
     }
 };
 
+/** @brief 通过 de Casteljau 取右段，裁剪和安全检查共用相位定义。
+ * @param polygon 世界系七次控制多边形，复制后计算。
+ * @param phase 归一化切点，范围 [0,1]。
+ * @return 新参数域上的控制点，单位米。
+ */
+mapping::planning::SepticPiece rightPolygon(mapping::planning::SepticPiece polygon, double phase);
+
 struct Flight;
 using Plan = std::shared_ptr<const Flight>;
 
+/** 同目标下的有界局部图，每条链由可见边和可选的认证凸域组成，结点使用世界坐标。 */
+struct Passage {
+    std::uint64_t id = 0;
+    double seen_s = 0;
+    Route route;
+
+    /** @brief 检查引导链是否可参与重连，未膨胀链不具执行许可。
+     * @return 身份和 ROS 时刻有效且至少有一条边时为真。
+     */
+    bool isValid() const {
+        return id && seen_s > 0 && std::isfinite(seen_s) && route.guide_m.size() >= 2;
+    }
+};
+
+struct ChannelMemory {
+    std::uint64_t generation = 0;
+    std::uint64_t next_id = 1;
+    std::optional<double> explored_s;
+    std::vector<Passage> paths;
+
+    /** @brief 检查跨帧编号和可选探索时刻，内容仅用作种子。
+     * @return 身份计数有效且所有分支均非空时为真。
+     */
+    bool isValid() const {
+        return next_id && (!explored_s || std::isfinite(*explored_s)) &&
+            std::all_of(paths.begin(), paths.end(), [](const Passage &path) { return path.isValid(); });
+    }
+};
+
 struct Request {
+    ChannelMemory memory;
     bool refine_final = false;
     Plan previous;
     std::optional<double> reuse_until_s;
@@ -77,7 +119,8 @@ struct Request {
      */
     bool isValid() const {
         const bool valid_refinement = !refine_final || (previous && !reuse_until_s);
-        return valid_refinement && (!previous || (parent > 0 && (!reuse_until_s || std::isfinite(*reuse_until_s)))) &&
+        return memory.isValid() && (memory.paths.empty() || generation == memory.generation) &&
+               valid_refinement && (!previous || (parent > 0 && (!reuse_until_s || std::isfinite(*reuse_until_s)))) &&
                sample && sample->isValid() && generation > 0 && head.allFinite() &&
                goal_m.allFinite() && std::isfinite(switch_s) && switch_s >= sample->view->stampNs() / ns_per_s;
     }
@@ -109,9 +152,8 @@ struct Flight {
     double start_s = 0.0;
     std::uint64_t generation = 0;
     std::uint64_t parent = 0;
-    // 同目标、同通道的正常接续继承首次提交序号，制动计划不参与通道身份。
+    // 同目标重连继承分支身份，制动不参与通道编号。
     std::uint64_t channel_id = 0;
-    std::optional<double> explored_s;
     int iterations = 0;
     int reused_edges = 0;
     int reused_boxes = 0;
@@ -128,6 +170,11 @@ struct Flight {
      * @return 世界系位置及一至三阶时间导数，单位 m、m/s、m/s²、m/s³。
      */
     State evaluate(double stamp_s) const;
+    /** @brief 相对时间直接取样，避免大绝对时戳损失结点精度。
+     * @param offset_s 相对于 start_s 的秒数，域外夹持到端点。
+     * @return 世界系 PVAJ，各列为米及其逐阶物理导数。
+     */
+    State evaluateOffset(double offset_s) const;
     /** @brief 按段采样估算切换点至终点的剩余弧长，仅用于择优，不作为安全判定。
      * @param switch_s 未来 ROS 绝对时间（秒），早于起点时取全程。
      * @return 剩余弧长估计值（米），超过终点时返回零。
@@ -147,12 +194,48 @@ struct Flight {
      * @return 已验证前缀终点及下一小段的复核结论，缺证不能放行。
      */
     Forecast forecast(const MapView &map, const Settings &settings, double now_s) const;
+
+    /** @brief 对上一版同轨同参数已完整放行的余段只复核受影响凸包。
+     * @param map 新冻结快照。
+     * @param settings 安全包络与证据寿命，全程不可变。
+     * @param now_s 单调 ROS 秒，不能早于原先认证起点。
+     * @param prior 已证明本曲线的快照，非所有权借用至返回，空时全查。
+     * @param[out] reused 继承正证明的段数。
+     * @return 已验证时间边界，无法放行时保守二分。
+     */
+    Forecast updateForecast(const MapView &map, const Settings &settings, double now_s,
+                            const MapView *prior, int &reused) const;
 };
 
 enum class Outcome { Ready, KeptActive, SearchFailed, SeedFailed, Infeasible, Unverified, Late, Error };
 
+/** 单条候选独立统计，步数从零初值开始。 */
+struct Trial {
+    int pieces = 0;
+    int steps = 0;
+    int evaluations = 0;
+    std::optional<int> first_clear;
+    std::optional<int> best_step;
+    std::string stop;
+    std::string source;
+    bool certified = false;
+    bool selected = false;
+    double solve_ms = 0;
+
+    /** @brief 检查最优步和首次硬验证的时间顺序。
+     * @return 计数、耗时与选择结果一致时为真。
+     */
+    bool isValid() const {
+        return pieces > 0 && steps >= 0 && evaluations >= 0 && solve_ms >= 0 &&
+               (!first_clear || (*first_clear >= 0 && *first_clear <= steps)) &&
+               (!best_step || (first_clear && *best_step >= *first_clear && *best_step <= steps)) &&
+               (!selected || certified) && (!certified || best_step.has_value());
+    }
+};
+
 /** 单个后台作业内累计的各阶段墙钟耗时，含失败和冷启动重试。 */
 struct Stages {
+    std::vector<Trial> trials;
     double reuse_ms = 0.0;
     double search_ms = 0.0;
     double corridor_ms = 0.0;
@@ -169,6 +252,8 @@ struct Stages {
     int warm_solves = 0;
     int candidates = 0;
     int shared_regions = 0;
+    int historical_regions = 0;
+    int reconnected = 0;
     int feasible = 0;
     int backup_pieces = 0;
     int comparisons = 0;
@@ -182,6 +267,11 @@ struct Stages {
      * @return 计数非负且无非法计时为真。
      */
     bool isValid() const {
+        for (const auto &trial : trials) {
+            if (!trial.isValid()) {
+                return false;
+            }
+        }
         const double sum = reuse_ms + search_ms + corridor_ms + guide_ms + solve_ms + verify_ms + backup_ms;
         return std::isfinite(sum + selection_ms) && selection_ms >= 0 && candidates >= 0 &&
                (!kept_after_failure || carry_verified) && warm_solves >= 0 && warm_solves <= solves &&
@@ -212,6 +302,7 @@ struct ChannelView {
 };
 
 struct Result {
+    ChannelMemory memory;
     std::vector<ChannelView> channels;
     Stages stages;
     Plan flight;
